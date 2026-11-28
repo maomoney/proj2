@@ -5,7 +5,7 @@ const UNITS: Dictionary = {
 		"name":        "Clubman",
 		"description": "Stone age melee unit",
 		"cost":        5,
-		"icon_png": 	preload("res://assets/Icons_RPG.png"),  # optional png override
+		"icon_png": 	preload("res://assets/icons/Icons_RPG.png"),  # optional png override
 		"icon":    	 	Vector2i(10, 0),
 		"upkeep": 		{"food": 2, "iron": 1 },
 		"atk":			1,
@@ -18,7 +18,7 @@ const UNITS: Dictionary = {
 		"description": "Stone age ranged unit",
 		"cost":        7,
 		"requires":	   ["archery"],
-		"icon_png": 	preload("res://assets/Icons_RPG.png"),  # optional png override
+		"icon_png": 	preload("res://assets/icons/Icons_RPG.png"),  # optional png override
 		"icon":    	 	Vector2i(5, 0),
 		"upkeep": 		{"food": 1},
 		"atk":			1,
@@ -34,7 +34,7 @@ const BUILDINGS: Dictionary = {
 		"name":        "Farm",
 		"description": "Produces food",
 		"cost":        5,
-		"icon_png": 	preload("res://assets/Icons_Food.png"),  # optional png override
+		"icon_png": 	preload("res://assets/icons/Icons_Food.png"),  # optional png override
 		"icon":    	 	Vector2i(1, 0),
 		"upkeep": 		{"food": 2, "oil": 1}
 	},
@@ -43,7 +43,7 @@ const BUILDINGS: Dictionary = {
 		"description": "Adjacent farms +1 yield",
 		"cost":        5,
 		"requires":	   ["pottery"],
-		"icon_png": 	preload("res://assets/Icons_Map_Markers.png"),  # optional png override
+		"icon_png": 	preload("res://assets/icons/Icons_Map_Markers.png"),  # optional png override
 		"icon":    	 	Vector2i(10, 3),
 	},
 	"library": {
@@ -51,7 +51,7 @@ const BUILDINGS: Dictionary = {
 		"description": "Produces science",
 		"cost":        8,
 		"requires":	   ["writing"],
-		"icon_png": 	preload("res://assets/Icons_Map_Markers.png"),  # optional png override
+		"icon_png": 	preload("res://assets/icons/Icons_Map_Markers.png"),  # optional png override
 		"icon":    	 	Vector2i(3, 0),
 	}
 }

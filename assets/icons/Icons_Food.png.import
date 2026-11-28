@@ -10,7 +10,7 @@ metadata={
 
 [deps]
 
-source_file="res://assets/Icons_Food.png"
+source_file="res://assets/icons/Icons_Food.png"
 dest_files=["res://.godot/imported/Icons_Food.png-57315c0b5590e613ee09d71bc221794b.ctex"]
 
 [params]

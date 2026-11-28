@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://dt828po5g1lko"
-path="res://.godot/imported/Icons_Map_Markers.png-0925515467dcf4a42d3c20608746bac7.ctex"
+uid="uid://b45kso11cjp8s"
+path="res://.godot/imported/Icons_RPG.png-ced32a4e70d784fa81ff0e188f2503fe.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/Icons_Map_Markers.png"
-dest_files=["res://.godot/imported/Icons_Map_Markers.png-0925515467dcf4a42d3c20608746bac7.ctex"]
+source_file="res://assets/icons/Icons_RPG.png"
+dest_files=["res://.godot/imported/Icons_RPG.png-ced32a4e70d784fa81ff0e188f2503fe.ctex"]
 
 [params]
 

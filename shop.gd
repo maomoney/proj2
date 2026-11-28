@@ -16,8 +16,8 @@ const COST_LABEL_HEIGHT   := 20.0
 const COST_LABEL_WIDTH    := 80.0   # background rect width, centered under the card
 const COST_LABEL_BG_COLOR := Color(0.12, 0.12, 0.12, 0.85)
 const COST_LABEL_COLOR    := Color(0.949, 0.761, 0.051, 1)
-const COIN_TEXTURE        := preload("res://assets/coin.png")
-const BEAKER_TEXTURE      := preload("res://assets/beaker.png")
+const COIN_TEXTURE        := preload("res://assets/icons/coin.png")
+const BEAKER_TEXTURE      := preload("res://assets/icons/beaker.png")
 const LABEL_FONT          := preload("res://assets/monogram.ttf")
 const SCIENCE_LABEL_COLOR := Color(0.4, 0.78, 1.0, 1)
 

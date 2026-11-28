@@ -10,7 +10,7 @@ metadata={
 
 [deps]
 
-source_file="res://assets/icons/hp.png"
+source_file="res://assets/icons/icons/hp.png"
 dest_files=["res://.godot/imported/hp.png-98fae34e7dab92c3f14b138f0c0095fb.ctex"]
 
 [params]

@@ -33,6 +33,7 @@ var dragging := false
 var drag_offset := Vector2.ZERO
 var _hovered := false
 var preview_only := false
+var preview_sell := false
 # Draws the sell value (half the cost) above the card. Shop toggles this for hovered/dragged hand cards.
 var show_cost := false:
 	set(value):
@@ -50,14 +51,14 @@ const TEXT_COLOR_DIM  := Color(0.35, 0.35, 0.35)
 const GOLD_COLOR      := Color(0.949, 0.761, 0.051, 1)
 const SEPARATOR_COLOR := Color(0.75, 0.73, 0.68)
 
-const COIN_TEXTURE   := preload("res://assets/coin.png")
-const BEAKER_TEXTURE := preload("res://assets/beaker.png")
+const COIN_TEXTURE   := preload("res://assets/icons/coin.png")
+const BEAKER_TEXTURE := preload("res://assets/icons/beaker.png")
 const LABEL_FONT     := preload("res://assets/monogram.ttf")
-const ICON_BUILDING_PNG := preload("res://assets/Icons_Map_Markers.png")
+const ICON_BUILDING_PNG := preload("res://assets/icons/Icons_Map_Markers.png")
 const ICON_BUILDING     := Vector2i(0, 3)
-const ICON_UNIT_PNG     := preload("res://assets/Icons_RPG.png")
+const ICON_UNIT_PNG     := preload("res://assets/icons/Icons_RPG.png")
 const ICON_UNIT         := Vector2i(0, 0)
-const ICON_TECH_PNG     := preload("res://assets/beaker.png")
+const ICON_TECH_PNG     := preload("res://assets/icons/beaker.png")
 const ICON_TECH         := Vector2i(0, 0)
 const CARD_BG_TEXTURES := {
 	"Building": preload("res://assets/cards/card4.png"),
@@ -77,11 +78,11 @@ const STAT_COL1 := ["atk", "def", "hp"]
 const STAT_COL2 := ["range", "speed"]
 
 const UPKEEP_ICONS := {
-	"food":   preload("res://assets/food.png"),
-	"copper": preload("res://assets/copper.png"),
-	"iron":   preload("res://assets/iron.png"),
-	"steel":  preload("res://assets/steel.png"),
-	"oil":    preload("res://assets/oil.png"),
+	"food":   preload("res://assets/icons/food.png"),
+	"copper": preload("res://assets/icons/copper.png"),
+	"iron":   preload("res://assets/icons/iron.png"),
+	"steel":  preload("res://assets/icons/steel.png"),
+	"oil":    preload("res://assets/icons/oil.png"),
 }
 
 # const TYPE_COLORS := {
@@ -95,22 +96,6 @@ const TYPE_COLORS := {
 	"Unit":			Color(0, 0, 0),
 	"Tech":     	Color(0, 0, 0),
 }
-
-func _get_rounded_rect_points(rect: Rect2, radius: float, segments: int = 8) -> PackedVector2Array:
-	var points := PackedVector2Array()
-	var corners := [
-		[Vector2(rect.position.x + rect.size.x - radius, rect.position.y + radius), -PI / 2.0],
-		[Vector2(rect.position.x + rect.size.x - radius, rect.position.y + rect.size.y - radius), 0.0],
-		[Vector2(rect.position.x + radius, rect.position.y + rect.size.y - radius), PI / 2.0],
-		[Vector2(rect.position.x + radius, rect.position.y + radius), PI],
-	]
-	for corner in corners:
-		var center: Vector2 = corner[0]
-		var start: float = corner[1]
-		for i in segments + 1:
-			var angle := start + (PI / 2.0) * i / segments
-			points.append(center + Vector2(cos(angle), sin(angle)) * radius)
-	return points
 
 func _draw() -> void:
 	var type_str_bg: String = CardData.get_type(card_id) if not card_id.is_empty() else ""
@@ -146,7 +131,7 @@ func _draw() -> void:
 		var stat_icon_size := Vector2(10, 10)
 		var stat_y := 28.0
 		var stat_gap := 2.0
-		var col_x := [margin + 5, margin + 58.0]
+		var col_x := [margin + 5, margin + 58.0 ]
 		for col in 2:
 			var sy := stat_y
 			var keys: Array = STAT_COL1 if col == 0 else STAT_COL2
@@ -197,7 +182,9 @@ func _draw() -> void:
 	
 	if preview_only:
 		var cost: int = int(data.get("cost", 0))
-		var is_tech := CardData.get_type(card_id) == "Tech"
+		if preview_sell:
+			cost = int(cost / 2.0)
+		var is_tech := CardData.get_type(card_id) == "Tech" and not preview_sell
 		var icon := BEAKER_TEXTURE if is_tech else COIN_TEXTURE
 		var cost_color := Color(0.4, 0.78, 1.0, 1) if is_tech else GOLD_COLOR
 		var num_str := "%d" % cost

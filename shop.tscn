@@ -35,6 +35,7 @@ label_settings = SubResource("LabelSettings_shop")
 [node name="RefreshButton" type="Button" parent="UI/TitleRow"]
 layout_mode = 2
 text = "Refresh (2g)"
+theme_override_fonts/font = ExtResource("3")
 label_settings = SubResource("LabelSettings_shop")
 
 [node name="TownButton" type="Button" parent="UI"]
@@ -45,6 +46,7 @@ offset_right = -120.0
 offset_top = 10.0
 offset_bottom = 42.0
 text = "Town"
+theme_override_fonts/font = ExtResource("3")
 
 [node name="MenuButton" type="Button" parent="UI"]
 anchor_left = 1.0
@@ -54,6 +56,7 @@ offset_right = -10.0
 offset_top = 10.0
 offset_bottom = 42.0
 text = "Menu"
+theme_override_fonts/font = ExtResource("3")
 
 [node name="Modal" parent="UI" instance=ExtResource("5")]
 
@@ -108,6 +111,7 @@ label_settings = SubResource("LabelSettings_shop")
 
 [node name="ResolutionOption" type="OptionButton" parent="UI/SettingsModal/MarginContainer/VBox/TabContainer/Graphics"]
 layout_mode = 2
+theme_override_fonts/font = ExtResource("3")
 
 [node name="Audio" type="VBoxContainer" parent="UI/SettingsModal/MarginContainer/VBox/TabContainer"]
 layout_mode = 2
@@ -126,6 +130,7 @@ custom_minimum_size = Vector2(0, 8)
 [node name="CloseButton" type="Button" parent="UI/SettingsModal/MarginContainer/VBox"]
 layout_mode = 2
 text = "Close"
+theme_override_fonts/font = ExtResource("3")
 
 [connection signal="pressed" from="UI/TownButton" to="." method="_on_town_button_pressed"]
 [connection signal="pressed" from="UI/MenuButton" to="." method="_on_menu_button_pressed"]

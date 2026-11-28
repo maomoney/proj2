@@ -26,6 +26,7 @@ offset_top = 10.0
 offset_right = -120.0
 offset_bottom = 42.0
 text = "Shop"
+theme_override_fonts/font = ExtResource("3")
 
 [node name="MenuButton" type="Button" parent="UI" unique_id=1071120624]
 anchors_preset = 1
@@ -36,6 +37,7 @@ offset_top = 10.0
 offset_right = -10.0
 offset_bottom = 42.0
 text = "Menu"
+theme_override_fonts/font = ExtResource("3")
 
 [node name="Modal" parent="UI" unique_id=17480619 instance=ExtResource("5")]
 anchors_preset = 8
@@ -95,6 +97,7 @@ label_settings = SubResource("LabelSettings_gold")
 
 [node name="ResolutionOption" type="OptionButton" parent="UI/SettingsModal/MarginContainer/VBox/TabContainer/Graphics" unique_id=3565882]
 layout_mode = 2
+theme_override_fonts/font = ExtResource("3")
 
 [node name="Audio" type="VBoxContainer" parent="UI/SettingsModal/MarginContainer/VBox/TabContainer" unique_id=777671614]
 visible = false
@@ -115,6 +118,7 @@ layout_mode = 2
 [node name="CloseButton" type="Button" parent="UI/SettingsModal/MarginContainer/VBox" unique_id=1394125842]
 layout_mode = 2
 text = "Close"
+theme_override_fonts/font = ExtResource("3")
 
 [connection signal="pressed" from="UI/ShopButton" to="." method="_on_shop_button_pressed"]
 [connection signal="pressed" from="UI/MenuButton" to="." method="_on_menu_button_pressed"]

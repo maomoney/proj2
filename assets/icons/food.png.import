@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://dads3y8hjwxu0"
-path="res://.godot/imported/copper.png-7374502a0daa888a20a454b131eab42c.ctex"
+uid="uid://ddok0pu408ipv"
+path="res://.godot/imported/food.png-9e0d53514077999544b4b907e2400ef3.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/copper.png"
-dest_files=["res://.godot/imported/copper.png-7374502a0daa888a20a454b131eab42c.ctex"]
+source_file="res://assets/icons/food.png"
+dest_files=["res://.godot/imported/food.png-9e0d53514077999544b4b907e2400ef3.ctex"]
 
 [params]
 

@@ -1,13 +1,13 @@
 [gd_scene load_steps=10 format=3]
 
-[ext_resource type="Texture2D" uid="uid://dr1tp4swwkgw5" path="res://assets/coin.png" id="1"]
+[ext_resource type="Texture2D" uid="uid://dr1tp4swwkgw5" path="res://assets/icons/coin.png" id="1"]
 [ext_resource type="FontFile" uid="uid://bver225owtm3o" path="res://assets/monogram.ttf" id="2"]
-[ext_resource type="Texture2D" uid="uid://lpg2amf4i7le" path="res://assets/beaker.png" id="3"]
-[ext_resource type="Texture2D" path="res://assets/food.png" id="4"]
-[ext_resource type="Texture2D" path="res://assets/copper.png" id="5"]
-[ext_resource type="Texture2D" path="res://assets/iron.png" id="6"]
-[ext_resource type="Texture2D" path="res://assets/steel.png" id="7"]
-[ext_resource type="Texture2D" path="res://assets/oil.png" id="8"]
+[ext_resource type="Texture2D" uid="uid://lpg2amf4i7le" path="res://assets/icons/beaker.png" id="3"]
+[ext_resource type="Texture2D" path="res://assets/icons/food.png" id="4"]
+[ext_resource type="Texture2D" path="res://assets/icons/copper.png" id="5"]
+[ext_resource type="Texture2D" path="res://assets/icons/iron.png" id="6"]
+[ext_resource type="Texture2D" path="res://assets/icons/steel.png" id="7"]
+[ext_resource type="Texture2D" path="res://assets/icons/oil.png" id="8"]
 
 [sub_resource type="LabelSettings" id="LabelSettings_gold"]
 font = ExtResource("2")

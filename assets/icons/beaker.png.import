@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://ddok0pu408ipv"
-path="res://.godot/imported/food.png-9e0d53514077999544b4b907e2400ef3.ctex"
+uid="uid://lpg2amf4i7le"
+path="res://.godot/imported/beaker.png-05507b009a5fa13ac3831323aba0dddf.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/food.png"
-dest_files=["res://.godot/imported/food.png-9e0d53514077999544b4b907e2400ef3.ctex"]
+source_file="res://assets/icons/beaker.png"
+dest_files=["res://.godot/imported/beaker.png-05507b009a5fa13ac3831323aba0dddf.ctex"]
 
 [params]
 

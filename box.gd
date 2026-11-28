@@ -20,7 +20,7 @@ func _draw() -> void:
 	draw_rect(Rect2(Vector2.ZERO, box_size), fill)
 	draw_rect(Rect2(Vector2.ZERO, box_size), BORDER_COLOR, false, BORDER_WIDTH)
 
-	var font := ThemeDB.fallback_font
+	var font := preload("res://assets/monogram.ttf")
 	var font_size := 16
 	var label := "ACTIVE" if is_active else "INACTIVE"
 	var text_w := font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x

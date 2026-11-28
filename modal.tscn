@@ -45,6 +45,7 @@ custom_minimum_size = Vector2(0, 16)
 [node name="SettingsButton" type="Button" parent="MarginContainer/VBox"]
 layout_mode = 2
 text = "Settings"
+theme_override_fonts/font = ExtResource("2")
 
 [node name="Spacer2" type="Control" parent="MarginContainer/VBox"]
 layout_mode = 2
@@ -53,6 +54,7 @@ custom_minimum_size = Vector2(0, 8)
 [node name="SaveExitButton" type="Button" parent="MarginContainer/VBox"]
 layout_mode = 2
 text = "Save and Exit"
+theme_override_fonts/font = ExtResource("2")
 
 [node name="Spacer3" type="Control" parent="MarginContainer/VBox"]
 layout_mode = 2
@@ -61,6 +63,7 @@ custom_minimum_size = Vector2(0, 8)
 [node name="CloseButton" type="Button" parent="MarginContainer/VBox"]
 layout_mode = 2
 text = "Close"
+theme_override_fonts/font = ExtResource("2")
 
 [connection signal="pressed" from="MarginContainer/VBox/SettingsButton" to="." method="_on_settings_pressed"]
 [connection signal="pressed" from="MarginContainer/VBox/SaveExitButton" to="." method="_on_save_exit_pressed"]
