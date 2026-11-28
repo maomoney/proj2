@@ -52,14 +52,27 @@ const SEPARATOR_COLOR := Color(0.75, 0.73, 0.68)
 
 const COIN_TEXTURE   := preload("res://assets/coin.png")
 const BEAKER_TEXTURE := preload("res://assets/beaker.png")
-const LABEL_FONT     := preload("res://assets/Kubasta.ttf")
+const LABEL_FONT     := preload("res://assets/monogram.ttf")
 const ICON_BUILDING_PNG := preload("res://assets/Icons_Map_Markers.png")
 const ICON_BUILDING     := Vector2i(0, 3)
 const ICON_UNIT_PNG     := preload("res://assets/Icons_RPG.png")
 const ICON_UNIT         := Vector2i(0, 0)
-const ICON_TECH_PNG     := preload("res://assets/Icons_Alchemy.png")
-const ICON_TECH         := Vector2i(2, 6)
-const CARD_BG_TEXTURE   := preload("res://assets/card2.png")
+const ICON_TECH_PNG     := preload("res://assets/beaker.png")
+const ICON_TECH         := Vector2i(0, 0)
+const CARD_BG_TEXTURES := {
+	"Building": preload("res://assets/card4.png"),
+	"Unit":     preload("res://assets/card5.png"),
+	"Tech":     preload("res://assets/card3.png"),
+}
+const CARD_BG_DEFAULT := preload("res://assets/card3.png")
+
+const UPKEEP_ICONS := {
+	"food":   preload("res://assets/food.png"),
+	"copper": preload("res://assets/copper.png"),
+	"iron":   preload("res://assets/iron.png"),
+	"steel":  preload("res://assets/steel.png"),
+	"oil":    preload("res://assets/oil.png"),
+}
 
 # const TYPE_COLORS := {
 # 	"Building":     Color(0.52, 0.18, 0.80),
@@ -90,7 +103,8 @@ func _get_rounded_rect_points(rect: Rect2, radius: float, segments: int = 8) -> 
 	return points
 
 func _draw() -> void:
-	var tex := CARD_BG_TEXTURE
+	var type_str_bg: String = CardData.get_type(card_id) if not card_id.is_empty() else ""
+	var tex: Texture2D = CARD_BG_TEXTURES.get(type_str_bg, CARD_BG_DEFAULT)
 	var tex_size := tex.get_size()
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2(card_size.x / tex_size.x, card_size.y / tex_size.y))
 	draw_texture(tex, Vector2.ZERO)
@@ -112,21 +126,34 @@ func _draw() -> void:
 	var type_col: Color  = TYPE_COLORS.get(type_str, Color.GRAY)
 	var icon_png: Texture2D = data.get("icon_png", {"Building": ICON_BUILDING_PNG, "Unit": ICON_UNIT_PNG, "Tech": ICON_TECH_PNG}.get(type_str, ICON_BUILDING_PNG))
 	var icon_cell: Vector2i = data.get("icon",     {"Building": ICON_BUILDING,    "Unit": ICON_UNIT,    "Tech": ICON_TECH   }.get(type_str, Vector2i(0, 0)))
-	var icon_dst := Rect2(Vector2(7.0, 6.0), Vector2(8.0, 8.0))
-	draw_string(font, Vector2(17.0, 13.0), name_str.to_upper(),
-			HORIZONTAL_ALIGNMENT_LEFT, text_width - 14.0, 9, type_col)
+	var icon_dst := Rect2(Vector2(9.0, 9.0), Vector2(10.0, 10.0))
 	draw_texture_rect(_get_icon_tex(icon_png, icon_cell, type_col), icon_dst, false)
+	draw_string(font, Vector2(28.0, 17.0), name_str.to_upper(),
+			HORIZONTAL_ALIGNMENT_LEFT, text_width - 14.0, 14, type_col)
 
-	# draw_line(Vector2(margin, 21.0), Vector2(card_size.x - margin, 21.0), SEPARATOR_COLOR, 1.0)
 
-	var tile_size = card_size.x - margin * 2.0
-	draw_rect(Rect2(Vector2(margin, 20.0), Vector2(tile_size, int(tile_size * 2 / 3) )), SEPARATOR_COLOR)
+	
 
+	# Upkeep icons
+	var upkeep: Dictionary = data.get("upkeep", {})
+	if not upkeep.is_empty():
+		var icon_size := Vector2(12, 12)
+		var gap := 2.0
+		var ux := 10
+		var uy := 75.0
+		for res_name in upkeep:
+			var count: int = int(upkeep[res_name])
+			var tex_icon: Texture2D = UPKEEP_ICONS.get(res_name)
+			if tex_icon == null:
+				continue
+			for i in count:
+				draw_texture_rect(tex_icon, Rect2(Vector2(ux, uy), icon_size), false)
+				ux += icon_size.x + gap
 
 	# Description
 	var desc_str: String = data.get("description", "")
-	draw_multiline_string(font, Vector2(margin, 85.0), desc_str,
-			HORIZONTAL_ALIGNMENT_LEFT, text_width, 8, 4, TEXT_COLOR_DIM)
+	draw_multiline_string(font, Vector2(margin + 8, 104.0), desc_str,
+			HORIZONTAL_ALIGNMENT_LEFT, text_width - 10, 12, 4, TEXT_COLOR_DIM)
 
 	# Sell value, centered above the card (below would be off-screen for hand cards)
 	if show_cost:

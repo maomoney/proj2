@@ -2,11 +2,12 @@ class_name CardData
 
 const UNITS: Dictionary = {
 	"clubman": {
-		"name":        "Clubman",
+		"name":        "Musketman",
 		"description": "Stone age melee unit",
 		"cost":        5,
 		"icon_png": 	preload("res://assets/Icons_RPG.png"),  # optional png override
 		"icon":    	 	Vector2i(10, 0),
+		"upkeep": 		{"food": 2, "iron": 1 }
 	},
 	"bowman": {
 		"name":        "Bowman",
@@ -15,6 +16,7 @@ const UNITS: Dictionary = {
 		"requires":	   ["archery"],
 		"icon_png": 	preload("res://assets/Icons_RPG.png"),  # optional png override
 		"icon":    	 	Vector2i(5, 0),
+		"upkeep": 		{"food": 1}
 	},
 }
 
@@ -25,6 +27,7 @@ const BUILDINGS: Dictionary = {
 		"cost":        5,
 		"icon_png": 	preload("res://assets/Icons_Food.png"),  # optional png override
 		"icon":    	 	Vector2i(1, 0),
+		"upkeep": 		{"food": 2, "oil": 1}
 	},
 	"granary": {
 		"name":        "Granary",

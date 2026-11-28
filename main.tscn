@@ -1,7 +1,7 @@
 [gd_scene format=3 uid="uid://bfiuqc5i34jy"]
 
 [ext_resource type="Script" uid="uid://dyvo10e317avv" path="res://main_menu.gd" id="1"]
-[ext_resource type="FontFile" uid="uid://bver225owtm3o" path="res://assets/Kubasta.ttf" id="2_0xm2m"]
+[ext_resource type="FontFile" uid="uid://bver225owtm3o" path="res://assets/monogram.ttf" id="2_0xm2m"]
 
 [sub_resource type="LabelSettings" id="LabelSettings_8wcin"]
 font = ExtResource("2_0xm2m")

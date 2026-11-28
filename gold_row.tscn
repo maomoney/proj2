@@ -1,0 +1,166 @@
+[gd_scene load_steps=10 format=3]
+
+[ext_resource type="Texture2D" uid="uid://dr1tp4swwkgw5" path="res://assets/coin.png" id="1"]
+[ext_resource type="FontFile" uid="uid://bver225owtm3o" path="res://assets/monogram.ttf" id="2"]
+[ext_resource type="Texture2D" uid="uid://lpg2amf4i7le" path="res://assets/beaker.png" id="3"]
+[ext_resource type="Texture2D" path="res://assets/food.png" id="4"]
+[ext_resource type="Texture2D" path="res://assets/copper.png" id="5"]
+[ext_resource type="Texture2D" path="res://assets/iron.png" id="6"]
+[ext_resource type="Texture2D" path="res://assets/steel.png" id="7"]
+[ext_resource type="Texture2D" path="res://assets/oil.png" id="8"]
+
+[sub_resource type="LabelSettings" id="LabelSettings_gold"]
+font = ExtResource("2")
+font_size = 20
+font_color = Color(0.949, 0.761, 0.051, 1)
+
+[node name="GoldRow" type="HBoxContainer"]
+offset_left = 10.0
+offset_top = 10.0
+offset_right = 240.0
+offset_bottom = 36.0
+alignment = 1
+
+[node name="CoinIcon" type="TextureRect" parent="."]
+custom_minimum_size = Vector2(18, 18)
+layout_mode = 2
+texture = ExtResource("1")
+expand_mode = 3
+stretch_mode = 5
+
+[node name="CoinGap" type="Control" parent="."]
+custom_minimum_size = Vector2(5, 0)
+layout_mode = 2
+
+[node name="GoldLabel" type="Label" parent="."]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.949, 0.761, 0.051, 1)
+text = "0"
+label_settings = SubResource("LabelSettings_gold")
+
+[node name="Spacer" type="Control" parent="."]
+custom_minimum_size = Vector2(16, 0)
+layout_mode = 2
+
+[node name="ScienceIcon" type="TextureRect" parent="."]
+custom_minimum_size = Vector2(18, 18)
+layout_mode = 2
+texture = ExtResource("3")
+expand_mode = 3
+stretch_mode = 5
+
+[node name="ScienceGap" type="Control" parent="."]
+custom_minimum_size = Vector2(0, 0)
+layout_mode = 2
+
+[node name="ScienceLabel" type="Label" parent="."]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.4, 0.78, 1.0, 1)
+theme_override_fonts/font = ExtResource("2")
+theme_override_font_sizes/font_size = 20
+text = "0"
+
+[node name="Spacer2" type="Control" parent="."]
+custom_minimum_size = Vector2(16, 0)
+layout_mode = 2
+
+[node name="FoodIcon" type="TextureRect" parent="."]
+custom_minimum_size = Vector2(18, 18)
+layout_mode = 2
+texture = ExtResource("4")
+expand_mode = 3
+stretch_mode = 5
+
+[node name="FoodGap" type="Control" parent="."]
+custom_minimum_size = Vector2(5, 0)
+layout_mode = 2
+
+[node name="FoodLabel" type="Label" parent="."]
+layout_mode = 2
+theme_override_fonts/font = ExtResource("2")
+theme_override_font_sizes/font_size = 20
+text = "0/0"
+
+[node name="Spacer3" type="Control" parent="."]
+custom_minimum_size = Vector2(16, 0)
+layout_mode = 2
+
+[node name="CopperIcon" type="TextureRect" parent="."]
+custom_minimum_size = Vector2(18, 18)
+layout_mode = 2
+texture = ExtResource("5")
+expand_mode = 3
+stretch_mode = 5
+
+[node name="CopperGap" type="Control" parent="."]
+custom_minimum_size = Vector2(5, 0)
+layout_mode = 2
+
+[node name="CopperLabel" type="Label" parent="."]
+layout_mode = 2
+theme_override_fonts/font = ExtResource("2")
+theme_override_font_sizes/font_size = 20
+text = "0/0"
+
+[node name="Spacer4" type="Control" parent="."]
+custom_minimum_size = Vector2(16, 0)
+layout_mode = 2
+
+[node name="IronIcon" type="TextureRect" parent="."]
+custom_minimum_size = Vector2(18, 18)
+layout_mode = 2
+texture = ExtResource("6")
+expand_mode = 3
+stretch_mode = 5
+
+[node name="IronGap" type="Control" parent="."]
+custom_minimum_size = Vector2(5, 0)
+layout_mode = 2
+
+[node name="IronLabel" type="Label" parent="."]
+layout_mode = 2
+theme_override_fonts/font = ExtResource("2")
+theme_override_font_sizes/font_size = 20
+text = "0/0"
+
+[node name="Spacer5" type="Control" parent="."]
+custom_minimum_size = Vector2(16, 0)
+layout_mode = 2
+
+[node name="SteelIcon" type="TextureRect" parent="."]
+custom_minimum_size = Vector2(18, 18)
+layout_mode = 2
+texture = ExtResource("7")
+expand_mode = 3
+stretch_mode = 5
+
+[node name="SteelGap" type="Control" parent="."]
+custom_minimum_size = Vector2(5, 0)
+layout_mode = 2
+
+[node name="SteelLabel" type="Label" parent="."]
+layout_mode = 2
+theme_override_fonts/font = ExtResource("2")
+theme_override_font_sizes/font_size = 20
+text = "0/0"
+
+[node name="Spacer6" type="Control" parent="."]
+custom_minimum_size = Vector2(16, 0)
+layout_mode = 2
+
+[node name="OilIcon" type="TextureRect" parent="."]
+custom_minimum_size = Vector2(18, 18)
+layout_mode = 2
+texture = ExtResource("8")
+expand_mode = 3
+stretch_mode = 5
+
+[node name="OilGap" type="Control" parent="."]
+custom_minimum_size = Vector2(0, 0)
+layout_mode = 2
+
+[node name="OilLabel" type="Label" parent="."]
+layout_mode = 2
+theme_override_fonts/font = ExtResource("2")
+theme_override_font_sizes/font_size = 20
+text = "0/0"
