@@ -60,11 +60,21 @@ const ICON_UNIT         := Vector2i(0, 0)
 const ICON_TECH_PNG     := preload("res://assets/beaker.png")
 const ICON_TECH         := Vector2i(0, 0)
 const CARD_BG_TEXTURES := {
-	"Building": preload("res://assets/card4.png"),
-	"Unit":     preload("res://assets/card5.png"),
-	"Tech":     preload("res://assets/card3.png"),
+	"Building": preload("res://assets/cards/card4.png"),
+	"Unit":     preload("res://assets/cards/card5.png"),
+	"Tech":     preload("res://assets/cards/card3.png"),
 }
-const CARD_BG_DEFAULT := preload("res://assets/card3.png")
+const CARD_BG_DEFAULT := preload("res://assets/cards/card3.png")
+
+const STAT_ICONS := {
+	"atk":   preload("res://assets/icons/atk.png"),
+	"hp":    preload("res://assets/icons/hp.png"),
+	"range": preload("res://assets/icons/range.png"),
+	"def":   preload("res://assets/icons/def.png"),
+	"speed": preload("res://assets/icons/speed.png"),
+}
+const STAT_COL1 := ["atk", "def", "hp"]
+const STAT_COL2 := ["range", "speed"]
 
 const UPKEEP_ICONS := {
 	"food":   preload("res://assets/food.png"),
@@ -120,27 +130,43 @@ func _draw() -> void:
 	var margin     := 7.0
 	var text_width := card_size.x - margin * 2.0
 
-	# Type with icon
 	var type_str: String = CardData.get_type(card_id)
-	var name_str: String = data.get("name", "")
 	var type_col: Color  = TYPE_COLORS.get(type_str, Color.GRAY)
-	var icon_png: Texture2D = data.get("icon_png", {"Building": ICON_BUILDING_PNG, "Unit": ICON_UNIT_PNG, "Tech": ICON_TECH_PNG}.get(type_str, ICON_BUILDING_PNG))
-	var icon_cell: Vector2i = data.get("icon",     {"Building": ICON_BUILDING,    "Unit": ICON_UNIT,    "Tech": ICON_TECH   }.get(type_str, Vector2i(0, 0)))
-	var icon_dst := Rect2(Vector2(9.0, 9.0), Vector2(10.0, 10.0))
-	draw_texture_rect(_get_icon_tex(icon_png, icon_cell, type_col), icon_dst, false)
-	draw_string(font, Vector2(28.0, 17.0), name_str.to_upper(),
+	# var icon_png: Texture2D = data.get("icon_png", {"Building": ICON_BUILDING_PNG, "Unit": ICON_UNIT_PNG, "Tech": ICON_TECH_PNG}.get(type_str, ICON_BUILDING_PNG))
+	# var icon_cell: Vector2i = data.get("icon",     {"Building": ICON_BUILDING,    "Unit": ICON_UNIT,    "Tech": ICON_TECH   }.get(type_str, Vector2i(0, 0)))
+	# var icon_dst := Rect2(Vector2(9.0, 9.0), Vector2(10.0, 10.0))
+	# draw_texture_rect(_get_icon_tex(icon_png, icon_cell, type_col), icon_dst, false)
+	var name_str: String = data.get("name", "")
+	draw_string(font, Vector2(margin + 5.0, 17.0), name_str.to_upper(),
 			HORIZONTAL_ALIGNMENT_LEFT, text_width - 14.0, 14, type_col)
 
 
-	
+	# Unit stat icons
+	if type_str == "Unit":
+		var stat_icon_size := Vector2(10, 10)
+		var stat_y := 28.0
+		var stat_gap := 2.0
+		var col_x := [margin + 5, margin + 58.0]
+		for col in 2:
+			var sy := stat_y
+			var keys: Array = STAT_COL1 if col == 0 else STAT_COL2
+			for key in keys:
+				if not data.has(key):
+					continue
+				var sx: float = col_x[col]
+				var stat_tex: Texture2D = STAT_ICONS[key]
+				draw_texture_rect(stat_tex, Rect2(Vector2(sx, sy), stat_icon_size), false)
+				draw_string(font, Vector2(sx + stat_icon_size.x + 3.0, sy + 8.0), str(data[key]),
+						HORIZONTAL_ALIGNMENT_LEFT, -1, 12  , TEXT_COLOR)
+				sy += stat_icon_size.y + stat_gap
 
 	# Upkeep icons
 	var upkeep: Dictionary = data.get("upkeep", {})
 	if not upkeep.is_empty():
-		var icon_size := Vector2(12, 12)
+		var icon_size := Vector2(16.0, 16.0)
 		var gap := 2.0
-		var ux := 10
-		var uy := 75.0
+		var ux := 10.0
+		var uy := 72.0
 		for res_name in upkeep:
 			var count: int = int(upkeep[res_name])
 			var tex_icon: Texture2D = UPKEEP_ICONS.get(res_name)

@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://byjhrbwh4pwjt"
-path="res://.godot/imported/card4.png-8809445e99bd6ebb5decd0fde969ff15.ctex"
+uid="uid://xjhi16q25r2y"
+path="res://.godot/imported/speed.png-4b0c76ec9128021920a1fb65881253fb.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/card4.png"
-dest_files=["res://.godot/imported/card4.png-8809445e99bd6ebb5decd0fde969ff15.ctex"]
+source_file="res://assets/icons/speed.png"
+dest_files=["res://.godot/imported/speed.png-4b0c76ec9128021920a1fb65881253fb.ctex"]
 
 [params]
 
