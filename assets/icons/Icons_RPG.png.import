@@ -3,7 +3,7 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://b45kso11cjp8s"
-path="res://.godot/imported/Icons_RPG.png-ced32a4e70d784fa81ff0e188f2503fe.ctex"
+path="res://.godot/imported/Icons_RPG.png-046482b20025b23cc1553885ee61b1fa.ctex"
 metadata={
 "vram_texture": false
 }
@@ -11,7 +11,7 @@ metadata={
 [deps]
 
 source_file="res://assets/icons/Icons_RPG.png"
-dest_files=["res://.godot/imported/Icons_RPG.png-ced32a4e70d784fa81ff0e188f2503fe.ctex"]
+dest_files=["res://.godot/imported/Icons_RPG.png-046482b20025b23cc1553885ee61b1fa.ctex"]
 
 [params]
 

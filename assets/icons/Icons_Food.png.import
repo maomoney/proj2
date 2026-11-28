@@ -3,7 +3,7 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://crmyuaipkkpe0"
-path="res://.godot/imported/Icons_Food.png-57315c0b5590e613ee09d71bc221794b.ctex"
+path="res://.godot/imported/Icons_Food.png-7e73be5b76e411c87f08a6e9028ba33f.ctex"
 metadata={
 "vram_texture": false
 }
@@ -11,7 +11,7 @@ metadata={
 [deps]
 
 source_file="res://assets/icons/Icons_Food.png"
-dest_files=["res://.godot/imported/Icons_Food.png-57315c0b5590e613ee09d71bc221794b.ctex"]
+dest_files=["res://.godot/imported/Icons_Food.png-7e73be5b76e411c87f08a6e9028ba33f.ctex"]
 
 [params]
 

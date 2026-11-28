@@ -11,10 +11,11 @@ const SAVE_PATH := "user://save.json"
 
 func save_game(p_cards: Array, p_hand_cards: Array[String], p_gold: int, p_science: int = 0) -> void:
 	var data := {
-		"gold":       p_gold,
-		"science":    p_science,
-		"hand_cards": p_hand_cards,
-		"cards":      [],
+		"gold":             p_gold,
+		"science":          p_science,
+		"hand_cards":       p_hand_cards,
+		"techs_researched": techs_researched,
+		"cards":            [],
 	}
 	for card in p_cards:
 		data["cards"].append({"x": card.position.x, "y": card.position.y, "card_id": card.card_id})
@@ -31,6 +32,7 @@ func load_game() -> Dictionary:
 	var card_states: Array = []
 	for c in raw.get("cards", []):
 		card_states.append({"position": Vector2(c["x"], c["y"]), "card_id": c.get("card_id", "")})
+	techs_researched = Array(raw.get("techs_researched", []), TYPE_STRING, "", null)
 	return {
 		"gold":       int(raw.get("gold", 10)),
 		"science":    int(raw.get("science", 0)),

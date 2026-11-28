@@ -3,7 +3,7 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://c6xrcf6n7e6vc"
-path="res://.godot/imported/steel.png-316d9dcd99cf0a26f91e512c06ba7c55.ctex"
+path="res://.godot/imported/steel.png-9bf8b2b20c10295e05d82219812b50cf.ctex"
 metadata={
 "vram_texture": false
 }
@@ -11,7 +11,7 @@ metadata={
 [deps]
 
 source_file="res://assets/icons/steel.png"
-dest_files=["res://.godot/imported/steel.png-316d9dcd99cf0a26f91e512c06ba7c55.ctex"]
+dest_files=["res://.godot/imported/steel.png-9bf8b2b20c10295e05d82219812b50cf.ctex"]
 
 [params]
 

@@ -10,7 +10,7 @@ metadata={
 
 [deps]
 
-source_file="res://assets/icons/icons/speed.png"
+source_file="res://assets/icons/speed.png"
 dest_files=["res://.godot/imported/speed.png-4b0c76ec9128021920a1fb65881253fb.ctex"]
 
 [params]

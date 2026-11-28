@@ -3,7 +3,7 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://dt828po5g1lko"
-path="res://.godot/imported/Icons_Map_Markers.png-0925515467dcf4a42d3c20608746bac7.ctex"
+path="res://.godot/imported/Icons_Map_Markers.png-8a0be07ee332f43a80599a91d0511e43.ctex"
 metadata={
 "vram_texture": false
 }
@@ -11,7 +11,7 @@ metadata={
 [deps]
 
 source_file="res://assets/icons/Icons_Map_Markers.png"
-dest_files=["res://.godot/imported/Icons_Map_Markers.png-0925515467dcf4a42d3c20608746bac7.ctex"]
+dest_files=["res://.godot/imported/Icons_Map_Markers.png-8a0be07ee332f43a80599a91d0511e43.ctex"]
 
 [params]
 
