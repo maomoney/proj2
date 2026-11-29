@@ -14,6 +14,10 @@ func _on_confirm_dialog_confirmed() -> void:
 
 func _start_new_game() -> void:
 	GameState.should_load_save = false
+	GameState.gold = 200
+	GameState.science = 200
+	GameState.hand_cards.clear()
+	GameState.techs_researched.clear()
 	get_tree().change_scene_to_file("res://shop.tscn")
 
 func _on_load_button_pressed() -> void:

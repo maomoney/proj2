@@ -6,7 +6,7 @@ const REFRESH_COST_INITIAL = 2
 const REFRESH_COST_INCREMENT = 1
 
 const CARD_WIDTH := 100.0
-const CARD_SPACING    := 106.0
+const CARD_SPACING    := 105.0
 
 const SHOP_SCALE    := 1.1
 const SHOP_LIFT 	:= 0
@@ -66,6 +66,11 @@ func _ready() -> void:
 	_hand = HandManager.new()
 	_hand.setup(self, _top_layer, _sell_drop_zone)
 	_hand.sell_requested.connect(_sell_hand_card)
+	_hand.card_drag_started.connect(func() -> void: $UI/TitleRow/RefreshButton.disabled = true)
+	_hand.card_drag_ended.connect(func() -> void:
+		if _shop_card_dragging == null:
+			$UI/TitleRow/RefreshButton.disabled = false
+	)
 
 	$UI/Modal.close()
 	$UI/SettingsModal.hide()
@@ -91,6 +96,7 @@ func _ready() -> void:
 		gold = state.get("gold", gold)
 		science = state.get("science", science)
 		_hand.hand_cards.assign(state.get("hand_cards", _hand.hand_cards))
+		techs_researched.assign(GameState.techs_researched)
 		var card_states: Array = state.get("cards", [])
 		_spawn_cards(card_states.size() if card_states.size() > 0 else card_count)
 		for i in cards.size():
@@ -193,7 +199,7 @@ func _add_cost_label(card: Node2D) -> void:
 	var is_tech := CardData.get_type(card.card_id) == "Tech"
 	var icon_rect := TextureRect.new()
 	icon_rect.texture = BEAKER_TEXTURE if is_tech else COIN_TEXTURE
-	icon_rect.custom_minimum_size = Vector2(24, 24)
+	icon_rect.custom_minimum_size = Vector2(32, 32)
 	icon_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	icon_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	icon_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -205,7 +211,7 @@ func _add_cost_label(card: Node2D) -> void:
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	label.add_theme_color_override("font_color", SCIENCE_LABEL_COLOR if is_tech else COST_LABEL_COLOR)
 	label.add_theme_font_override("font", LABEL_FONT)
-	label.add_theme_font_size_override("font_size", 14)
+	label.add_theme_font_size_override("font_size", 20. )
 	hbox.add_child(label)
 
 	# card.position is its slot at spawn time; cards[] is still filling, so _shop_card_position would be off.
@@ -242,7 +248,7 @@ func _preview_position(mouse: Vector2) -> Vector2:
 
 func _process(_delta: float) -> void:
 	_hand.process_drag()
-	var want_preview: bool = _shop_card_hovered != null and not _shop_card_hovered.dragging
+	var want_preview: bool = _shop_card_hovered != null and not _shop_card_hovered.dragging and _hand._hand_card_dragging == null
 	if want_preview:
 		if not is_instance_valid(_shop_hover_preview):
 			var preview := Node2D.new()
@@ -271,7 +277,9 @@ func _connect_shop_hover(card: Node2D) -> void:
 	card.drag_started.connect(func() -> void:
 		_shop_card_dragging = card
 		_shop_card_hovered = null
-		card.z_index = 100
+		_hand.lift_card(card)
+		_hand.suppress_preview = true
+		$UI/TitleRow/RefreshButton.disabled = true
 		get_tree().create_timer(0.3).timeout.connect(func() -> void:
 			if is_instance_valid(card) and card.dragging:
 				_drop_zone.show()
@@ -279,8 +287,11 @@ func _connect_shop_hover(card: Node2D) -> void:
 	)
 	card.drag_ended.connect(func() -> void:
 		_shop_card_dragging = null
-		card.z_index = 0
+		_hand.suppress_preview = false
+		_hand.drop_card(card)
 		_drop_zone.hide()
+		if _hand._hand_card_dragging == null:
+			$UI/TitleRow/RefreshButton.disabled = false
 		var drop_y: float = card.global_position.y + card_h / 2.0
 		if drop_y >= get_viewport_rect().size.y / 2.0:
 			card.purchased.emit()
@@ -438,9 +449,11 @@ func _on_resolution_selected(index: int) -> void:
 	get_window().move_to_center()
 
 func quick_save() -> void:
+	GameState.techs_researched.assign(techs_researched)
 	GameState.save_game(cards, _hand.hand_cards, gold, science)
 
 func _on_save_exit_pressed() -> void:
+	GameState.techs_researched.assign(techs_researched)
 	GameState.save_game(cards, _hand.hand_cards, gold, science)
 	get_tree().change_scene_to_file("res://main.tscn")
 

@@ -34,10 +34,11 @@ func load_game() -> Dictionary:
 		card_states.append({"position": Vector2(c["x"], c["y"]), "card_id": c.get("card_id", "")})
 	techs_researched = Array(raw.get("techs_researched", []), TYPE_STRING, "", null)
 	return {
-		"gold":       int(raw.get("gold", 10)),
-		"science":    int(raw.get("science", 0)),
-		"hand_cards": raw.get("hand_cards", []),
-		"cards":      card_states,
+		"gold":             int(raw.get("gold", 10)),
+		"science":          int(raw.get("science", 0)),
+		"hand_cards":       raw.get("hand_cards", []),
+		"techs_researched": techs_researched,
+		"cards":            card_states,
 	}
 
 func has_save() -> bool:

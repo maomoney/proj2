@@ -11,6 +11,8 @@ const HAND_ARC_SEP_DEG := 5.0
 const HAND_ARC_MAX_DEG := 40.0
 
 signal sell_requested(card: Node2D)
+signal card_drag_started
+signal card_drag_ended
 
 var hand_cards: Array[String] = []
 var hand_nodes: Array[Node2D] = []
@@ -18,6 +20,7 @@ var hand_card_hovered: Node2D = null
 var _hand_card_dragging: Node2D = null
 var _preview_card: Node2D = null
 var show_sell_value := true
+var suppress_preview := false
 
 var _parent: Node2D
 var _top_layer: CanvasLayer
@@ -34,9 +37,7 @@ func spawn() -> void:
 	hand_nodes.clear()
 	hand_card_hovered = null
 	_hand_card_dragging = null
-	if _preview_card != null:
-		_preview_card.queue_free()
-		_preview_card = null
+	_free_preview()
 	if hand_cards.is_empty():
 		return
 	for i in hand_cards.size():
@@ -117,6 +118,7 @@ func remove_and_reindex(card: Node2D) -> void:
 	hand_nodes.erase(card)
 	if hand_card_hovered == card:
 		hand_card_hovered = null
+	_free_preview()
 	card.queue_free()
 	for i in hand_nodes.size():
 		hand_nodes[i].set_meta("hand_index", i)
@@ -161,9 +163,7 @@ func unhover(card: Node2D) -> void:
 	if not card.dragging:
 		card.show_cost = false
 	card.modulate.a = 1.0
-	if _preview_card != null:
-		_preview_card.queue_free()
-		_preview_card = null
+	_free_preview()
 	drop_card(card)
 	var idx  := card.get_meta("hand_index") as int
 	var tw := _parent.create_tween().set_parallel(true)
@@ -190,16 +190,18 @@ func _connect_hover(card: Node2D, base_z: int) -> void:
 		_hand_card_dragging = card
 		card.rotation = 0.0
 		card.show_cost = show_sell_value
-		_parent.get_tree().create_timer(0.2).timeout.connect(func() -> void:
-			if is_instance_valid(card) and card.dragging and _sell_drop_zone != null:
-				_sell_drop_zone.show()
-		)
+		lift_card(card)
+		card_drag_started.emit()
+		if is_instance_valid(card) and card.dragging and _sell_drop_zone != null:
+			_sell_drop_zone.show()
 	)
 	card.drag_ended.connect(func() -> void:
 		_hand_card_dragging = null
+		card_drag_ended.emit()
 		if _sell_drop_zone != null:
 			_sell_drop_zone.hide()
 		card.show_cost = false
+		drop_card(card)
 		var drop_y: float = card.global_position.y + card_h / 2.0
 		if drop_y <= _parent.get_viewport_rect().size.y / 3.0:
 			sell_requested.emit(card)
@@ -211,7 +213,7 @@ func _connect_hover(card: Node2D, base_z: int) -> void:
 			tw.tween_property(card, "rotation", card_rotation(idx), HAND_TWEEN_T)
 	)
 	card.mouse_entered.connect(func() -> void:
-		if hand_card_hovered == card:
+		if hand_card_hovered == card or not hand_nodes.has(card):
 			return
 		if _hand_card_dragging != null and _hand_card_dragging != card:
 			return
@@ -239,11 +241,19 @@ func _connect_hover(card: Node2D, base_z: int) -> void:
 			_hover(next)
 	)
 
+func _free_preview() -> void:
+	if is_instance_valid(_preview_card):
+		_preview_card.queue_free()
+	_preview_card = null
+
 func _hover(card: Node2D) -> void:
 	hand_card_hovered = card
+	_free_preview()
 	card.modulate.a = 0.5
 	var idx := card.get_meta("hand_index") as int
 	_parent.create_tween().tween_property(card, "position", card_position(idx) + Vector2(0.0, -HAND_LIFT), HAND_TWEEN_T)
+	if suppress_preview:
+		return
 	var preview := Node2D.new()
 	preview.set_script(CARD_SCRIPT)
 	preview.card_id = card.card_id

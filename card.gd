@@ -1,25 +1,25 @@
 extends Node2D
 
-static var _icon_cache: Dictionary = {}
+# static var _icon_cache: Dictionary = {}
 
-static func _get_icon_tex(png: Texture2D, cell: Vector2i, color: Color) -> ImageTexture:
-	var key := "%d_%d_%d_%x" % [png.get_rid().get_id(), cell.x, cell.y, color.to_rgba32()]
-	if _icon_cache.has(key):
-		return _icon_cache[key]
-	var src: Image = png.get_image()
-	src.convert(Image.FORMAT_RGBA8)
-	var region := Rect2i(cell.x * 16, cell.y * 16, 16, 16)
-	var img: Image = src.get_region(region)
-	for y in 16:
-		for x in 16:
-			var px := img.get_pixel(x, y)
-			if px.a < 0.5:
-				img.set_pixel(x, y, Color(0, 0, 0, 0))
-			else:
-				img.set_pixel(x, y, Color(color.r, color.g, color.b, 1.0 - px.r))
-	var tex := ImageTexture.create_from_image(img)
-	_icon_cache[key] = tex
-	return tex
+# static func _get_icon_tex(png: Texture2D, cell: Vector2i, color: Color) -> ImageTexture:
+# 	var key := "%d_%d_%d_%x" % [png.get_rid().get_id(), cell.x, cell.y, color.to_rgba32()]
+# 	if _icon_cache.has(key):
+# 		return _icon_cache[key]
+# 	var src: Image = png.get_image()
+# 	src.convert(Image.FORMAT_RGBA8)
+# 	var region := Rect2i(cell.x * 16, cell.y * 16, 16, 16)
+# 	var img: Image = src.get_region(region)
+# 	for y in 16:
+# 		for x in 16:
+# 			var px := img.get_pixel(x, y)
+# 			if px.a < 0.5:
+# 				img.set_pixel(x, y, Color(0, 0, 0, 0))
+# 			else:
+# 				img.set_pixel(x, y, Color(color.r, color.g, color.b, 1.0 - px.r))
+# 	var tex := ImageTexture.create_from_image(img)
+# 	_icon_cache[key] = tex
+# 	return tex
 
 signal purchased
 signal mouse_entered
@@ -46,24 +46,28 @@ const DRAG_THRESHOLD  := 5.0
 const BG_COLOR        := Color(0.97, 0.95, 0.90)
 const BORDER_COLOR    := Color(0.0, 0.0, 0.0)
 const BORDER_WIDTH    := 1.0
-const TEXT_COLOR      := Color(0.1,  0.1,  0.1)
-const TEXT_COLOR_DIM  := Color(0.35, 0.35, 0.35)
+const TEXT_COLOR      := Color(0,  0,  0)
+const TEXT_COLOR_DIM  := Color(0.2, 0.2, 0.2)
 const GOLD_COLOR      := Color(0.949, 0.761, 0.051, 1)
 const SEPARATOR_COLOR := Color(0.75, 0.73, 0.68)
 
 const COIN_TEXTURE   := preload("res://assets/icons/coin.png")
 const BEAKER_TEXTURE := preload("res://assets/icons/beaker.png")
+const WORKER_TEXTURE := preload("res://assets/icons/worker.png")
 const LABEL_FONT     := preload("res://assets/monogram.ttf")
-const ICON_BUILDING_PNG := preload("res://assets/icons/Icons_Map_Markers.png")
-const ICON_BUILDING     := Vector2i(0, 3)
-const ICON_UNIT_PNG     := preload("res://assets/icons/Icons_RPG.png")
-const ICON_UNIT         := Vector2i(0, 0)
-const ICON_TECH_PNG     := preload("res://assets/icons/beaker.png")
-const ICON_TECH         := Vector2i(0, 0)
+
+# const ICON_BUILDING_PNG := preload("res://assets/icons/Icons_Map_Markers.png")
+# const ICON_BUILDING     := Vector2i(0, 3)
+# const ICON_UNIT_PNG     := preload("res://assets/icons/Icons_RPG.png")
+# const ICON_UNIT         := Vector2i(0, 0)
+# const ICON_TECH_PNG     := preload("res://assets/icons/beaker.png")
+# const ICON_TECH         := Vector2i(0, 0)
+
 const CARD_BG_TEXTURES := {
 	"Building": preload("res://assets/cards/card4.png"),
 	"Unit":     preload("res://assets/cards/card5.png"),
 	"Tech":     preload("res://assets/cards/card3.png"),
+	"Worker":     preload("res://assets/cards/card6.png"),
 }
 const CARD_BG_DEFAULT := preload("res://assets/cards/card3.png")
 
@@ -79,10 +83,12 @@ const STAT_COL2 := ["range", "speed"]
 
 const UPKEEP_ICONS := {
 	"food":   preload("res://assets/icons/food.png"),
+	"horse": preload("res://assets/icons/horse.png"),
 	"copper": preload("res://assets/icons/copper.png"),
 	"iron":   preload("res://assets/icons/iron.png"),
 	"steel":  preload("res://assets/icons/steel.png"),
 	"oil":    preload("res://assets/icons/oil.png"),
+	"science":    preload("res://assets/icons/beaker.png"),
 }
 
 # const TYPE_COLORS := {
@@ -95,6 +101,7 @@ const TYPE_COLORS := {
 	"Building":     Color(0, 0, 0),
 	"Unit":			Color(0, 0, 0),
 	"Tech":     	Color(0, 0, 0),
+	"Worker":     	Color(0, 0, 0),
 }
 
 func _draw() -> void:
@@ -113,7 +120,7 @@ func _draw() -> void:
 
 	var font       := LABEL_FONT
 	var margin     := 7.0
-	var text_width := card_size.x - margin * 2.0
+	var text_width := card_size.x - margin * 2.0 - 5.0
 
 	var type_str: String = CardData.get_type(card_id)
 	var type_col: Color  = TYPE_COLORS.get(type_str, Color.GRAY)
@@ -144,33 +151,94 @@ func _draw() -> void:
 				draw_string(font, Vector2(sx + stat_icon_size.x + 3.0, sy + 8.0), str(data[key]),
 						HORIZONTAL_ALIGNMENT_LEFT, -1, 12  , TEXT_COLOR)
 				sy += stat_icon_size.y + stat_gap
-
-	# Upkeep icons
-	var upkeep: Dictionary = data.get("upkeep", {})
-	if not upkeep.is_empty():
+	elif type_str == "Building":
 		var icon_size := Vector2(16.0, 16.0)
 		var gap := 2.0
-		var ux := 10.0
-		var uy := 72.0
-		for res_name in upkeep:
-			var count: int = int(upkeep[res_name])
-			var tex_icon: Texture2D = UPKEEP_ICONS.get(res_name)
-			if tex_icon == null:
-				continue
-			for i in count:
-				draw_texture_rect(tex_icon, Rect2(Vector2(ux, uy), icon_size), false)
-				ux += icon_size.x + gap
+		var by := 28.0
+		var bx := 12.0
+		var yld: Dictionary = data.get("yield", {})
+		var yld_per: Dictionary = data.get("yieldPerWorker", {})
+		if not yld.is_empty():
+			for res_name in yld:
+				var tex_icon: Texture2D = UPKEEP_ICONS.get(res_name)
+				if tex_icon == null:
+					continue
+				draw_texture_rect(tex_icon, Rect2(Vector2(bx, by), icon_size), false)
+				var val_str := str(yld[res_name])
+				draw_string(font, Vector2(bx + icon_size.x + 2.0, by + 12.0), val_str,
+						HORIZONTAL_ALIGNMENT_LEFT, -1, 12, TEXT_COLOR)
+				# bx += icon_size.x + font.get_string_size(val_str, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x + gap + 4.0
+		if not yld_per.is_empty():
+			# bx = margin + 5.0
+			by += icon_size.y + gap
+			for res_name in yld_per:
+				var tex_icon: Texture2D = UPKEEP_ICONS.get(res_name)
+				if tex_icon == null:
+					continue
+				draw_texture_rect(tex_icon, Rect2(Vector2(bx, by), icon_size), false)
+				var val_str := str(yld_per[res_name])
+				draw_string(font, Vector2(bx + icon_size.x + 2.0, by + 12.0), val_str + "/",
+						HORIZONTAL_ALIGNMENT_LEFT, -1, 14, TEXT_COLOR)
+				# var slash_w := font.get_string_size(val_str + "/", HORIZONTAL_ALIGNMENT_LEFT,    -1, 12).x
+				draw_texture_rect(WORKER_TEXTURE, Rect2(Vector2(bx + icon_size.x + 10.0, by + 5.0), Vector2(8.0, 8.0)), false)
+				# bx += icon_size.x + font.g.  et_string_size(val_str, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x + gap + 4.0
+
+	# Upkeep icons
+	var ux := 10.0
+	var uy := 72.0
+
+	if type_str != "Tech":
+		var upkeep: Dictionary = data.get("upkeep", {})
+		if not upkeep.is_empty():
+			var icon_size := Vector2(16.0, 16.0)
+			var gap := 2.0
+			for res_name in upkeep:
+				var count: int = int(upkeep[res_name])
+				var tex_icon: Texture2D = UPKEEP_ICONS.get(res_name)
+				if tex_icon == null:
+					continue
+				for i in count:
+					draw_texture_rect(tex_icon, Rect2(Vector2(ux, uy), icon_size), false)
+					ux += icon_size.x + gap
+		else:
+			draw_string(font, Vector2(ux + 2.0 , uy + 15.0), "NO UPKEEP",
+				HORIZONTAL_ALIGNMENT_LEFT, text_width - 14.0, 14, TEXT_COLOR)
+
+	else:
+		var icon_size := Vector2(16.0, 16.0)
+		draw_texture_rect(BEAKER_TEXTURE, Rect2(Vector2(ux, uy), icon_size), false)
+		draw_string(font, Vector2(ux + 17.0, uy + 15.0), "TECHNOLOGY ",
+				HORIZONTAL_ALIGNMENT_LEFT, text_width - 14.0, 14, TEXT_COLOR)
 
 	# Description
 	var desc_str: String = data.get("description", "")
-	draw_multiline_string(font, Vector2(margin + 8, 104.0), desc_str,
-			HORIZONTAL_ALIGNMENT_LEFT, text_width - 10, 12, 4, TEXT_COLOR_DIM)
+	var line_height := 10.0
+	# var desc_lines := desc_str.to_upper().split("\n")
+	var desc_lines := desc_str .split("\n")
+	var flat_lines: Array[String] = []
+	for raw_line in desc_lines:
+		var words := raw_line.split(" ")
+		var current := ""
+		for word in words:
+			var test := (current + " " + word).strip_edges()
+			if font.get_string_size(test, HORIZONTAL_ALIGNMENT_LEFT, -1, 14).x <= text_width - 10:
+				current = test
+			else:
+				if current != "":
+					flat_lines.append(current)
+				current = word
+		if current != "":
+			flat_lines.append(current)
+	var dy := 105.0
+	for line in flat_lines:
+		draw_string(font, Vector2(margin + 7.0, dy), line, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, TEXT_COLOR_DIM)
+		dy += line_height
 
 	# Sell value, centered above the card (below would be off-screen for hand cards)
 	if show_cost:
 		var sell_value: int = int(int(data.get("cost", 0)) / 2.0)
 		var num_str := "%d" % sell_value
-		var coin_size := Vector2(20.0, 20.0)
+		var coin_size := Vector2(26.0, 26.0)
 		var str_w := font.get_string_size(num_str, HORIZONTAL_ALIGNMENT_LEFT, -1, 14).x
 		var total_w := coin_size.x + 3.0 + str_w
 		var start_x := (card_size.x - total_w) / 2.0
@@ -188,7 +256,7 @@ func _draw() -> void:
 		var icon := BEAKER_TEXTURE if is_tech else COIN_TEXTURE
 		var cost_color := Color(0.4, 0.78, 1.0, 1) if is_tech else GOLD_COLOR
 		var num_str := "%d" % cost
-		var coin_size := Vector2(15.0, 15.0)
+		var coin_size := Vector2(16.0, 16.0)
 		var font_size := 11
 		var str_w := font.get_string_size(num_str, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
 		var total_w := coin_size.x + 2.0 + str_w
@@ -207,7 +275,8 @@ func _draw() -> void:
 				HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, cost_color)
 
 func _input(event: InputEvent) -> void:
-	if preview_only:
+	# A card freed this frame (e.g. just sold) can still get events before deletion
+	if preview_only or is_queued_for_deletion():
 		return
 	if event is InputEventMouseMotion:
 		if dragging:
@@ -222,7 +291,7 @@ func _input(event: InputEvent) -> void:
 			mouse_exited.emit()
 
 func _unhandled_input(event: InputEvent) -> void:
-	if preview_only:
+	if preview_only or is_queued_for_deletion():
 		return
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 		var local := to_local(event.position)
