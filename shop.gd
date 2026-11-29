@@ -211,7 +211,7 @@ func _add_cost_label(card: Node2D) -> void:
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	label.add_theme_color_override("font_color", SCIENCE_LABEL_COLOR if is_tech else COST_LABEL_COLOR)
 	label.add_theme_font_override("font", LABEL_FONT)
-	label.add_theme_font_size_override("font_size", 20. )
+	label.add_theme_font_size_override("font_size", 20)
 	hbox.add_child(label)
 
 	# card.position is its slot at spawn time; cards[] is still filling, so _shop_card_position would be off.
@@ -242,9 +242,9 @@ func _free_shop_preview() -> void:
 	_shop_hover_preview = null
 
 func _preview_position(mouse: Vector2) -> Vector2:
-	var preview_w := CARD_WIDTH * 2.0
+	var preview_w: float = CARD_WIDTH * CARD_SCRIPT.PREVIEW_SCALE
 	var right_of_center := mouse.x > get_viewport_rect().size.x / 2.0
-	return Vector2(mouse.x - (preview_w if right_of_center else 0.0), mouse.y)
+	return Vector2(mouse.x - (preview_w if right_of_center else 0.0), mouse.y).round()
 
 func _process(_delta: float) -> void:
 	_hand.process_drag()
@@ -254,7 +254,7 @@ func _process(_delta: float) -> void:
 			var preview := Node2D.new()
 			preview.set_script(CARD_SCRIPT)
 			preview.preview_only = true
-			preview.scale = Vector2(2.0, 2.0)
+			preview.is_preview = true
 			preview.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 			_top_layer.add_child(preview)
 			_shop_hover_preview = preview

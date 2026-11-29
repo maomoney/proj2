@@ -34,6 +34,12 @@ var drag_offset := Vector2.ZERO
 var _hovered := false
 var preview_only := false
 var preview_sell := false
+# Renders the card at PREVIEW_SCALE natively (instead of the parent scaling the node).
+var is_preview := false:
+	set(value):
+		if is_preview != value:
+			is_preview = value
+			queue_redraw()
 # Draws the sell value (half the cost) above the card. Shop toggles this for hovered/dragged hand cards.
 var show_cost := false:
 	set(value):
@@ -41,6 +47,7 @@ var show_cost := false:
 			show_cost = value
 			queue_redraw()
 
+const PREVIEW_SCALE   := 2.0
 const CORNER_RADIUS   := 6.0
 const DRAG_THRESHOLD  := 5.0
 const BG_COLOR        := Color(0.97, 0.95, 0.90)
@@ -104,11 +111,39 @@ const TYPE_COLORS := {
 	"Worker":     	Color(0, 0, 0),
 }
 
+# --- Scale wrappers ---
+# All layout math in _draw is written in base (unscaled) card units; these
+# wrappers apply PREVIEW_SCALE when drawing so previews render natively at 2x.
+
+func _k() -> float:
+	return PREVIEW_SCALE if is_preview else 1.0
+
+# Card size in screen pixels (after preview scaling).
+func scaled_size() -> Vector2:
+	return card_size * _k()
+
+func _fs(size: int) -> int:
+	return int(round(size * _k()))
+   
+func _text(pos: Vector2, s: String, size: int, color: Color, width := -1.0) -> void:
+	var w := width * _k() if width > 0.0 else -1.0
+	draw_string(LABEL_FONT, (pos * _k()).round(), s, HORIZONTAL_ALIGNMENT_LEFT, w, _fs(size), color)
+
+# Text width in base units, measured at the scaled font size.
+func _text_w(s: String, size: int) -> float:
+	return LABEL_FONT.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, _fs(size)).x / _k()
+
+func _tex(t: Texture2D, pos: Vector2, size: Vector2) -> void:
+	draw_texture_rect(t, Rect2((pos * _k()).round(), (size * _k()).round()), false)
+
+func _rect(pos: Vector2, size: Vector2, color: Color) -> void:
+	draw_rect(Rect2((pos * _k()).round(), (size * _k()).round()), color)
+
 func _draw() -> void:
 	var type_str_bg: String = CardData.get_type(card_id) if not card_id.is_empty() else ""
 	var tex: Texture2D = CARD_BG_TEXTURES.get(type_str_bg, CARD_BG_DEFAULT)
 	var tex_size := tex.get_size()
-	draw_set_transform(Vector2.ZERO, 0.0, Vector2(card_size.x / tex_size.x, card_size.y / tex_size.y))
+	draw_set_transform(Vector2.ZERO, 0.0, scaled_size() / tex_size)
 	draw_texture(tex, Vector2.ZERO)
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
@@ -118,20 +153,13 @@ func _draw() -> void:
 	if data.is_empty():
 		return
 
-	var font       := LABEL_FONT
 	var margin     := 7.0
 	var text_width := card_size.x - margin * 2.0 - 5.0
 
 	var type_str: String = CardData.get_type(card_id)
 	var type_col: Color  = TYPE_COLORS.get(type_str, Color.GRAY)
-	# var icon_png: Texture2D = data.get("icon_png", {"Building": ICON_BUILDING_PNG, "Unit": ICON_UNIT_PNG, "Tech": ICON_TECH_PNG}.get(type_str, ICON_BUILDING_PNG))
-	# var icon_cell: Vector2i = data.get("icon",     {"Building": ICON_BUILDING,    "Unit": ICON_UNIT,    "Tech": ICON_TECH   }.get(type_str, Vector2i(0, 0)))
-	# var icon_dst := Rect2(Vector2(9.0, 9.0), Vector2(10.0, 10.0))
-	# draw_texture_rect(_get_icon_tex(icon_png, icon_cell, type_col), icon_dst, false)
 	var name_str: String = data.get("name", "")
-	draw_string(font, Vector2(margin + 5.0, 17.0), name_str.to_upper(),
-			HORIZONTAL_ALIGNMENT_LEFT, text_width - 14.0, 14, type_col)
-
+	_text(Vector2(margin + 5.0, 17.0), name_str.to_upper(), 14, type_col, text_width - 14.0)
 
 	# Unit stat icons
 	if type_str == "Unit":
@@ -146,10 +174,8 @@ func _draw() -> void:
 				if not data.has(key):
 					continue
 				var sx: float = col_x[col]
-				var stat_tex: Texture2D = STAT_ICONS[key]
-				draw_texture_rect(stat_tex, Rect2(Vector2(sx, sy), stat_icon_size), false)
-				draw_string(font, Vector2(sx + stat_icon_size.x + 3.0, sy + 8.0), str(data[key]),
-						HORIZONTAL_ALIGNMENT_LEFT, -1, 12  , TEXT_COLOR)
+				_tex(STAT_ICONS[key], Vector2(sx, sy), stat_icon_size)
+				_text(Vector2(sx + stat_icon_size.x + 3.0, sy + 8.0), str(data[key]), 12, TEXT_COLOR)
 				sy += stat_icon_size.y + stat_gap
 	elif type_str == "Building":
 		var icon_size := Vector2(16.0, 16.0)
@@ -163,25 +189,17 @@ func _draw() -> void:
 				var tex_icon: Texture2D = UPKEEP_ICONS.get(res_name)
 				if tex_icon == null:
 					continue
-				draw_texture_rect(tex_icon, Rect2(Vector2(bx, by), icon_size), false)
-				var val_str := str(yld[res_name])
-				draw_string(font, Vector2(bx + icon_size.x + 2.0, by + 12.0), val_str,
-						HORIZONTAL_ALIGNMENT_LEFT, -1, 12, TEXT_COLOR)
-				# bx += icon_size.x + font.get_string_size(val_str, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x + gap + 4.0
+				_tex(tex_icon, Vector2(bx, by), icon_size)
+				_text(Vector2(bx + icon_size.x + 2.0, by + 12.0), str(yld[res_name]), 12, TEXT_COLOR)
 		if not yld_per.is_empty():
-			# bx = margin + 5.0
 			by += icon_size.y + gap
 			for res_name in yld_per:
 				var tex_icon: Texture2D = UPKEEP_ICONS.get(res_name)
 				if tex_icon == null:
 					continue
-				draw_texture_rect(tex_icon, Rect2(Vector2(bx, by), icon_size), false)
-				var val_str := str(yld_per[res_name])
-				draw_string(font, Vector2(bx + icon_size.x + 2.0, by + 12.0), val_str + "/",
-						HORIZONTAL_ALIGNMENT_LEFT, -1, 14, TEXT_COLOR)
-				# var slash_w := font.get_string_size(val_str + "/", HORIZONTAL_ALIGNMENT_LEFT,    -1, 12).x
-				draw_texture_rect(WORKER_TEXTURE, Rect2(Vector2(bx + icon_size.x + 10.0, by + 5.0), Vector2(8.0, 8.0)), false)
-				# bx += icon_size.x + font.g.  et_string_size(val_str, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x + gap + 4.0
+				_tex(tex_icon, Vector2(bx, by), icon_size)
+				_text(Vector2(bx + icon_size.x + 2.0, by + 12.0), str(yld_per[res_name]) + "/", 14, TEXT_COLOR)
+				_tex(WORKER_TEXTURE, Vector2(bx + icon_size.x + 10.0, by + 3.0), Vector2(10.0, 10.0))
 
 	# Upkeep icons
 	var ux := 10.0
@@ -198,30 +216,27 @@ func _draw() -> void:
 				if tex_icon == null:
 					continue
 				for i in count:
-					draw_texture_rect(tex_icon, Rect2(Vector2(ux, uy), icon_size), false)
+					_tex(tex_icon, Vector2(ux, uy), icon_size)
 					ux += icon_size.x + gap
 		else:
-			draw_string(font, Vector2(ux + 2.0 , uy + 15.0), "NO UPKEEP",
-				HORIZONTAL_ALIGNMENT_LEFT, text_width - 14.0, 14, TEXT_COLOR)
+			_text(Vector2(ux + 2.0, uy + 15.0), "NO UPKEEP", 14, TEXT_COLOR, text_width - 14.0)
 
 	else:
-		var icon_size := Vector2(16.0, 16.0)
-		draw_texture_rect(BEAKER_TEXTURE, Rect2(Vector2(ux, uy), icon_size), false)
-		draw_string(font, Vector2(ux + 17.0, uy + 15.0), "TECHNOLOGY ",
-				HORIZONTAL_ALIGNMENT_LEFT, text_width - 14.0, 14, TEXT_COLOR)
+		_tex(BEAKER_TEXTURE, Vector2(ux, uy), Vector2(16.0, 16.0))
+		_text(Vector2(ux + 17.0, uy + 15.0), "TECHNOLOGY ", 14, TEXT_COLOR, text_width - 14.0)
 
 	# Description
 	var desc_str: String = data.get("description", "")
 	var line_height := 10.0
-	# var desc_lines := desc_str.to_upper().split("\n")
-	var desc_lines := desc_str .split("\n")
+	var desc_font_size := 12
+	var desc_lines := desc_str.split("\n")
 	var flat_lines: Array[String] = []
 	for raw_line in desc_lines:
 		var words := raw_line.split(" ")
 		var current := ""
 		for word in words:
 			var test := (current + " " + word).strip_edges()
-			if font.get_string_size(test, HORIZONTAL_ALIGNMENT_LEFT, -1, 14).x <= text_width - 10:
+			if _text_w(test, desc_font_size) <= text_width - 8:
 				current = test
 			else:
 				if current != "":
@@ -231,7 +246,7 @@ func _draw() -> void:
 			flat_lines.append(current)
 	var dy := 105.0
 	for line in flat_lines:
-		draw_string(font, Vector2(margin + 7.0, dy), line, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, TEXT_COLOR_DIM)
+		_text(Vector2(margin + 7.0, dy), line, desc_font_size, TEXT_COLOR_DIM)
 		dy += line_height
 
 	# Sell value, centered above the card (below would be off-screen for hand cards)
@@ -239,15 +254,13 @@ func _draw() -> void:
 		var sell_value: int = int(int(data.get("cost", 0)) / 2.0)
 		var num_str := "%d" % sell_value
 		var coin_size := Vector2(26.0, 26.0)
-		var str_w := font.get_string_size(num_str, HORIZONTAL_ALIGNMENT_LEFT, -1, 14).x
-		var total_w := coin_size.x + 3.0 + str_w
+		var total_w := coin_size.x + 3.0 + _text_w(num_str, 14)
 		var start_x := (card_size.x - total_w) / 2.0
 		var coin_y := -(coin_size.y + 3.0)
 		var coin_center_y := coin_y + coin_size.y * 0.5
-		draw_texture_rect(COIN_TEXTURE, Rect2(Vector2(start_x, coin_y), coin_size), false)
-		draw_string(font, Vector2(start_x + coin_size.x + 3.0, coin_center_y + 5.0), num_str,
-						HORIZONTAL_ALIGNMENT_LEFT, -1, 14, GOLD_COLOR)
-	
+		_tex(COIN_TEXTURE, Vector2(start_x, coin_y), coin_size)
+		_text(Vector2(start_x + coin_size.x + 3.0, coin_center_y + 5.0), num_str, 14, GOLD_COLOR)
+
 	if preview_only:
 		var cost: int = int(data.get("cost", 0))
 		if preview_sell:
@@ -258,21 +271,18 @@ func _draw() -> void:
 		var num_str := "%d" % cost
 		var coin_size := Vector2(16.0, 16.0)
 		var font_size := 11
-		var str_w := font.get_string_size(num_str, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
-		var total_w := coin_size.x + 2.0 + str_w
-		var start_x := (card_size.x - total_w) / 2.0
+		var total_w := coin_size.x + 2.0 + _text_w(num_str, font_size)
 		var pad := Vector2(4.5, 3.0)
 		var bg_w := total_w + pad.x * 2.0
 		var bg_h := coin_size.y + pad.y * 2.0
 		var bg_x := (card_size.x - bg_w) / 2.0
 		var below_y := card_size.y + 4.5
-		draw_rect(Rect2(Vector2(bg_x, below_y), Vector2(bg_w, bg_h)), Color(0.12, 0.12, 0.12, 0.85))
-		start_x = bg_x + pad.x
+		_rect(Vector2(bg_x, below_y), Vector2(bg_w, bg_h), Color(0.12, 0.12, 0.12, 0.85))
+		var start_x := bg_x + pad.x
 		var icon_y := below_y + pad.y
 		var icon_center_y := icon_y + coin_size.y * 0.5
-		draw_texture_rect(icon, Rect2(Vector2(start_x, icon_y), coin_size), false)
-		draw_string(font, Vector2(start_x + coin_size.x + 2.0, icon_center_y + 4.0), num_str,
-				HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, cost_color)
+		_tex(icon, Vector2(start_x, icon_y), coin_size)
+		_text(Vector2(start_x + coin_size.x + 2.0, icon_center_y + 4.0), num_str, font_size, cost_color)
 
 func _input(event: InputEvent) -> void:
 	# A card freed this frame (e.g. just sold) can still get events before deletion
@@ -282,7 +292,7 @@ func _input(event: InputEvent) -> void:
 		if dragging:
 			return  # don't update hover state while dragging
 		var local   := to_local(event.position)
-		var in_card := Rect2(Vector2.ZERO, card_size).has_point(local)
+		var in_card := Rect2(Vector2.ZERO, scaled_size()).has_point(local)
 		if in_card and not _hovered:
 			_hovered = true
 			mouse_entered.emit()
@@ -295,7 +305,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 		var local := to_local(event.position)
-		var in_card := Rect2(Vector2.ZERO, card_size).has_point(local)
+		var in_card := Rect2(Vector2.ZERO, scaled_size()).has_point(local)
 		if event.pressed and in_card:
 			if event.double_click:
 				purchased.emit()

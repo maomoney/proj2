@@ -259,11 +259,9 @@ func _hover(card: Node2D) -> void:
 	preview.card_id = card.card_id
 	preview.preview_only = show_sell_value
 	preview.preview_sell = show_sell_value
+	preview.is_preview = true
 	_top_layer.add_child(preview)
 	var vp := _parent.get_viewport_rect().size
-	var preview_scale := 2.0
-	preview.scale = Vector2(preview_scale, preview_scale)
-	preview.position = Vector2(
-		(vp.x - card.card_size.x * preview_scale) / 2.0 ,
-		(vp.y - card.card_size.y * preview_scale) / 2.0 - 60)
+	var size: Vector2 = preview.scaled_size()
+	preview.position = Vector2((vp.x - size.x) / 2.0, (vp.y - size.y) / 2.0 - 60).round()
 	_preview_card = preview

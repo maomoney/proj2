@@ -44,7 +44,7 @@ const UNITS: Dictionary = {
 const BUILDINGS: Dictionary = {
 	"farm": {
 		"name":        	"Farm",
-		"description": 	"Produces food",
+		"description": 	"Produces Food",
 		"cost":        	5,
 		"icon_png": 	preload("res://assets/icons/Icons_Food.png"),  # optional png override
 		"icon":    	 	Vector2i(1, 0),
@@ -54,7 +54,7 @@ const BUILDINGS: Dictionary = {
 	},
 	"granary": {
 		"name":        	"Granary",
-		"description": 	"Adj. Farms, Pastures +1 yield",
+		"description": 	"Adjacent Farms, Pastures +1 Yield",
 		"cost":        	20.  ,
 		"requires":	   	["pottery"],
 		"icon_png": 	preload("res://assets/icons/Icons_Map_Markers.png"),  # optional png override
@@ -62,7 +62,7 @@ const BUILDINGS: Dictionary = {
 	},
 	"library": {
 		"name":        	"Library",
-		"description": 	"Prod. science",
+		"description": 	"Produces Science",
 		"cost":        	8,
 		"requires":	   ["writing"],
 		"icon_png": 	preload("res://assets/icons/Icons_Map_Markers.png"),  # optional png override
@@ -73,7 +73,7 @@ const BUILDINGS: Dictionary = {
 	},
 	"pasture": {
 		"name":        	"Pasture",
-		"description": 	"Prod. horses, req. food",
+		"description": 	"Produces Horses, consumes Food",
 		"cost":        	15. ,
 		"requires":	   	[],
 		"upkeep": 		{"food": 1},
@@ -104,7 +104,7 @@ const TECHS: Dictionary = {
 const WORKERS: Dictionary = {
 	"worker": {
 		"name":        "Worker",
-		"description": "Increases building yield",
+		"description": "Increases Building Yield, consumes Food",
 		"cost":        5,
 		"upkeep": 		{"food": 1},
 	},
