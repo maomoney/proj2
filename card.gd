@@ -1,26 +1,5 @@
 extends Node2D
 
-# static var _icon_cache: Dictionary = {}
-
-# static func _get_icon_tex(png: Texture2D, cell: Vector2i, color: Color) -> ImageTexture:
-# 	var key := "%d_%d_%d_%x" % [png.get_rid().get_id(), cell.x, cell.y, color.to_rgba32()]
-# 	if _icon_cache.has(key):
-# 		return _icon_cache[key]
-# 	var src: Image = png.get_image()
-# 	src.convert(Image.FORMAT_RGBA8)
-# 	var region := Rect2i(cell.x * 16, cell.y * 16, 16, 16)
-# 	var img: Image = src.get_region(region)
-# 	for y in 16:
-# 		for x in 16:
-# 			var px := img.get_pixel(x, y)
-# 			if px.a < 0.5:
-# 				img.set_pixel(x, y, Color(0, 0, 0, 0))
-# 			else:
-# 				img.set_pixel(x, y, Color(color.r, color.g, color.b, 1.0 - px.r))
-# 	var tex := ImageTexture.create_from_image(img)
-# 	_icon_cache[key] = tex
-# 	return tex
-
 signal purchased
 signal mouse_entered
 signal mouse_exited
@@ -28,10 +7,24 @@ signal drag_started
 signal drag_ended
 
 var card_size := Vector2(100, 140)
-var card_id: String = ""
+var card_id: String = "":
+	set(value):
+		if card_id != value:
+			card_id = value
+			_load_sprite()
+			queue_redraw()
 var dragging := false
 var drag_offset := Vector2.ZERO
 var _hovered := false
+
+# Sprite animation state
+const SPRITE_FRAME_SIZE := 32
+const SPRITE_FPS        := 8.0
+var _sprite_tex: Texture2D = null
+var _sprite_frames: int    = 0
+var _sprite_frame: int     = 0
+var _sprite_accum: float   = 0.0
+var _sprite_fps: float     = SPRITE_FPS
 var preview_only := false
 var preview_sell := false
 # Renders the card at PREVIEW_SCALE natively (instead of the parent scaling the node).
@@ -39,6 +32,9 @@ var is_preview := false:
 	set(value):
 		if is_preview != value:
 			is_preview = value
+			if not is_preview:
+				_sprite_frame = 0
+				_sprite_accum = 0.0
 			queue_redraw()
 # Draws the sell value (half the cost) above the card. Shop toggles this for hovered/dragged hand cards.
 var show_cost := false:
@@ -63,20 +59,14 @@ const BEAKER_TEXTURE := preload("res://assets/icons/beaker.png")
 const WORKER_TEXTURE := preload("res://assets/icons/worker.png")
 const LABEL_FONT     := preload("res://assets/monogram.ttf")
 
-# const ICON_BUILDING_PNG := preload("res://assets/icons/Icons_Map_Markers.png")
-# const ICON_BUILDING     := Vector2i(0, 3)
-# const ICON_UNIT_PNG     := preload("res://assets/icons/Icons_RPG.png")
-# const ICON_UNIT         := Vector2i(0, 0)
-# const ICON_TECH_PNG     := preload("res://assets/icons/beaker.png")
-# const ICON_TECH         := Vector2i(0, 0)
-
 const CARD_BG_TEXTURES := {
 	"Building": preload("res://assets/cards/card4.png"),
 	"Unit":     preload("res://assets/cards/card5.png"),
 	"Tech":     preload("res://assets/cards/card3.png"),
 	"Worker":     preload("res://assets/cards/card6.png"),
 }
-const CARD_BG_DEFAULT := preload("res://assets/cards/card3.png")
+const CARD_BG_DEFAULT  := preload("res://assets/cards/card3.png")
+const CARD_BG_SPRITE   := preload("res://assets/cards/cardbg.png")
 
 const STAT_ICONS := {
 	"atk":   preload("res://assets/icons/atk.png"),
@@ -110,8 +100,8 @@ const TYPE_COLORS := {
 	"Tech":     	Color(0, 0, 0),
 	"Worker":     	Color(0, 0, 0),
 }
-
-# --- Scale wrappers ---
+  
+# --- Scale wrappers ---   
 # All layout math in _draw is written in base (unscaled) card units; these
 # wrappers apply PREVIEW_SCALE when drawing so previews render natively at 2x.
 
@@ -139,7 +129,13 @@ func _tex(t: Texture2D, pos: Vector2, size: Vector2) -> void:
 func _rect(pos: Vector2, size: Vector2, color: Color) -> void:
 	draw_rect(Rect2((pos * _k()).round(), (size * _k()).round()), color)
 
+func _tex_region(t: Texture2D, pos: Vector2, size: Vector2, region: Rect2) -> void:
+	draw_texture_rect_region(t, Rect2((pos * _k()).round(), (size * _k()).round()), region)
+
 func _draw() -> void:
+	
+	_tex(CARD_BG_SPRITE, Vector2(10,25  ), Vector2(80.0, 40.0))
+
 	var type_str_bg: String = CardData.get_type(card_id) if not card_id.is_empty() else ""
 	var tex: Texture2D = CARD_BG_TEXTURES.get(type_str_bg, CARD_BG_DEFAULT)
 	var tex_size := tex.get_size()
@@ -201,6 +197,16 @@ func _draw() -> void:
 				_text(Vector2(bx + icon_size.x + 2.0, by + 12.0), str(yld_per[res_name]) + "/", 14, TEXT_COLOR)
 				_tex(WORKER_TEXTURE, Vector2(bx + icon_size.x + 10.0, by + 3.0), Vector2(10.0, 10.0))
 
+	# Sprite animation
+	if _sprite_tex != null:
+		var sprite_draw_size := Vector2(40.0, 40.0)
+		var _yield_empty: bool = (data.get("yield", {}) as Dictionary).is_empty()
+		var sprite_x := 30.0 if _yield_empty else 50.0
+		var sprite_y := 25.0
+		var src_x := float(_sprite_frame * SPRITE_FRAME_SIZE)
+		var src_rect := Rect2(src_x, 0.0, float(SPRITE_FRAME_SIZE), float(SPRITE_FRAME_SIZE))
+		_tex_region(_sprite_tex, Vector2(sprite_x, sprite_y), sprite_draw_size, src_rect)
+  
 	# Upkeep icons
 	var ux := 10.0
 	var uy := 72.0
@@ -283,6 +289,38 @@ func _draw() -> void:
 		var icon_center_y := icon_y + coin_size.y * 0.5
 		_tex(icon, Vector2(start_x, icon_y), coin_size)
 		_text(Vector2(start_x + coin_size.x + 2.0, icon_center_y + 4.0), num_str, font_size, cost_color)
+
+func _load_sprite() -> void:
+	_sprite_tex = null
+	_sprite_frames = 0
+	_sprite_frame = 0
+	_sprite_accum = 0.0
+	if card_id.is_empty():
+		return
+	var data: Dictionary = CardData.get_all().get(card_id, {})
+	var path: String = data.get("sprite", "")
+	if path.is_empty():
+		return
+	var tex: Texture2D = load("res://" + path) if not path.begins_with("res://") else load(path)
+	if tex == null:
+		return
+	_sprite_tex = tex
+	_sprite_frames = maxi(1, int(float(tex.get_width()) / float(SPRITE_FRAME_SIZE)))
+	_sprite_fps = float(data.get("spriteFPS", SPRITE_FPS))
+	set_process(_sprite_frames > 1)
+
+func _ready() -> void:
+	_load_sprite()
+
+func _process(delta: float) -> void:
+	if _sprite_frames <= 1 or not is_preview:
+		return
+	_sprite_accum += delta
+	var advance := int(_sprite_accum * _sprite_fps)
+	if advance > 0:
+		_sprite_accum -= float(advance) / _sprite_fps
+		_sprite_frame = (_sprite_frame + advance) % _sprite_frames
+		queue_redraw()
 
 func _input(event: InputEvent) -> void:
 	# A card freed this frame (e.g. just sold) can still get events before deletion

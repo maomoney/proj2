@@ -46,30 +46,30 @@ const BUILDINGS: Dictionary = {
 		"name":        	"Farm",
 		"description": 	"Produces Food",
 		"cost":        	5,
-		"icon_png": 	preload("res://assets/icons/Icons_Food.png"),  # optional png override
-		"icon":    	 	Vector2i(1, 0),
 		"upkeep": 		{},
-		"yield": 			{"food": 1},
-		"yieldPerWorker":	{"food": 3}
+		"yield": 			{"food": 2},
+		"yieldPerWorker":	{"food": 3},
+		"sprite": 			"assets/buildings/farm4.png",
+		"spriteFPS": 		"4"
 	},
 	"granary": {
 		"name":        	"Granary",
 		"description": 	"Adjacent Farms, Pastures +1 Yield",
 		"cost":        	20.  ,
 		"requires":	   	["pottery"],
-		"icon_png": 	preload("res://assets/icons/Icons_Map_Markers.png"),  # optional png override
-		"icon":    	 	Vector2i(10, 3),
+		"sprite": 			"assets/buildings/granary.png",
+		"spriteFPS": 		"4"
 	},
 	"library": {
 		"name":        	"Library",
 		"description": 	"Produces Science",
 		"cost":        	8,
 		"requires":	   ["writing"],
-		"icon_png": 	preload("res://assets/icons/Icons_Map_Markers.png"),  # optional png override
-		"icon":    	 	Vector2i(3, 0),
 		"upkeep": 		{},
 		"yield": 			{"science": 5},
-		"yieldPerWorker":	{"science": 3}
+		"yieldPerWorker":	{"science": 3},
+		"sprite": 			"assets/buildings/library.png",
+		"spriteFPS": 		"4"
 	},
 	"pasture": {
 		"name":        	"Pasture",
@@ -79,7 +79,9 @@ const BUILDINGS: Dictionary = {
 		"upkeep": 		{"food": 1},
 		"icon":    	 	Vector2i(10, 3),
 		"yield": 			{"horse": 1},
-		"yieldPerWorker":	{"horse": 1}
+		"yieldPerWorker":	{"horse": 1},
+		"sprite": 			"assets/buildings/pasture.png",
+		"spriteFPS": 		"4"
 	}
 }
 
