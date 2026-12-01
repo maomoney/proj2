@@ -43,3 +43,15 @@ func load_game() -> Dictionary:
 
 func has_save() -> bool:
 	return FileAccess.file_exists(SAVE_PATH)
+
+# Swaps the current scene synchronously. change_scene_to_file removes the old scene
+# immediately but adds the new one deferred, which renders an empty frame when called
+# late in a frame (e.g. from a tween's finished signal).
+func swap_scene(path: String) -> void:
+	var tree := get_tree()
+	var old := tree.current_scene
+	var new_scene := (load(path) as PackedScene).instantiate()
+	tree.root.remove_child(old)
+	tree.root.add_child(new_scene)
+	tree.current_scene = new_scene
+	old.queue_free()

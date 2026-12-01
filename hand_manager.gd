@@ -9,6 +9,8 @@ const HAND_TWEEN_T     := 0.1
 const HAND_ARC_RADIUS  := 1000.0
 const HAND_ARC_SEP_DEG := 5.0
 const HAND_ARC_MAX_DEG := 40.0
+const TRANSITION_T     := 0.3
+const DEAL_INTERVAL    := 0.08
 
 signal sell_requested(card: Node2D)
 signal card_drag_started
@@ -21,6 +23,18 @@ var _hand_card_dragging: Node2D = null
 var _preview_card: Node2D = null
 var show_sell_value := true
 var suppress_preview := false
+# Decides which hand cards are shown. Hidden cards stay in hand_cards/hand_nodes
+# (order and saves are unaffected) but are parked below the viewport and skipped by layout.
+var card_filter: Callable = show_all
+# Card ids still waiting to be dealt by deal(); not yet in hand_cards.
+var _deal_queue: Array[String] = []
+var _deal_tween: Tween = null
+
+static func show_all(_card_id: String) -> bool:
+	return true
+
+static func town_filter(card_id: String) -> bool:
+	return CardData.get_type(card_id) != "Unit"
 
 var _parent: Node2D
 var _top_layer: CanvasLayer
@@ -48,41 +62,75 @@ func spawn() -> void:
 		_parent.add_child(card)
 		card.z_index = i
 		card.set_meta("hand_index", i)
-		card.position = card_position(i)
-		card.rotation = card_rotation(i)
 		card.scale = Vector2(HAND_BASE_SCALE, HAND_BASE_SCALE)
 		_connect_hover(card, i)
 		hand_nodes.append(card)
+	for card in hand_nodes:
+		if _is_shown(card):
+			card.position = slot_position(card)
+			card.rotation = slot_rotation(card)
+		else:
+			card.position = _below_viewport(card_position(0))
+			card.visible  = false
+
+# Animates to a new filter: newly hidden cards slide off the bottom, newly shown
+# cards slide up from below, and everything visible tweens to its recalculated slot.
+# Returns the tween so callers can await `.finished` (e.g. before a scene change).
+func set_filter(filter: Callable) -> Tween:
+	if hand_card_hovered != null:
+		var hc := hand_card_hovered
+		hand_card_hovered = null
+		hc._hovered = false
+		unhover(hc)
+	_free_preview()
+	card_filter = filter
+	var tw := _parent.create_tween().set_parallel(true)
+	tw.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN_OUT)
+	tw.tween_interval(TRANSITION_T)  # keeps the tween valid when nothing moves
+	for card in hand_nodes:
+		if _is_shown(card):
+			if not card.visible:
+				card.visible  = true
+				card.position = _below_viewport(slot_position(card))
+				card.rotation = slot_rotation(card)
+			tw.tween_property(card, "position", slot_position(card), TRANSITION_T)
+			tw.tween_property(card, "rotation", slot_rotation(card), TRANSITION_T)
+		elif card.visible:
+			tw.tween_property(card, "position", _below_viewport(card.position), TRANSITION_T)
+			tw.tween_callback(card.hide).set_delay(TRANSITION_T)
+	return tw
 
 func process_drag() -> void:
 	var card := _hand_card_dragging
-	if card == null or hand_nodes.size() <= 1:
+	if card == null:
 		return
-	var n      := hand_nodes.size()
+	var shown := _shown_nodes()
+	if shown.size() <= 1:
+		return
 	var card_w := 100.0 * HAND_BASE_SCALE
 	var drag_center_x := card.position.x + card_w / 2.0
-	var target_idx := 0
-	var min_dist   := INF
-	for j in n:
+	var target_slot := 0
+	var min_dist    := INF
+	for j in shown.size():
 		var slot_cx := card_position(j).x + card_w / 2.0
 		var d       := absf(drag_center_x - slot_cx)
 		if d < min_dist:
-			min_dist   = d
-			target_idx = j
-	var current_idx: int = card.get_meta("hand_index") as int
-	if target_idx == current_idx:
+			min_dist    = d
+			target_slot = j
+	if target_slot == shown.find(card):
 		return
-	hand_cards.remove_at(current_idx)
-	hand_cards.insert(target_idx, card.card_id)
-	hand_nodes.erase(card)
-	hand_nodes.insert(target_idx, card)
-	for i in n:
-		hand_nodes[i].set_meta("hand_index", i)
-		hand_nodes[i].z_index = i
-		if hand_nodes[i] != card:
-			var tw := _parent.create_tween().set_parallel(true)
-			tw.tween_property(hand_nodes[i], "position", card_position(i), HAND_TWEEN_T)
-			tw.tween_property(hand_nodes[i], "rotation", card_rotation(i), HAND_TWEEN_T)
+	shown.erase(card)
+	shown.insert(target_slot, card)
+	# Shown cards permute among the hand indices they already occupy; hidden cards stay put.
+	var k := 0
+	for i in hand_nodes.size():
+		if _is_shown(hand_nodes[i]):
+			hand_nodes[i] = shown[k]
+			k += 1
+	_reindex()
+	for n in shown:
+		if n != card:
+			_tween_to_slot(n, HAND_TWEEN_T)
 
 func add_card(card_id: String) -> void:
 	hand_cards.append(card_id)
@@ -95,41 +143,99 @@ func add_card(card_id: String) -> void:
 	card.z_index = i
 	card.set_meta("hand_index", i)
 	card.scale = Vector2(HAND_BASE_SCALE, HAND_BASE_SCALE)
-	# Start below the viewport
-	var vp_h := _parent.get_viewport_rect().size.y
-	card.position = card_position(i) + Vector2(0.0, vp_h)
-	card.rotation = card_rotation(i)
 	_connect_hover(card, i)
 	hand_nodes.append(card)
-	# Tween existing cards to updated positions, new card slides up
-	var tw := _parent.create_tween().set_parallel(true)
-	for j in hand_nodes.size():
-		hand_nodes[j].set_meta("hand_index", j)
-		hand_nodes[j].z_index = j
-		tw.tween_property(hand_nodes[j], "position", card_position(j), HAND_TWEEN_T * 3)
-		tw.tween_property(hand_nodes[j], "rotation", card_rotation(j), HAND_TWEEN_T * 3)
+	if not _is_shown(card):
+		card.position = _below_viewport(card_position(0))
+		card.visible  = false
+		return
+	# Start below the viewport, then tween all shown cards to their updated slots
+	card.position = _below_viewport(slot_position(card))
+	card.rotation = slot_rotation(card)
+	for n in _shown_nodes():
+		_tween_to_slot(n, HAND_TWEEN_T * 3)
+
+# Clears the hand and slides the given cards in one at a time via add_card.
+func deal(card_ids: Array[String]) -> void:
+	hand_cards.clear()
+	spawn()
+	_deal_queue.assign(card_ids)
+	if _deal_tween != null:
+		_deal_tween.kill()
+	_deal_tween = null
+	if _deal_queue.is_empty():
+		return
+	_deal_tween = _parent.create_tween()
+	for i in _deal_queue.size():
+		_deal_tween.tween_callback(_deal_next)
+		_deal_tween.tween_interval(DEAL_INTERVAL)
+
+func _deal_next() -> void:
+	if not _deal_queue.is_empty():
+		add_card(_deal_queue.pop_front())
+
+# Every card in the hand, including ones not yet dealt. Use this when saving.
+func all_cards() -> Array[String]:
+	var out: Array[String] = hand_cards.duplicate()
+	out.append_array(_deal_queue)
+	return out
 
 func remove_card(card: Node2D) -> void:
 	remove_and_reindex(card)
 
 func remove_and_reindex(card: Node2D) -> void:
-	var idx: int = card.get_meta("hand_index") as int
-	hand_cards.remove_at(idx)
 	hand_nodes.erase(card)
 	if hand_card_hovered == card:
 		hand_card_hovered = null
 	_free_preview()
 	card.queue_free()
+	_reindex()
+	for n in _shown_nodes():
+		var tw := _tween_to_slot(n, HAND_TWEEN_T)
+		tw.tween_property(n, "scale", Vector2(HAND_BASE_SCALE, HAND_BASE_SCALE), HAND_TWEEN_T)
+
+# --- Layout over shown cards ---
+
+func _is_shown(card: Node2D) -> bool:
+	return card_filter.call(card.card_id)
+
+func _shown_nodes() -> Array[Node2D]:
+	var out: Array[Node2D] = []
+	out.assign(hand_nodes.filter(_is_shown))
+	return out
+
+func _shown_count() -> int:
+	return _shown_nodes().size()
+
+# Index of the card among shown cards (its layout slot).
+func _slot(card: Node2D) -> int:
+	return _shown_nodes().find(card)
+
+func slot_position(card: Node2D) -> Vector2:
+	return card_position(_slot(card))
+
+func slot_rotation(card: Node2D) -> float:
+	return card_rotation(_slot(card))
+
+func _below_viewport(pos: Vector2) -> Vector2:
+	return pos + Vector2(0.0, _parent.get_viewport_rect().size.y)
+
+func _tween_to_slot(card: Node2D, t: float) -> Tween:
+	var tw := _parent.create_tween().set_parallel(true)
+	tw.tween_property(card, "position", slot_position(card), t)
+	tw.tween_property(card, "rotation", slot_rotation(card), t)
+	return tw
+
+# Syncs hand_cards, hand_index and z order to hand_nodes.
+func _reindex() -> void:
+	hand_cards.clear()
 	for i in hand_nodes.size():
 		hand_nodes[i].set_meta("hand_index", i)
 		hand_nodes[i].z_index = i
-		var tw := _parent.create_tween().set_parallel(true)
-		tw.tween_property(hand_nodes[i], "position", card_position(i), HAND_TWEEN_T)
-		tw.tween_property(hand_nodes[i], "rotation", card_rotation(i), HAND_TWEEN_T)
-		tw.tween_property(hand_nodes[i], "scale", Vector2(HAND_BASE_SCALE, HAND_BASE_SCALE), HAND_TWEEN_T)
+		hand_cards.append(hand_nodes[i].card_id)
 
 func card_angle(index: int) -> float:
-	var n := hand_cards.size()
+	var n := _shown_count()
 	if n <= 1:
 		return -PI / 2.0
 	var sep := minf(HAND_ARC_SEP_DEG, HAND_ARC_MAX_DEG / (n - 1))
@@ -165,12 +271,11 @@ func unhover(card: Node2D) -> void:
 	card.modulate.a = 1.0
 	_free_preview()
 	drop_card(card)
-	var idx  := card.get_meta("hand_index") as int
 	var tw := _parent.create_tween().set_parallel(true)
 	tw.tween_property(card, "scale",    Vector2(HAND_BASE_SCALE, HAND_BASE_SCALE), HAND_TWEEN_T)
-	tw.tween_property(card, "position", card_position(idx), HAND_TWEEN_T)
+	tw.tween_property(card, "position", slot_position(card), HAND_TWEEN_T)
 	if not card.dragging:
-		tw.tween_property(card, "rotation", card_rotation(idx), HAND_TWEEN_T)
+		tw.tween_property(card, "rotation", slot_rotation(card), HAND_TWEEN_T)
 
 func _connect_hover(card: Node2D, base_z: int) -> void:
 	card.set_meta("base_z", base_z)
@@ -206,11 +311,8 @@ func _connect_hover(card: Node2D, base_z: int) -> void:
 		if drop_y <= _parent.get_viewport_rect().size.y / 3.0:
 			sell_requested.emit(card)
 		else:
-			var idx    := card.get_meta("hand_index") as int
-			var tw := _parent.create_tween().set_parallel(true)
-			tw.tween_property(card, "scale",    Vector2(HAND_BASE_SCALE, HAND_BASE_SCALE), HAND_TWEEN_T)
-			tw.tween_property(card, "position", card_position(idx), HAND_TWEEN_T)
-			tw.tween_property(card, "rotation", card_rotation(idx), HAND_TWEEN_T)
+			var tw := _tween_to_slot(card, HAND_TWEEN_T)
+			tw.tween_property(card, "scale", Vector2(HAND_BASE_SCALE, HAND_BASE_SCALE), HAND_TWEEN_T)
 	)
 	card.mouse_entered.connect(func() -> void:
 		if hand_card_hovered == card or not hand_nodes.has(card):
@@ -250,8 +352,7 @@ func _hover(card: Node2D) -> void:
 	hand_card_hovered = card
 	_free_preview()
 	card.modulate.a = 0.5
-	var idx := card.get_meta("hand_index") as int
-	_parent.create_tween().tween_property(card, "position", card_position(idx) + Vector2(0.0, -HAND_LIFT), HAND_TWEEN_T)
+	_parent.create_tween().tween_property(card, "position", slot_position(card) + Vector2(0.0, -HAND_LIFT), HAND_TWEEN_T)
 	if suppress_preview:
 		return
 	var preview := Node2D.new()

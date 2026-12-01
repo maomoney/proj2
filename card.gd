@@ -324,7 +324,7 @@ func _process(delta: float) -> void:
 
 func _input(event: InputEvent) -> void:
 	# A card freed this frame (e.g. just sold) can still get events before deletion
-	if preview_only or is_queued_for_deletion():
+	if preview_only or is_queued_for_deletion() or not is_visible_in_tree():
 		return
 	if event is InputEventMouseMotion:
 		if dragging:
@@ -339,7 +339,7 @@ func _input(event: InputEvent) -> void:
 			mouse_exited.emit()
 
 func _unhandled_input(event: InputEvent) -> void:
-	if preview_only or is_queued_for_deletion():
+	if preview_only or is_queued_for_deletion() or not is_visible_in_tree():
 		return
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 		var local := to_local(event.position)

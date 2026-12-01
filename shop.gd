@@ -20,10 +20,15 @@ const COIN_TEXTURE        := preload("res://assets/icons/coin.png")
 const BEAKER_TEXTURE      := preload("res://assets/icons/beaker.png")
 const LABEL_FONT          := preload("res://assets/monogram.ttf")
 const SCIENCE_LABEL_COLOR := Color(0.4, 0.78, 1.0, 1)
+const FLOAT_TEXT_RISE     := 40.0
+const FLOAT_TEXT_T        := 0.8
+const FLOAT_TEXT_SIZE     := 24
+const FLOAT_ICON_SIZE     := 20.0
 
 var card_count := 10
 var cards: Array[Node2D] = []
 var _hand: HandManager
+var _leaving := false
 var _shop_card_dragging: Node2D = null
 var _shop_card_hovered: Node2D = null
 var techs_researched: Array[String] = []
@@ -116,7 +121,7 @@ func _ready() -> void:
 	else:
 		_spawn_cards()
 
-	_hand.spawn()
+	_hand.deal(_hand.hand_cards.duplicate())
 	_set_gold_display(gold)
 	_set_science_display(science)
 	_update_gold_label()
@@ -339,10 +344,12 @@ func _reindex_shop_cards() -> void:
 func _sell_hand_card(card: Node2D) -> void:
 	var data: Dictionary = CardData.get_all().get(card.card_id, {})
 	var refund: int = int(int(data.get("cost", 0)) / 2.0)
-	if CardData.get_type(card.card_id) == "Tech":
+	var is_tech := CardData.get_type(card.card_id) == "Tech"
+	if is_tech:
 		_change_science(refund)
 	else:
 		_change_gold(refund)
+	_spawn_floating_text(_card_screen_center(card), refund, is_tech)
 	_hand.remove_card(card)
 	_update_gold_label()
 
@@ -415,6 +422,7 @@ func _on_card_purchased(card: Node2D) -> void:
 	else:
 		_change_gold(-cost)
 		_hand.add_card(card.card_id)
+	_spawn_floating_text(_card_screen_center(card), -cost, is_tech)
 	_free_cost_label(card)
 	cards.erase(card)
 	card.queue_free()
@@ -450,16 +458,64 @@ func _on_resolution_selected(index: int) -> void:
 
 func quick_save() -> void:
 	GameState.techs_researched.assign(techs_researched)
-	GameState.save_game(cards, _hand.hand_cards, gold, science)
+	GameState.save_game(cards, _hand.all_cards(), gold, science)
 
 func _on_save_exit_pressed() -> void:
 	GameState.techs_researched.assign(techs_researched)
-	GameState.save_game(cards, _hand.hand_cards, gold, science)
+	GameState.save_game(cards, _hand.all_cards(), gold, science)
 	get_tree().change_scene_to_file("res://main.tscn")
 
 func _on_town_button_pressed() -> void:
-	GameState.hand_cards.assign(_hand.hand_cards)
+	if _leaving:
+		return
+	_leaving = true
+	GameState.hand_cards.assign(_hand.all_cards())
 	GameState.gold = gold
 	GameState.science = science
 	GameState.techs_researched.assign(techs_researched)
-	get_tree().change_scene_to_file("res://town.tscn")
+	# Slide cards town hides off-screen and close the gaps before switching scenes
+	await _hand.set_filter(HandManager.town_filter).finished
+	GameState.swap_scene("res://town.tscn")
+
+# Screen-space center of a card, accounting for its parent, scale and rotation.
+func _card_screen_center(card: Node2D) -> Vector2:
+	return card.get_global_transform_with_canvas() * (card.card_size / 2.0)
+
+# "- (icon) 20" / "+ (icon) 5" that rises from `pos`, fades out, then frees itself.
+func _spawn_floating_text(pos: Vector2, amount: int, is_science: bool) -> void:
+	if amount == 0:
+		return
+	var color := SCIENCE_LABEL_COLOR if is_science else COST_LABEL_COLOR
+	var box := HBoxContainer.new()
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.add_theme_constant_override("separation", 4)
+	box.alignment = BoxContainer.ALIGNMENT_CENTER
+	box.add_child(_float_label("-" if amount < 0 else "+", color))
+	var icon := TextureRect.new()
+	icon.texture = BEAKER_TEXTURE if is_science else COIN_TEXTURE
+	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	icon.custom_minimum_size = Vector2(FLOAT_ICON_SIZE, FLOAT_ICON_SIZE)
+	icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	box.add_child(icon)
+	box.add_child(_float_label(str(absi(amount)), color))
+	_top_layer.add_child(box)
+	box.size = box.get_combined_minimum_size()
+	box.position = (pos - box.size / 2.0).round()
+	var tw := box.create_tween().set_parallel(true)
+	tw.tween_method(func(y: float) -> void: box.position.y = roundf(y),
+		box.position.y, box.position.y - FLOAT_TEXT_RISE, FLOAT_TEXT_T) \
+		.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tw.tween_property(box, "modulate:a", 0.0, FLOAT_TEXT_T) \
+		.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	tw.chain().tween_callback(box.queue_free)
+
+func _float_label(text: String, color: Color) -> Label:
+	var label := Label.new()
+	label.text = text
+	label.add_theme_font_override("font", LABEL_FONT)
+	label.add_theme_font_size_override("font_size", FLOAT_TEXT_SIZE)
+	label.add_theme_color_override("font_color", color)
+	label.add_theme_color_override("font_outline_color", Color.BLACK)
+	label.add_theme_constant_override("outline_size", 4)
+	return label
