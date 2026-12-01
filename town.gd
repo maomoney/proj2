@@ -11,6 +11,7 @@ func _ready() -> void:
 	_hand = HandManager.new()
 	_hand.show_sell_value = false
 	_hand.card_filter = HandManager.town_filter
+	_hand.preview_left = true
 	_hand.setup(self, _top_layer)
 	_hand.hand_cards.assign(GameState.hand_cards)
 	_hand.spawn()

@@ -43,7 +43,7 @@ var show_cost := false:
 			show_cost = value
 			queue_redraw()
 
-const PREVIEW_SCALE   := 2.0
+const PREVIEW_SCALE   := 2.5
 const CORNER_RADIUS   := 6.0
 const DRAG_THRESHOLD  := 5.0
 const BG_COLOR        := Color(0.97, 0.95, 0.90)
@@ -275,8 +275,8 @@ func _draw() -> void:
 		var icon := BEAKER_TEXTURE if is_tech else COIN_TEXTURE
 		var cost_color := Color(0.4, 0.78, 1.0, 1) if is_tech else GOLD_COLOR
 		var num_str := "%d" % cost
-		var coin_size := Vector2(16.0, 16.0)
-		var font_size := 11
+		var coin_size := Vector2(int(32.0/PREVIEW_SCALE), int(32.0/PREVIEW_SCALE) )
+		var font_size := 10
 		var total_w := coin_size.x + 2.0 + _text_w(num_str, font_size)
 		var pad := Vector2(4.5, 3.0)
 		var bg_w := total_w + pad.x * 2.0

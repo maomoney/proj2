@@ -1,5 +1,7 @@
 extends Node
 
+const FONT_SIZE := 24
+
 var should_load_save := false
 
 # In-memory state passed between scenes (not saved to disk automatically)

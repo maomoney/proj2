@@ -12,8 +12,10 @@
 
 [sub_resource type="LabelSettings" id="LabelSettings_gold"]
 font = ExtResource("2")
-font_size = 20
+font_size = 24
 font_color = Color(0.949, 0.761, 0.051, 1)
+outline_size = 8
+outline_color = Color(0, 0, 0, 1)
 
 [node name="GoldRow" type="HBoxContainer"]
 offset_left = 10.0
@@ -56,9 +58,11 @@ layout_mode = 2
 
 [node name="ScienceLabel" type="Label" parent="."]
 layout_mode = 2
+theme_override_colors/font_outline_color = Color(0, 0, 0, 1)
+theme_override_constants/outline_size = 8
 theme_override_colors/font_color = Color(0.4, 0.78, 1.0, 1)
 theme_override_fonts/font = ExtResource("2")
-theme_override_font_sizes/font_size = 20
+theme_override_font_sizes/font_size = 24
 text = "0"
 
 [node name="Spacer2" type="Control" parent="."]
@@ -78,8 +82,10 @@ layout_mode = 2
 
 [node name="FoodLabel" type="Label" parent="."]
 layout_mode = 2
+theme_override_colors/font_outline_color = Color(0, 0, 0, 1)
+theme_override_constants/outline_size = 8
 theme_override_fonts/font = ExtResource("2")
-theme_override_font_sizes/font_size = 20
+theme_override_font_sizes/font_size = 24
 text = "0/0"
 
 [node name="Spacer3" type="Control" parent="."]
@@ -99,8 +105,10 @@ layout_mode = 2
 
 [node name="HorseLabel" type="Label" parent="."]
 layout_mode = 2
+theme_override_colors/font_outline_color = Color(0, 0, 0, 1)
+theme_override_constants/outline_size = 8
 theme_override_fonts/font = ExtResource("2")
-theme_override_font_sizes/font_size = 20
+theme_override_font_sizes/font_size = 24
 text = "0/0"
 
 [node name="Spacer3b" type="Control" parent="."]
@@ -120,8 +128,10 @@ layout_mode = 2
 
 [node name="CopperLabel" type="Label" parent="."]
 layout_mode = 2
+theme_override_colors/font_outline_color = Color(0, 0, 0, 1)
+theme_override_constants/outline_size = 8
 theme_override_fonts/font = ExtResource("2")
-theme_override_font_sizes/font_size = 20
+theme_override_font_sizes/font_size = 24
 text = "0/0"
 
 [node name="Spacer4" type="Control" parent="."]
@@ -141,8 +151,10 @@ layout_mode = 2
 
 [node name="IronLabel" type="Label" parent="."]
 layout_mode = 2
+theme_override_colors/font_outline_color = Color(0, 0, 0, 1)
+theme_override_constants/outline_size = 8
 theme_override_fonts/font = ExtResource("2")
-theme_override_font_sizes/font_size = 20
+theme_override_font_sizes/font_size = 24
 text = "0/0"
 
 [node name="Spacer5" type="Control" parent="."]
@@ -162,8 +174,10 @@ layout_mode = 2
 
 [node name="SteelLabel" type="Label" parent="."]
 layout_mode = 2
+theme_override_colors/font_outline_color = Color(0, 0, 0, 1)
+theme_override_constants/outline_size = 8
 theme_override_fonts/font = ExtResource("2")
-theme_override_font_sizes/font_size = 20
+theme_override_font_sizes/font_size = 24
 text = "0/0"
 
 [node name="Spacer6" type="Control" parent="."]
@@ -183,6 +197,8 @@ layout_mode = 2
 
 [node name="OilLabel" type="Label" parent="."]
 layout_mode = 2
+theme_override_colors/font_outline_color = Color(0, 0, 0, 1)
+theme_override_constants/outline_size = 8
 theme_override_fonts/font = ExtResource("2")
-theme_override_font_sizes/font_size = 20
+theme_override_font_sizes/font_size = 24
 text = "0/0"

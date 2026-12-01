@@ -336,10 +336,10 @@ func _reindex_shop_cards() -> void:
 		cards[i].set_meta("shop_index", i)
 		var target := Vector2(start_x + i * CARD_SPACING, 100)
 		var tw := create_tween().set_parallel(true)
-		tw.tween_property(cards[i], "position", target, SHOP_TWEEN_T)
-		tw.tween_property(cards[i], "scale",    Vector2.ONE, SHOP_TWEEN_T)
+		tw.tween_property(cards[i], "position", target, 3*SHOP_TWEEN_T)
+		tw.tween_property(cards[i], "scale",    Vector2.ONE, 3*SHOP_TWEEN_T)
 		if cards[i].has_meta("cost_label_root"):
-			tw.tween_property(cards[i].get_meta("cost_label_root"), "position", _cost_label_position(i), SHOP_TWEEN_T)
+			tw.tween_property(cards[i].get_meta("cost_label_root"), "position", _cost_label_position(i), 3*SHOP_TWEEN_T)
 
 func _sell_hand_card(card: Node2D) -> void:
 	var data: Dictionary = CardData.get_all().get(card.card_id, {})

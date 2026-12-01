@@ -7,10 +7,11 @@ const HAND_SCALE       := 1.4
 const HAND_LIFT        := 15.0
 const HAND_TWEEN_T     := 0.1
 const HAND_ARC_RADIUS  := 1000.0
-const HAND_ARC_SEP_DEG := 5.0
+const HAND_ARC_SEP_DEG   := 6.0    # separation for n <= 2
+const HAND_ARC_SEP_DECAY := 0.95   # separation multiplier per card from n = 3 on
 const HAND_ARC_MAX_DEG := 40.0
 const TRANSITION_T     := 0.3
-const DEAL_INTERVAL    := 0.08
+const DEAL_INTERVAL    := 0.12
 
 signal sell_requested(card: Node2D)
 signal card_drag_started
@@ -23,6 +24,9 @@ var _hand_card_dragging: Node2D = null
 var _preview_card: Node2D = null
 var show_sell_value := true
 var suppress_preview := false
+# Pins the hover preview to the left edge instead of centering it (used by town).
+var preview_left := false
+const PREVIEW_LEFT_MARGIN := 20.0
 # Decides which hand cards are shown. Hidden cards stay in hand_cards/hand_nodes
 # (order and saves are unaffected) but are parked below the viewport and skipped by layout.
 var card_filter: Callable = show_all
@@ -238,7 +242,9 @@ func card_angle(index: int) -> float:
 	var n := _shown_count()
 	if n <= 1:
 		return -PI / 2.0
-	var sep := minf(HAND_ARC_SEP_DEG, HAND_ARC_MAX_DEG / (n - 1))
+	# Separation shrinks with each card past 2, capped so the total spread stays within HAND_ARC_MAX_DEG
+	var sep_deg := HAND_ARC_SEP_DEG * pow(HAND_ARC_SEP_DECAY, maxi(n - 2, 0))
+	var sep := minf(sep_deg, HAND_ARC_MAX_DEG / (n - 1))
 	return -PI / 2.0 + (index - (n - 1) / 2.0) * deg_to_rad(sep)
 
 func card_rotation(index: int) -> float:
@@ -364,5 +370,6 @@ func _hover(card: Node2D) -> void:
 	_top_layer.add_child(preview)
 	var vp := _parent.get_viewport_rect().size
 	var size: Vector2 = preview.scaled_size()
-	preview.position = Vector2((vp.x - size.x) / 2.0, (vp.y - size.y) / 2.0 - 60).round()
+	var px := PREVIEW_LEFT_MARGIN if preview_left else (vp.x - size.x) / 2.0
+	preview.position = Vector2(px, (vp.y - size.y) / 2.0 - 80).round()
 	_preview_card = preview
