@@ -264,6 +264,7 @@ func _draw() -> void:
 		var start_x := (card_size.x - total_w) / 2.0
 		var coin_y := -(coin_size.y + 3.0)
 		var coin_center_y := coin_y + coin_size.y * 0.5
+		# _text(Vector2(start_x - 20.0, coin_center_y + 5.0), "Sell", 14, GOLD_COLOR)
 		_tex(COIN_TEXTURE, Vector2(start_x, coin_y), coin_size)
 		_text(Vector2(start_x + coin_size.x + 3.0, coin_center_y + 5.0), num_str, 14, GOLD_COLOR)
 
@@ -276,7 +277,7 @@ func _draw() -> void:
 		var cost_color := Color(0.4, 0.78, 1.0, 1) if is_tech else GOLD_COLOR
 		var num_str := "%d" % cost
 		var coin_size := Vector2(int(32.0/PREVIEW_SCALE), int(32.0/PREVIEW_SCALE) )
-		var font_size := 10
+		var font_size := 10 
 		var total_w := coin_size.x + 2.0 + _text_w(num_str, font_size)
 		var pad := Vector2(4.5, 3.0)
 		var bg_w := total_w + pad.x * 2.0

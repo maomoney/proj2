@@ -371,5 +371,5 @@ func _hover(card: Node2D) -> void:
 	var vp := _parent.get_viewport_rect().size
 	var size: Vector2 = preview.scaled_size()
 	var px := PREVIEW_LEFT_MARGIN if preview_left else (vp.x - size.x) / 2.0
-	preview.position = Vector2(px, (vp.y - size.y) / 2.0 - 80).round()
+	preview.position = Vector2(px, (vp.y - size.y) / 2.0 - 90).round()
 	_preview_card = preview

@@ -1,4 +1,4 @@
-[gd_scene load_steps=11 format=3]
+[gd_scene load_steps=12 format=3]
 
 [ext_resource type="Texture2D" uid="uid://dr1tp4swwkgw5" path="res://assets/icons/coin.png" id="1"]
 [ext_resource type="FontFile" uid="uid://bver225owtm3o" path="res://assets/monogram.ttf" id="2"]
@@ -9,6 +9,7 @@
 [ext_resource type="Texture2D" path="res://assets/icons/iron.png" id="6"]
 [ext_resource type="Texture2D" path="res://assets/icons/steel.png" id="7"]
 [ext_resource type="Texture2D" path="res://assets/icons/oil.png" id="8"]
+[ext_resource type="Texture2D" path="res://assets/icons/coal.png" id="10"]
 
 [sub_resource type="LabelSettings" id="LabelSettings_gold"]
 font = ExtResource("2")
@@ -157,6 +158,29 @@ theme_override_fonts/font = ExtResource("2")
 theme_override_font_sizes/font_size = 24
 text = "0/0"
 
+[node name="SpacerCoal" type="Control" parent="."]
+custom_minimum_size = Vector2(16, 0)
+layout_mode = 2
+
+[node name="CoalIcon" type="TextureRect" parent="."]
+custom_minimum_size = Vector2(32, 32)
+layout_mode = 2
+texture = ExtResource("10")
+expand_mode = 1
+stretch_mode = 4
+
+[node name="CoalGap" type="Control" parent="."]
+custom_minimum_size = Vector2(5, 0)
+layout_mode = 2
+
+[node name="CoalLabel" type="Label" parent="."]
+layout_mode = 2
+theme_override_colors/font_outline_color = Color(0, 0, 0, 1)
+theme_override_constants/outline_size = 8
+theme_override_fonts/font = ExtResource("2")
+theme_override_font_sizes/font_size = 24
+text = "0/0"
+
 [node name="Spacer5" type="Control" parent="."]
 custom_minimum_size = Vector2(16, 0)
 layout_mode = 2
@@ -192,7 +216,7 @@ expand_mode = 1
 stretch_mode = 4
 
 [node name="OilGap" type="Control" parent="."]
-custom_minimum_size = Vector2(0, 0)
+custom_minimum_size = Vector2(5, 0)
 layout_mode = 2
 
 [node name="OilLabel" type="Label" parent="."]

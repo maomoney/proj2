@@ -3,7 +3,7 @@ class_name CardData
 const UNITS: Dictionary = {
 	"clubman": {
 		"name":        "Clubman",
-		"description": "Stone age melee unit",
+		"description": "Ancient melee unit",
 		"cost":        5,
 		"icon_png": 	preload("res://assets/icons/Icons_RPG.png"),  # optional png override
 		"icon":    	 	Vector2i(10, 0),
@@ -15,7 +15,7 @@ const UNITS: Dictionary = {
 	},
 	"bowman": {
 		"name":        "Bowman",
-		"description": "Stone age ranged unit",
+		"description": "Ancient ranged unit",
 		"cost":        7,
 		"requires":	   ["archery"],
 		"icon_png": 	preload("res://assets/icons/Icons_RPG.png"),  # optional png override
@@ -29,11 +29,11 @@ const UNITS: Dictionary = {
 	},
 	"chariot": {
 		"name":        "Chariot",
-		"description": "Bronze age cav.    unit",
+		"description": "Ancient cavalry unit",
 		"cost":        5,
 		"icon_png": 	preload("res://assets/icons/Icons_RPG.png"),  # optional png override
 		"icon":    	 	Vector2i(10, 0),
-		"upkeep": 		{"food": 1, "horse": 1, "copper": 1},
+		"upkeep": 		{"food": 1, "horse": 1},
 		"atk":			2,
 		"hp":			20,
 		"def":          1,
@@ -73,7 +73,7 @@ const BUILDINGS: Dictionary = {
 	},
 	"pasture": {
 		"name":        	"Pasture",
-		"description": 	"Produces Horses, consumes Food",
+		"description": 	"Produces Horses. Consumes Food",
 		"cost":        	15. ,
 		"requires":	   	[],
 		"upkeep": 		{"food": 1},
