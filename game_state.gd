@@ -3,21 +3,26 @@ extends Node
 const FONT_SIZE := 24
 
 var should_load_save := false
+var saved_scene := "shop"  # "shop" or "town"; set by load_game()
 
 # In-memory state passed between scenes (not saved to disk automatically)
 var hand_cards: Array[String] = []
 var gold := 200
 var science := 200
 var techs_researched: Array[String] = []
+# Placed town tiles: [{"x": int, "y": int, "card_id": String}]
+var tiles: Array = []
 const SAVE_PATH := "user://save.json"
 
-func save_game(p_cards: Array, p_hand_cards: Array[String], p_gold: int, p_science: int = 0) -> void:
+func save_game(p_cards: Array, p_hand_cards: Array[String], p_gold: int, p_science: int = 0, p_scene: String = "shop") -> void:
 	var data := {
 		"gold":             p_gold,
 		"science":          p_science,
 		"hand_cards":       p_hand_cards,
 		"techs_researched": techs_researched,
 		"cards":            [],
+		"scene":            p_scene,
+		"tiles":            tiles,
 	}
 	for card in p_cards:
 		data["cards"].append({"x": card.position.x, "y": card.position.y, "card_id": card.card_id})
@@ -34,6 +39,10 @@ func load_game() -> Dictionary:
 	var card_states: Array = []
 	for c in raw.get("cards", []):
 		card_states.append({"position": Vector2(c["x"], c["y"]), "card_id": c.get("card_id", "")})
+	tiles = []
+	for t in raw.get("tiles", []):
+		tiles.append({"x": int(t["x"]), "y": int(t["y"]), "card_id": str(t["card_id"])})
+	saved_scene = raw.get("scene", "shop")
 	techs_researched = Array(raw.get("techs_researched", []), TYPE_STRING, "", null)
 	return {
 		"gold":             int(raw.get("gold", 10)),
@@ -41,6 +50,7 @@ func load_game() -> Dictionary:
 		"hand_cards":       raw.get("hand_cards", []),
 		"techs_researched": techs_researched,
 		"cards":            card_states,
+		"scene":            raw.get("scene", "shop"),
 	}
 
 func has_save() -> bool:

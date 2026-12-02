@@ -18,8 +18,16 @@ func _start_new_game() -> void:
 	GameState.science = 200
 	GameState.hand_cards.clear()
 	GameState.techs_researched.clear()
+	GameState.tiles.clear()
 	get_tree().change_scene_to_file("res://shop.tscn")
 
 func _on_load_button_pressed() -> void:
-	GameState.should_load_save = true
-	get_tree().change_scene_to_file("res://shop.tscn")
+	var state := GameState.load_game()  # also sets saved_scene and techs
+	if GameState.saved_scene == "town":
+		GameState.gold = state.get("gold", GameState.gold)
+		GameState.science = state.get("science", GameState.science)
+		GameState.hand_cards.assign(state.get("hand_cards", []))
+		get_tree().change_scene_to_file("res://town.tscn")
+	else:
+		GameState.should_load_save = true
+		get_tree().change_scene_to_file("res://shop.tscn")

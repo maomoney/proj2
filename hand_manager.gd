@@ -30,6 +30,9 @@ const PREVIEW_LEFT_MARGIN := 20.0
 # Decides which hand cards are shown. Hidden cards stay in hand_cards/hand_nodes
 # (order and saves are unaffected) but are parked below the viewport and skipped by layout.
 var card_filter: Callable = show_all
+# Optional: called with the card on drag end. Returning true means the drop was consumed
+# (the handler owns the card, e.g. removes it from hand); default is unset, so no change.
+var drop_handler: Callable = Callable()
 # Card ids still waiting to be dealt by deal(); not yet in hand_cards.
 var _deal_queue: Array[String] = []
 var _deal_tween: Tween = null
@@ -313,6 +316,8 @@ func _connect_hover(card: Node2D, base_z: int) -> void:
 			_sell_drop_zone.hide()
 		card.show_cost = false
 		drop_card(card)
+		if drop_handler.is_valid() and drop_handler.call(card):
+			return
 		var drop_y: float = card.global_position.y + card_h / 2.0
 		if drop_y <= _parent.get_viewport_rect().size.y / 3.0:
 			sell_requested.emit(card)
