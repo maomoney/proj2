@@ -5,13 +5,13 @@ const CARD_SCRIPT := preload("res://card.gd")
 const REFRESH_COST_INITIAL = 2
 const REFRESH_COST_INCREMENT = 1
 
-const CARD_WIDTH := 100.0
-const CARD_SPACING    := 105.0
+const CARD_WIDTH := 128.0
+const CARD_SPACING    := 135.0
 
 const SHOP_SCALE    := 1.1
 const SHOP_LIFT 	:= 0
 const SHOP_TWEEN_T  := 0.1
-const COST_LABEL_OFFSET_Y := 150.0  # below the card's bottom edge (card height 140)
+const COST_LABEL_OFFSET_Y := 185.0  # below the card's bottom edge (card height 180)
 const COST_LABEL_HEIGHT   := 20.0
 const COST_LABEL_WIDTH    := 80.0   # background rect width, centered under the card
 const COST_LABEL_BG_COLOR := Color(0.12, 0.12, 0.12, 0.85)
@@ -25,7 +25,7 @@ const FLOAT_TEXT_T        := 0.8
 const FLOAT_TEXT_SIZE     := 24
 const FLOAT_ICON_SIZE     := 20.0
 
-var card_count := 10
+var card_count := 8
 var cards: Array[Node2D] = []
 var _hand: HandManager
 var _leaving := false

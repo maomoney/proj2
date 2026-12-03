@@ -22,8 +22,8 @@ anchor_left = 0.5
 anchor_right = 0.5
 offset_left = -120.0
 offset_right = 120.0
-offset_top = 300.0
-offset_bottom = 282.0
+offset_top = 350.0
+offset_bottom = 332.0
 alignment = 1
 
 [node name="ShopTitle" type="Label" parent="UI/TitleRow"]

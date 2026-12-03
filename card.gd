@@ -6,7 +6,7 @@ signal mouse_exited
 signal drag_started
 signal drag_ended
 
-var card_size := Vector2(100, 140)
+var card_size := Vector2(128, 180)
 var card_id: String = "":
 	set(value):
 		if card_id != value:
@@ -43,14 +43,14 @@ var show_cost := false:
 			show_cost = value
 			queue_redraw()
 
-const PREVIEW_SCALE   := 2.5
+const PREVIEW_SCALE   := 2.0
 const CORNER_RADIUS   := 6.0
 const DRAG_THRESHOLD  := 5.0
 const BG_COLOR        := Color(0.97, 0.95, 0.90)
 const BORDER_COLOR    := Color(0.0, 0.0, 0.0)
 const BORDER_WIDTH    := 1.0
 const TEXT_COLOR      := Color(0,  0,  0)
-const TEXT_COLOR_DIM  := Color(0.2, 0.2, 0.2)
+const TEXT_COLOR_DIM  := Color(0.0, 0.0, 0.0)
 const GOLD_COLOR      := Color(0.949, 0.761, 0.051, 1)
 const SEPARATOR_COLOR := Color(0.75, 0.73, 0.68)
 
@@ -60,10 +60,10 @@ const WORKER_TEXTURE := preload("res://assets/icons/worker.png")
 const LABEL_FONT     := preload("res://assets/monogram.ttf")
 
 const CARD_BG_TEXTURES := {
-	"Building": preload("res://assets/cards/card4.png"),
-	"Unit":     preload("res://assets/cards/card5.png"),
-	"Tech":     preload("res://assets/cards/card3.png"),
-	"Worker":     preload("res://assets/cards/card6.png"),
+	"Building": preload("res://assets/cards/building.png"),
+	"Unit":     preload("res://assets/cards/unit.png"),
+	"Tech":     preload("res://assets/cards/tech.png"),
+	"Worker":     preload("res://assets/cards/worker.png"),
 }
 const CARD_BG_DEFAULT  := preload("res://assets/cards/card3.png")
 const CARD_BG_SPRITE   := preload("res://assets/cards/cardbg.png")
@@ -134,7 +134,7 @@ func _tex_region(t: Texture2D, pos: Vector2, size: Vector2, region: Rect2) -> vo
 
 func _draw() -> void:
 	
-	_tex(CARD_BG_SPRITE, Vector2(10,25  ), Vector2(80.0, 40.0))
+	_tex(CARD_BG_SPRITE, Vector2(10,25), Vector2(108.0, 66.0))
 
 	var type_str_bg: String = CardData.get_type(card_id) if not card_id.is_empty() else ""
 	var tex: Texture2D = CARD_BG_TEXTURES.get(type_str_bg, CARD_BG_DEFAULT)
@@ -155,24 +155,20 @@ func _draw() -> void:
 	var type_str: String = CardData.get_type(card_id)
 	var type_col: Color  = TYPE_COLORS.get(type_str, Color.GRAY)
 	var name_str: String = data.get("name", "")
-	_text(Vector2(margin + 5.0, 17.0), name_str.to_upper(), 14, type_col, text_width - 14.0)
+	_text(Vector2(margin + 5.0, 17.0), name_str.to_upper(), 16, type_col, text_width - 14.0)
 
 	# Unit stat icons
 	if type_str == "Unit":
 		var stat_icon_size := Vector2(10, 10)
 		var stat_y := 28.0
-		var stat_gap := 2.0
-		var col_x := [margin + 5, margin + 58.0 ]
-		for col in 2:
-			var sy := stat_y
-			var keys: Array = STAT_COL1 if col == 0 else STAT_COL2
-			for key in keys:
-				if not data.has(key):
-					continue
-				var sx: float = col_x[col]
-				_tex(STAT_ICONS[key], Vector2(sx, sy), stat_icon_size)
-				_text(Vector2(sx + stat_icon_size.x + 3.0, sy + 8.0), str(data[key]), 12, TEXT_COLOR)
-				sy += stat_icon_size.y + stat_gap
+		var sx: float = margin + 5.0
+		var sy := stat_y
+		for key in STAT_COL1 + STAT_COL2:
+			if not data.has(key):
+				continue
+			_tex(STAT_ICONS[key], Vector2(sx, sy), stat_icon_size)
+			_text(Vector2(sx + stat_icon_size.x + 3.0, sy + 8.0), str(data[key]), 16 , TEXT_COLOR)
+			sy += stat_icon_size.y + 2.0
 	elif type_str == "Building":
 		var icon_size := Vector2(16.0, 16.0)
 		var gap := 2.0
@@ -186,20 +182,20 @@ func _draw() -> void:
 				if tex_icon == null:
 					continue
 				_tex(tex_icon, Vector2(bx, by), icon_size)
-				_text(Vector2(bx + icon_size.x + 2.0, by + 12.0), str(yld[res_name]), 12, TEXT_COLOR)
+				_text(Vector2(bx + 4.0, by + 26.0), "+" + str(yld[res_name]), 16, TEXT_COLOR)
 		if not yld_per.is_empty():
 			by += icon_size.y + gap
 			for res_name in yld_per:
 				var tex_icon: Texture2D = UPKEEP_ICONS.get(res_name)
 				if tex_icon == null:
 					continue
-				_tex(tex_icon, Vector2(bx, by), icon_size)
-				_text(Vector2(bx + icon_size.x + 2.0, by + 12.0), str(yld_per[res_name]) + "/", 14, TEXT_COLOR)
-				_tex(WORKER_TEXTURE, Vector2(bx + icon_size.x + 10.0, by + 3.0), Vector2(10.0, 10.0))
+				# _tex(tex_icon, Vector2(bx, by), icon_size)
+				_text(Vector2(bx + 4.0, by + 18.0), "+" + str(yld_per[res_name]) + "/", 16, TEXT_COLOR)
+				_tex(WORKER_TEXTURE, Vector2(bx + icon_size.x + 4.0, by + 9.0), Vector2(9.0, 9.0))
 
 	# Sprite animation
 	if _sprite_tex != null:
-		var sprite_draw_size := Vector2(40.0, 40.0)
+		var sprite_draw_size := Vector2(64.0, 64.0)
 		var _yield_empty: bool = (data.get("yield", {}) as Dictionary).is_empty()
 		var sprite_x := 30.0 if _yield_empty else 50.0
 		var sprite_y := 25.0
@@ -209,7 +205,7 @@ func _draw() -> void:
   
 	# Upkeep icons
 	var ux := 10.0
-	var uy := 72.0
+	var uy := 98.0
 
 	if type_str != "Tech":
 		var upkeep: Dictionary = data.get("upkeep", {})
@@ -225,16 +221,17 @@ func _draw() -> void:
 					_tex(tex_icon, Vector2(ux, uy), icon_size)
 					ux += icon_size.x + gap
 		else:
-			_text(Vector2(ux + 2.0, uy + 15.0), "NO UPKEEP", 14, TEXT_COLOR, text_width - 14.0)
+			_text(Vector2(ux + 2.0, uy + 15.0), "NO UPKEEP", 16, TEXT_COLOR, text_width - 14.0)
 
 	else:
 		_tex(BEAKER_TEXTURE, Vector2(ux, uy), Vector2(16.0, 16.0))
-		_text(Vector2(ux + 17.0, uy + 15.0), "TECHNOLOGY ", 14, TEXT_COLOR, text_width - 14.0)
+		_text(Vector2(ux + 17.0, uy + 15.0), "TECHNOLOGY ", 16, TEXT_COLOR, text_width - 14.0)
 
 	# Description
+	# var desc_str: String = data.get("description", "").to_upper()
 	var desc_str: String = data.get("description", "")
 	var line_height := 10.0
-	var desc_font_size := 12
+	var desc_font_size := 16
 	var desc_lines := desc_str.split("\n")
 	var flat_lines: Array[String] = []
 	for raw_line in desc_lines:
@@ -250,7 +247,7 @@ func _draw() -> void:
 				current = word
 		if current != "":
 			flat_lines.append(current)
-	var dy := 105.0
+	var dy := 132.0
 	for line in flat_lines:
 		_text(Vector2(margin + 7.0, dy), line, desc_font_size, TEXT_COLOR_DIM)
 		dy += line_height

@@ -2,14 +2,15 @@ extends RefCounted
 class_name HandManager
 
 const CARD_SCRIPT      := preload("res://card.gd")
-const HAND_BASE_SCALE  := 1.2
+const HAND_BASE_SCALE  := 1.0
 const HAND_SCALE       := 1.4
 const HAND_LIFT        := 15.0
 const HAND_TWEEN_T     := 0.1
-const HAND_ARC_RADIUS  := 1000.0
-const HAND_ARC_SEP_DEG   := 6.0    # separation for n <= 2
-const HAND_ARC_SEP_DECAY := 0.95   # separation multiplier per card from n = 3 on
-const HAND_ARC_MAX_DEG := 40.0
+const HAND_ARC_RADIUS  := 4000.0
+const HAND_Y_OFFSET    := -50.0   # negative = up
+const HAND_ARC_SEP_DEG   := 1.5    # separation for n <= 2
+const HAND_ARC_SEP_DECAY := 0.96   # separation multiplier per card from n = 3 on
+const HAND_ARC_MAX_DEG := 10.0
 const TRANSITION_T     := 0.3
 const DEAL_INTERVAL    := 0.12
 
@@ -255,7 +256,7 @@ func card_rotation(index: int) -> float:
 
 func card_position(index: int) -> Vector2:
 	var vp     := _parent.get_viewport_rect().size
-	var center := Vector2(vp.x / 2.0, vp.y + HAND_ARC_RADIUS)
+	var center := Vector2(vp.x / 2.0, vp.y + HAND_ARC_RADIUS + HAND_Y_OFFSET)
 	var angle  := card_angle(index)
 	var arc_pt := center + Vector2(cos(angle), sin(angle)) * HAND_ARC_RADIUS
 	var card_w := 100.0 * HAND_BASE_SCALE
