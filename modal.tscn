@@ -1,7 +1,7 @@
 [gd_scene load_steps=4 format=3]
 
 [ext_resource type="Script" path="res://modal.gd" id="1"]
-[ext_resource type="FontFile" uid="uid://bver225owtm3o" path="res://assets/monogram.ttf" id="2"]
+[ext_resource type="FontVariation" path="res://assets/game_font.tres" id="2"]
 
 [sub_resource type="LabelSettings" id="LabelSettings_modal"]
 font = ExtResource("2")

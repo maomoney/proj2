@@ -1,7 +1,7 @@
 [gd_scene load_steps=12 format=3]
 
 [ext_resource type="Texture2D" uid="uid://dr1tp4swwkgw5" path="res://assets/icons/coin.png" id="1"]
-[ext_resource type="FontFile" uid="uid://bver225owtm3o" path="res://assets/monogram.ttf" id="2"]
+[ext_resource type="FontVariation" path="res://assets/game_font.tres" id="2"]
 [ext_resource type="Texture2D" uid="uid://lpg2amf4i7le" path="res://assets/icons/beaker.png" id="3"]
 [ext_resource type="Texture2D" path="res://assets/icons/food.png" id="4"]
 [ext_resource type="Texture2D" path="res://assets/icons/horse.png" id="9"]

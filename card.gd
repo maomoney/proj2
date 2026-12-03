@@ -44,6 +44,7 @@ var show_cost := false:
 			queue_redraw()
 
 const PREVIEW_SCALE   := 2.0
+const FONT_SIZE       := 5
 const CORNER_RADIUS   := 6.0
 const DRAG_THRESHOLD  := 5.0
 const BG_COLOR        := Color(0.97, 0.95, 0.90)
@@ -57,7 +58,7 @@ const SEPARATOR_COLOR := Color(0.75, 0.73, 0.68)
 const COIN_TEXTURE   := preload("res://assets/icons/coin.png")
 const BEAKER_TEXTURE := preload("res://assets/icons/beaker.png")
 const WORKER_TEXTURE := preload("res://assets/icons/worker.png")
-const LABEL_FONT     := preload("res://assets/monogram.ttf")
+const LABEL_FONT     := preload("res://assets/game_font.tres")
 
 const CARD_BG_TEXTURES := {
 	"Building": preload("res://assets/cards/building.png"),
@@ -155,7 +156,7 @@ func _draw() -> void:
 	var type_str: String = CardData.get_type(card_id)
 	var type_col: Color  = TYPE_COLORS.get(type_str, Color.GRAY)
 	var name_str: String = data.get("name", "")
-	_text(Vector2(margin + 5.0, 17.0), name_str.to_upper(), 16, type_col, text_width - 14.0)
+	_text(Vector2(margin + 5.0, 17.0), name_str.to_upper(), FONT_SIZE, type_col, text_width - 14.0)
 
 	# Unit stat icons
 	if type_str == "Unit":
@@ -167,7 +168,7 @@ func _draw() -> void:
 			if not data.has(key):
 				continue
 			_tex(STAT_ICONS[key], Vector2(sx, sy), stat_icon_size)
-			_text(Vector2(sx + stat_icon_size.x + 3.0, sy + 8.0), str(data[key]), 16 , TEXT_COLOR)
+			_text(Vector2(sx + stat_icon_size.x + 3.0, sy + 8.0), str(data[key]), FONT_SIZE, TEXT_COLOR)
 			sy += stat_icon_size.y + 2.0
 	elif type_str == "Building":
 		var icon_size := Vector2(16.0, 16.0)
@@ -182,7 +183,7 @@ func _draw() -> void:
 				if tex_icon == null:
 					continue
 				_tex(tex_icon, Vector2(bx, by), icon_size)
-				_text(Vector2(bx + 4.0, by + 26.0), "+" + str(yld[res_name]), 16, TEXT_COLOR)
+				_text(Vector2(bx + 4.0, by + 26.0), "+" + str(yld[res_name]), FONT_SIZE, TEXT_COLOR)
 		if not yld_per.is_empty():
 			by += icon_size.y + gap
 			for res_name in yld_per:
@@ -190,7 +191,7 @@ func _draw() -> void:
 				if tex_icon == null:
 					continue
 				# _tex(tex_icon, Vector2(bx, by), icon_size)
-				_text(Vector2(bx + 4.0, by + 18.0), "+" + str(yld_per[res_name]) + "/", 16, TEXT_COLOR)
+				_text(Vector2(bx + 4.0, by + 18.0), "+" + str(yld_per[res_name]) + "/", FONT_SIZE, TEXT_COLOR)
 				_tex(WORKER_TEXTURE, Vector2(bx + icon_size.x + 4.0, by + 9.0), Vector2(9.0, 9.0))
 
 	# Sprite animation
@@ -221,17 +222,17 @@ func _draw() -> void:
 					_tex(tex_icon, Vector2(ux, uy), icon_size)
 					ux += icon_size.x + gap
 		else:
-			_text(Vector2(ux + 2.0, uy + 15.0), "NO UPKEEP", 16, TEXT_COLOR, text_width - 14.0)
+			_text(Vector2(ux + 2.0, uy + 15.0), "NO UPKEEP", FONT_SIZE, TEXT_COLOR, text_width - 14.0)
 
 	else:
 		_tex(BEAKER_TEXTURE, Vector2(ux, uy), Vector2(16.0, 16.0))
-		_text(Vector2(ux + 17.0, uy + 15.0), "TECHNOLOGY ", 16, TEXT_COLOR, text_width - 14.0)
+		_text(Vector2(ux + 17.0, uy + 15.0), "TECHNOLOGY ", FONT_SIZE, TEXT_COLOR, text_width - 14.0)
 
 	# Description
 	# var desc_str: String = data.get("description", "").to_upper()
 	var desc_str: String = data.get("description", "")
 	var line_height := 10.0
-	var desc_font_size := 16
+	var desc_font_size := FONT_SIZE
 	var desc_lines := desc_str.split("\n")
 	var flat_lines: Array[String] = []
 	for raw_line in desc_lines:
