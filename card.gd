@@ -6,7 +6,7 @@ signal mouse_exited
 signal drag_started
 signal drag_ended
 
-var card_size := Vector2(128, 180)
+var card_size := Vector2(100, 140)
 var card_id: String = "":
 	set(value):
 		if card_id != value:
@@ -135,7 +135,7 @@ func _tex_region(t: Texture2D, pos: Vector2, size: Vector2, region: Rect2) -> vo
 
 func _draw() -> void:
 	
-	_tex(CARD_BG_SPRITE, Vector2(10,25), Vector2(108.0, 66.0))
+	_tex(CARD_BG_SPRITE, Vector2(9,25), Vector2(81.0, 55.0))
 
 	var type_str_bg: String = CardData.get_type(card_id) if not card_id.is_empty() else ""
 	var tex: Texture2D = CARD_BG_TEXTURES.get(type_str_bg, CARD_BG_DEFAULT)
@@ -160,7 +160,7 @@ func _draw() -> void:
 
 	# Unit stat icons
 	if type_str == "Unit":
-		var stat_icon_size := Vector2(10, 10)
+		var stat_icon_size := Vector2(8, 8)
 		var stat_y := 28.0
 		var sx: float = margin + 5.0
 		var sy := stat_y
@@ -169,7 +169,7 @@ func _draw() -> void:
 				continue
 			_tex(STAT_ICONS[key], Vector2(sx, sy), stat_icon_size)
 			_text(Vector2(sx + stat_icon_size.x + 3.0, sy + 8.0), str(data[key]), FONT_SIZE, TEXT_COLOR)
-			sy += stat_icon_size.y + 2.0
+			sy += stat_icon_size.y + 1.0
 	elif type_str == "Building":
 		var icon_size := Vector2(16.0, 16.0)
 		var gap := 2.0
@@ -196,7 +196,7 @@ func _draw() -> void:
 
 	# Sprite animation
 	if _sprite_tex != null:
-		var sprite_draw_size := Vector2(64.0, 64.0)
+		var sprite_draw_size := Vector2(40.0, 40.0)
 		var _yield_empty: bool = (data.get("yield", {}) as Dictionary).is_empty()
 		var sprite_x := 30.0 if _yield_empty else 50.0
 		var sprite_y := 25.0
@@ -205,8 +205,8 @@ func _draw() -> void:
 		_tex_region(_sprite_tex, Vector2(sprite_x, sprite_y), sprite_draw_size, src_rect)
   
 	# Upkeep icons
-	var ux := 10.0
-	var uy := 98.0
+	var ux := 38.0
+	var uy := 70.0
 
 	if type_str != "Tech":
 		var upkeep: Dictionary = data.get("upkeep", {})
@@ -240,7 +240,7 @@ func _draw() -> void:
 		var current := ""
 		for word in words:
 			var test := (current + " " + word).strip_edges()
-			if _text_w(test, desc_font_size) <= text_width - 8:
+			if _text_w(test, desc_font_size) <= text_width - 3:
 				current = test
 			else:
 				if current != "":
@@ -248,7 +248,7 @@ func _draw() -> void:
 				current = word
 		if current != "":
 			flat_lines.append(current)
-	var dy := 132.0
+	var dy := 95.0
 	for line in flat_lines:
 		_text(Vector2(margin + 7.0, dy), line, desc_font_size, TEXT_COLOR_DIM)
 		dy += line_height

@@ -29,7 +29,7 @@ const UNITS: Dictionary = {
 	},
 	"chariot": {
 		"name":        "Chariot",
-		"description": "Ancient cavalry unit",
+		"description": "Cavalry unit. +1 atk vs ranged unit",
 		"cost":        5,
 		"icon_png": 	preload("res://assets/icons/Icons_RPG.png"),  # optional png override
 		"icon":    	 	Vector2i(10, 0),
