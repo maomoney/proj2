@@ -7,7 +7,7 @@ const HAND_SCALE       := 1.4
 const HAND_LIFT        := 15.0
 const HAND_TWEEN_T     := 0.1
 const HAND_ARC_RADIUS  := 4000.0
-const HAND_Y_OFFSET    := -50.0   # negative = up
+const HAND_Y_OFFSET    := -20.0   # negative = up
 const HAND_ARC_SEP_DEG   := 1.5    # separation for n <= 2
 const HAND_ARC_SEP_DECAY := 0.96   # separation multiplier per card from n = 3 on
 const HAND_ARC_MAX_DEG := 10.0

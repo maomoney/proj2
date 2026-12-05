@@ -7,7 +7,7 @@
 
 [sub_resource type="LabelSettings" id="LabelSettings_shop"]
 font = ExtResource("3")
-font_size = 20
+font_size = 10
 font_color = Color(0.949, 0.761, 0.051, 1)
 
 [node name="Shop" type="Node2D"]
@@ -29,7 +29,7 @@ alignment = 1
 [node name="ShopTitle" type="Label" parent="UI/TitleRow"]
 layout_mode = 2
 text = "Shop"
-theme_override_font_sizes/font_size = 22
+theme_override_font_sizes/font_size = 10
 label_settings = SubResource("LabelSettings_shop")
 
 [node name="RefreshButton" type="Button" parent="UI/TitleRow"]
@@ -86,7 +86,7 @@ layout_mode = 2
 layout_mode = 2
 text = "Settings"
 horizontal_alignment = 1
-theme_override_font_sizes/font_size = 24
+theme_override_font_sizes/font_size = 10
 label_settings = SubResource("LabelSettings_shop")
 
 [node name="Spacer" type="Control" parent="UI/SettingsModal/MarginContainer/VBox"]

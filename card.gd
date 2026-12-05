@@ -18,9 +18,9 @@ var drag_offset := Vector2.ZERO
 var _hovered := false
 
 # Sprite animation state
-const SPRITE_FRAME_SIZE := 32
 const SPRITE_FPS        := 8.0
 var _sprite_tex: Texture2D = null
+var _sprite_frame_size: Vector2i = CardData.DEFAULT_SPRITE_RES
 var _sprite_frames: int    = 0
 var _sprite_frame: int     = 0
 var _sprite_accum: float   = 0.0
@@ -156,7 +156,7 @@ func _draw() -> void:
 	var type_str: String = CardData.get_type(card_id)
 	var type_col: Color  = TYPE_COLORS.get(type_str, Color.GRAY)
 	var name_str: String = data.get("name", "")
-	_text(Vector2(margin + 5.0, 17.0), name_str.to_upper(), FONT_SIZE, type_col, text_width - 14.0)
+	_text(Vector2(margin + 5.0, 15.0), name_str.to_upper(), FONT_SIZE, type_col, text_width - 14.0)
 
 	# Unit stat icons
 	if type_str == "Unit":
@@ -192,7 +192,7 @@ func _draw() -> void:
 					continue
 				# _tex(tex_icon, Vector2(bx, by), icon_size)
 				_text(Vector2(bx + 4.0, by + 18.0), "+" + str(yld_per[res_name]) + "/", FONT_SIZE, TEXT_COLOR)
-				_tex(WORKER_TEXTURE, Vector2(bx + icon_size.x + 4.0, by + 9.0), Vector2(9.0, 9.0))
+				_tex(WORKER_TEXTURE, Vector2(bx + icon_size.x + 4.0, by + 10.0), Vector2(9.0, 9.0))
 
 	# Sprite animation
 	if _sprite_tex != null:
@@ -200,8 +200,8 @@ func _draw() -> void:
 		var _yield_empty: bool = (data.get("yield", {}) as Dictionary).is_empty()
 		var sprite_x := 30.0 if _yield_empty else 50.0
 		var sprite_y := 25.0
-		var src_x := float(_sprite_frame * SPRITE_FRAME_SIZE)
-		var src_rect := Rect2(src_x, 0.0, float(SPRITE_FRAME_SIZE), float(SPRITE_FRAME_SIZE))
+		var src_x := float(_sprite_frame * _sprite_frame_size.x)
+		var src_rect := Rect2(src_x, 0.0, float(_sprite_frame_size.x), float(_sprite_frame_size.y))
 		_tex_region(_sprite_tex, Vector2(sprite_x, sprite_y), sprite_draw_size, src_rect)
   
 	# Upkeep icons
@@ -258,13 +258,13 @@ func _draw() -> void:
 		var sell_value: int = int(int(data.get("cost", 0)) / 2.0)
 		var num_str := "%d" % sell_value
 		var coin_size := Vector2(26.0, 26.0)
-		var total_w := coin_size.x + 3.0 + _text_w(num_str, 14)
+		var total_w := coin_size.x + 3.0 + _text_w(num_str, 10)
 		var start_x := (card_size.x - total_w) / 2.0
 		var coin_y := -(coin_size.y + 3.0)
 		var coin_center_y := coin_y + coin_size.y * 0.5
 		# _text(Vector2(start_x - 20.0, coin_center_y + 5.0), "Sell", 14, GOLD_COLOR)
 		_tex(COIN_TEXTURE, Vector2(start_x, coin_y), coin_size)
-		_text(Vector2(start_x + coin_size.x + 3.0, coin_center_y + 5.0), num_str, 14, GOLD_COLOR)
+		_text(Vector2(start_x + coin_size.x + 3.0, coin_center_y + 5.0), num_str, 10, GOLD_COLOR)
 
 	if preview_only:
 		var cost: int = int(data.get("cost", 0))
@@ -275,7 +275,7 @@ func _draw() -> void:
 		var cost_color := Color(0.4, 0.78, 1.0, 1) if is_tech else GOLD_COLOR
 		var num_str := "%d" % cost
 		var coin_size := Vector2(int(32.0/PREVIEW_SCALE), int(32.0/PREVIEW_SCALE) )
-		var font_size := 10 
+		var font_size := int(10.0 / PREVIEW_SCALE)  # 10px on screen after preview scaling
 		var total_w := coin_size.x + 2.0 + _text_w(num_str, font_size)
 		var pad := Vector2(4.5, 3.0)
 		var bg_w := total_w + pad.x * 2.0
@@ -304,7 +304,8 @@ func _load_sprite() -> void:
 	if tex == null:
 		return
 	_sprite_tex = tex
-	_sprite_frames = maxi(1, int(float(tex.get_width()) / float(SPRITE_FRAME_SIZE)))
+	_sprite_frame_size = CardData.sprite_res(data)
+	_sprite_frames = maxi(1, tex.get_width() / _sprite_frame_size.x)
 	_sprite_fps = float(data.get("spriteFPS", SPRITE_FPS))
 	set_process(_sprite_frames > 1)
 

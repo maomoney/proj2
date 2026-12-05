@@ -1,7 +1,6 @@
 extends Node2D
 class_name Tile
 
-const SPRITE_FRAME_SIZE := 32
 const SPRITE_FPS := 8.0
 
 var tile_size := 64.0
@@ -13,6 +12,7 @@ var card_id: String = "":
 		queue_redraw()
 
 var _tex: Texture2D = null
+var _frame_size := CardData.DEFAULT_SPRITE_RES
 var _frames := 1
 var _frame := 0
 var _fps := SPRITE_FPS
@@ -37,7 +37,8 @@ func _load_sprite() -> void:
 	if tex == null:
 		return
 	_tex = tex
-	_frames = maxi(1, int(float(tex.get_width()) / float(SPRITE_FRAME_SIZE)))
+	_frame_size = CardData.sprite_res(data)
+	_frames = maxi(1, tex.get_width() / _frame_size.x)
 	_fps = float(data.get("spriteFPS", SPRITE_FPS))
 	set_process(_frames > 1)
 
@@ -52,5 +53,5 @@ func _process(delta: float) -> void:
 func _draw() -> void:
 	if _tex == null:
 		return
-	var src := Rect2(_frame * SPRITE_FRAME_SIZE, 0, SPRITE_FRAME_SIZE, _tex.get_height())
+	var src := Rect2(_frame * _frame_size.x, 0, _frame_size.x, _frame_size.y)
 	draw_texture_rect_region(_tex, Rect2(Vector2.ZERO, Vector2(tile_size, tile_size)), src)

@@ -16,13 +16,14 @@ const COST_LABEL_HEIGHT   := 20.0
 const COST_LABEL_WIDTH    := 80.0   # background rect width, centered under the card
 const COST_LABEL_BG_COLOR := Color(0.12, 0.12, 0.12, 0.85)
 const COST_LABEL_COLOR    := Color(0.949, 0.761, 0.051, 1)
+const COST_LABEL_FONT_SIZE := 10
 const COIN_TEXTURE        := preload("res://assets/icons/coin.png")
 const BEAKER_TEXTURE      := preload("res://assets/icons/beaker.png")
 const LABEL_FONT          := preload("res://assets/game_font.tres")
 const SCIENCE_LABEL_COLOR := Color(0.4, 0.78, 1.0, 1)
 const FLOAT_TEXT_RISE     := 40.0
 const FLOAT_TEXT_T        := 0.8
-const FLOAT_TEXT_SIZE     := 24
+const FLOAT_TEXT_SIZE     := 10
 const FLOAT_ICON_SIZE     := 20.0
 
 var card_count := 8
@@ -216,7 +217,7 @@ func _add_cost_label(card: Node2D) -> void:
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	label.add_theme_color_override("font_color", SCIENCE_LABEL_COLOR if is_tech else COST_LABEL_COLOR)
 	label.add_theme_font_override("font", LABEL_FONT)
-	label.add_theme_font_size_override("font_size", 20)
+	label.add_theme_font_size_override("font_size", COST_LABEL_FONT_SIZE)
 	hbox.add_child(label)
 
 	# card.position is its slot at spawn time; cards[] is still filling, so _shop_card_position would be off.

@@ -50,15 +50,17 @@ const BUILDINGS: Dictionary = {
 		"yield": 			{"food": 2},
 		"yieldPerWorker":	{"food": 3},
 		"sprite": 			"assets/buildings/farm4.png",
-		"spriteFPS": 		"4"
+		"spriteFPS": 		"4",
+		"spriteRes": 		"64,64"
 	},
 	"granary": {
 		"name":        	"Granary",
 		"description": 	"Adjacent Farms, Pastures +1 Yield",
-		"cost":        	20.  ,
+		"cost":        	20,
 		"requires":	   	["pottery"],
-		"sprite": 			"assets/buildings/granary.png",
-		"spriteFPS": 		"4"
+		"sprite": 			"assets/buildings/granary2.png",
+		"spriteFPS": 		"4",
+		"spriteRes": 		"64,64"
 	},
 	"library": {
 		"name":        	"Library",
@@ -68,20 +70,22 @@ const BUILDINGS: Dictionary = {
 		"upkeep": 		{},
 		"yield": 			{"science": 5},
 		"yieldPerWorker":	{"science": 3},
-		"sprite": 			"assets/buildings/library.png",
-		"spriteFPS": 		"4"
+		"sprite": 			"assets/buildings/library2.png",
+		"spriteFPS": 		"4",
+		"spriteRes": 		"64,64"
 	},
 	"pasture": {
 		"name":        	"Pasture",
 		"description": 	"Produces Horses. Consumes Food",
-		"cost":        	15. ,
+		"cost":        	15,
 		"requires":	   	[],
 		"upkeep": 		{"food": 1},
 		"icon":    	 	Vector2i(10, 3),
 		"yield": 			{"horse": 1},
 		"yieldPerWorker":	{"horse": 1},
 		"sprite": 			"assets/buildings/pasture.png",
-		"spriteFPS": 		"4"
+		"spriteFPS": 		"4",
+		"spriteRes": 		"64,64" 
 	}
 }
 
@@ -118,6 +122,22 @@ static func get_all() -> Dictionary:
 	all.merge(TECHS)
 	all.merge(WORKERS)
 	return all
+
+const DEFAULT_SPRITE_RES := Vector2i(32, 32)
+
+# Frame size of a card's spritesheet: "spriteRes" as "W,H" (or a Vector2i), else DEFAULT_SPRITE_RES.
+static func sprite_res(data: Dictionary) -> Vector2i:
+	var res = data.get("spriteRes", null)
+	if res is Vector2i:
+		return res
+	if res is String:
+		var parts: PackedStringArray = res.split(",")
+		if parts.size() == 2 and parts[0].strip_edges().is_valid_int() and parts[1].strip_edges().is_valid_int():
+			var v := Vector2i(parts[0].strip_edges().to_int(), parts[1].strip_edges().to_int())
+			if v.x > 0 and v.y > 0:
+				return v
+		push_warning("Invalid spriteRes '%s', using default" % res)
+	return DEFAULT_SPRITE_RES
 
 static func get_type(card_id: String) -> String:
 	if UNITS.has(card_id):     return "Unit"
