@@ -19,6 +19,7 @@ const GRASS_TEXS: Array[Texture2D] = [
 ]
 
 var tiles: Dictionary = {}  # Vector2i -> Tile
+var explored: Dictionary = {}  # Vector2i -> true
 var _pan := Vector2.ZERO
 var _panning := false
 # Cell drawn as the drop target, or NO_CELL for none.
@@ -28,7 +29,7 @@ var highlight_cell := NO_CELL:
 			highlight_cell = value
 			queue_redraw()
 
-# Grid lines are only drawn while a card is being dragged.
+# Grid lines are only drawn while a card is being dragged, and only on explored cells.
 var show_lines := false:
 	set(value):
 		if show_lines != value:
@@ -52,6 +53,10 @@ func _update_position() -> void:
 func _cell_pos(c: Vector2i) -> Vector2:
 	return -_grid_size() / 2.0 + Vector2(c) * CELL_SIZE
 
+# Screen-space center of a cell, following pan and zoom.
+func cell_screen_center(c: Vector2i) -> Vector2:
+	return get_global_transform_with_canvas() * (_cell_pos(c) + Vector2(CELL_SIZE, CELL_SIZE) / 2.0)
+
 # Cell under a global position, or (-1, -1) if outside the grid.
 func cell_at(global_pos: Vector2) -> Vector2i:
 	var local := (global_pos - global_position) / scale.x + _grid_size() / 2.0
@@ -59,6 +64,43 @@ func cell_at(global_pos: Vector2) -> Vector2i:
 	if c.x < 0 or c.y < 0 or c.x >= GRID_COLS or c.y >= GRID_ROWS:
 		return Vector2i(-1, -1)
 	return c
+
+func is_explored(c: Vector2i) -> bool:
+	return explored.has(c)
+
+# Unexplored cell that shares an edge with an explored one.
+func can_explore(c: Vector2i) -> bool:
+	if explored.has(c):
+		return false
+	for d in [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]:
+		if explored.has(c + d):
+			return true
+	return false
+
+func explore(c: Vector2i) -> void:
+	if explored.has(c):
+		return
+	explored[c] = true
+	queue_redraw()
+
+# Loads explored cells, or reveals the 3x3 region around the center on a fresh map.
+func load_explored(data: Array) -> void:
+	explored.clear()
+	if data.is_empty():
+		var center := Vector2i(GRID_COLS, GRID_ROWS) / 2
+		for dx in range(-1, 2):
+			for dy in range(-1, 2):
+				explored[center + Vector2i(dx, dy)] = true
+	else:
+		for e in data:
+			explored[Vector2i(e["x"], e["y"])] = true
+	queue_redraw()
+
+func explored_to_state() -> Array:
+	var out: Array = []
+	for c in explored:
+		out.append({"x": c.x, "y": c.y})
+	return out
 
 func has_tile(c: Vector2i) -> bool:
 	return tiles.has(c)
@@ -112,8 +154,11 @@ func _draw() -> void:
 	var cell := Vector2(CELL_SIZE, CELL_SIZE)
 	for x in GRID_COLS:
 		for y in GRID_ROWS:
-			var rect := Rect2(_cell_pos(Vector2i(x, y)), cell)
-			draw_texture_rect(_grass_for(Vector2i(x, y)), rect, false)
+			var c := Vector2i(x, y)
+			var rect := Rect2(_cell_pos(c), cell)
+			if not explored.has(c):
+				continue
+			draw_texture_rect(_grass_for(c), rect, false)
 			if show_lines:
 				draw_rect(rect, GRID_LINE, false, 1.0)
 	if highlight_cell != NO_CELL:

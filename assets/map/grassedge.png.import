@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://bpl830q8471vt"
-path="res://.godot/imported/grass-1.png-796c07422b821f2966c452581cc49757.ctex"
+uid="uid://dgd287mq587bd"
+path="res://.godot/imported/grassedge.png-afd0b2281eb2fe2a690947ecaeb227c9.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/cards/grass-1.png"
-dest_files=["res://.godot/imported/grass-1.png-796c07422b821f2966c452581cc49757.ctex"]
+source_file="res://assets/map/grassedge.png"
+dest_files=["res://.godot/imported/grassedge.png-afd0b2281eb2fe2a690947ecaeb227c9.ctex"]
 
 [params]
 

@@ -1,10 +1,18 @@
 extends Node2D
 
 const GRID_SCENE := preload("res://grid.tscn")
+const COIN_TEX := preload("res://assets/icons/coin.png")
+const GAME_FONT := preload("res://assets/game_font.tres")
+const EXPLORE_COST := 10
+const TOOLTIP_OFFSET := Vector2(16, 16)
+const GOLD_COLOR := Color(0.949, 0.761, 0.051, 1)
+const NO_GOLD_COLOR := Color(0.9, 0.25, 0.25, 1)
 
 var _hand: HandManager
 var _top_layer: CanvasLayer
 var _grid: Grid
+var _explore_tooltip: PanelContainer
+var _explore_cost_label: Label
 
 func _ready() -> void:
 	_grid = GRID_SCENE.instantiate()
@@ -22,7 +30,13 @@ func _ready() -> void:
 	_hand.drop_handler = _on_card_dropped
 	_hand.hand_cards.assign(GameState.hand_cards)
 	_hand.spawn()
+	_grid.load_explored(GameState.explored)
 	_grid.load_tiles(GameState.tiles)
+	# Saves from before exploration existed: cells with tiles count as explored.
+	for c in _grid.tiles:
+		_grid.explore(c)
+	GameState.explored = _grid.explored_to_state()
+	_build_explore_tooltip()
 
 	$UI/GoldRow/GoldLabel.text    = str(GameState.gold)
 	$UI/GoldRow/ScienceLabel.text = str(GameState.science)
@@ -57,18 +71,101 @@ func _drop_cell(card: Node2D) -> Vector2i:
 	else:
 		point = card.to_global(card.drag_offset)
 	var c := _grid.cell_at(point)
-	if c == Grid.NO_CELL or _grid.has_tile(c):
+	if c == Grid.NO_CELL or _grid.has_tile(c) or not _grid.is_explored(c):
 		return Grid.NO_CELL
 	return c
 
 func _process(_delta: float) -> void:
 	_hand.process_drag()
 	var dragging := _hand._hand_card_dragging
-	_grid.highlight_cell = _drop_cell(dragging) if is_instance_valid(dragging) else Grid.NO_CELL
-	_grid.show_lines = is_instance_valid(dragging)
+	var explore_cell := Grid.NO_CELL
 	if is_instance_valid(dragging):
+		_grid.highlight_cell = _drop_cell(dragging)
 		# Stripped sprite matches a grid cell on screen, following zoom.
 		dragging.strip_sprite_screen_size = Grid.CELL_SIZE * _grid.scale.x
+	else:
+		explore_cell = _explore_cell()
+		_grid.highlight_cell = explore_cell
+	_grid.show_lines = is_instance_valid(dragging)
+	_update_explore_tooltip(explore_cell)
+
+# Explorable cell (unexplored, next to explored ground) under the mouse, or Grid.NO_CELL.
+func _explore_cell() -> Vector2i:
+	if get_viewport().gui_get_hovered_control() != null or _hand.hand_card_hovered != null:
+		return Grid.NO_CELL
+	var c := _grid.cell_at(get_global_mouse_position())
+	if c == Grid.NO_CELL or not _grid.can_explore(c):
+		return Grid.NO_CELL
+	return c
+
+func _build_explore_tooltip() -> void:
+	_explore_tooltip = PanelContainer.new()
+	_explore_tooltip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_explore_tooltip.visible = false
+	var row := HBoxContainer.new()
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_theme_constant_override("separation", 4)
+	_explore_tooltip.add_child(row)
+	var title := _tooltip_label("Explore", Color.WHITE)
+	row.add_child(title)
+	var spacer := Control.new()
+	spacer.custom_minimum_size = Vector2(8, 0)
+	row.add_child(spacer)
+	var icon := TextureRect.new()
+	icon.texture = COIN_TEX
+	icon.custom_minimum_size = Vector2(24, 24)
+	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(icon)
+	_explore_cost_label = _tooltip_label(str(EXPLORE_COST), GOLD_COLOR)
+	row.add_child(_explore_cost_label)
+	$UI.add_child(_explore_tooltip)
+
+func _tooltip_label(text: String, color: Color) -> Label:
+	var label := Label.new()
+	label.text = text
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	label.add_theme_font_override("font", GAME_FONT)
+	label.add_theme_font_size_override("font_size", 10)
+	label.add_theme_color_override("font_color", color)
+	label.add_theme_color_override("font_outline_color", Color.BLACK)
+	label.add_theme_constant_override("outline_size", 8)
+	return label
+
+func _update_explore_tooltip(c: Vector2i) -> void:
+	_explore_tooltip.visible = c != Grid.NO_CELL
+	if not _explore_tooltip.visible:
+		return
+	var affordable := GameState.gold >= EXPLORE_COST
+	_explore_cost_label.add_theme_color_override("font_color", GOLD_COLOR if affordable else NO_GOLD_COLOR)
+	# Keep the tooltip on screen near the cursor.
+	var mouse := get_viewport().get_mouse_position()
+	var size := _explore_tooltip.get_combined_minimum_size()
+	var view := get_viewport_rect().size
+	var pos := mouse + TOOLTIP_OFFSET
+	pos.x = minf(pos.x, view.x - size.x)
+	pos.y = minf(pos.y, view.y - size.y)
+	_explore_tooltip.position = pos
+	_explore_tooltip.size = size
+
+# Double click on an explorable cell spends gold to reveal it.
+func _unhandled_input(event: InputEvent) -> void:
+	var mb := event as InputEventMouseButton
+	if mb == null or not mb.pressed or not mb.double_click or mb.button_index != MOUSE_BUTTON_LEFT:
+		return
+	if is_instance_valid(_hand._hand_card_dragging):
+		return
+	var c := _explore_cell()
+	if c == Grid.NO_CELL or GameState.gold < EXPLORE_COST:
+		return
+	GameState.gold -= EXPLORE_COST
+	$UI/GoldRow/GoldLabel.text = str(GameState.gold)
+	_grid.explore(c)
+	GameState.explored = _grid.explored_to_state()
+	FloatText.spawn(_top_layer, _grid.cell_screen_center(c), -EXPLORE_COST, false)
+	get_viewport().set_input_as_handled()
 
 func _on_shop_button_pressed() -> void:
 	GameState.hand_cards.assign(_hand.hand_cards)

@@ -19,6 +19,7 @@ func _start_new_game() -> void:
 	GameState.hand_cards.clear()
 	GameState.techs_researched.clear()
 	GameState.tiles.clear()
+	GameState.explored.clear()
 	get_tree().change_scene_to_file("res://shop.tscn")
 
 func _on_load_button_pressed() -> void:
