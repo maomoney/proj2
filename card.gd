@@ -43,6 +43,22 @@ var show_cost := false:
 			show_cost = value
 			queue_redraw()
 
+# Opacity of everything except the main sprite (frame, text, icons). Tweened by set_chrome_visible.
+var chrome_alpha := 1.0:
+	set(value):
+		if chrome_alpha != value:
+			chrome_alpha = value
+			queue_redraw()
+var _chrome_visible := true
+# On-screen sprite size (px) to grow/shrink to while the chrome is hidden; <= 0 keeps the normal size.
+var strip_sprite_screen_size := 0.0:
+	set(value):
+		if strip_sprite_screen_size != value:
+			strip_sprite_screen_size = value
+			queue_redraw()
+var _chrome_tween: Tween = null
+const CHROME_FADE_T := 0.15
+
 const PREVIEW_SCALE   := 2.0
 const FONT_SIZE       := 5
 const CORNER_RADIUS   := 6.0
@@ -118,18 +134,36 @@ func _fs(size: int) -> int:
    
 func _text(pos: Vector2, s: String, size: int, color: Color, width := -1.0) -> void:
 	var w := width * _k() if width > 0.0 else -1.0
-	draw_string(LABEL_FONT, (pos * _k()).round(), s, HORIZONTAL_ALIGNMENT_LEFT, w, _fs(size), color)
+	draw_string(LABEL_FONT, (pos * _k()).round(), s, HORIZONTAL_ALIGNMENT_LEFT, w, _fs(size), _chrome(color))
 
 # Text width in base units, measured at the scaled font size.
 func _text_w(s: String, size: int) -> float:
 	return LABEL_FONT.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, _fs(size)).x / _k()
 
 func _tex(t: Texture2D, pos: Vector2, size: Vector2) -> void:
-	draw_texture_rect(t, Rect2((pos * _k()).round(), (size * _k()).round()), false)
+	draw_texture_rect(t, Rect2((pos * _k()).round(), (size * _k()).round()), false, _chrome(Color.WHITE))
 
 func _rect(pos: Vector2, size: Vector2, color: Color) -> void:
-	draw_rect(Rect2((pos * _k()).round(), (size * _k()).round()), color)
+	draw_rect(Rect2((pos * _k()).round(), (size * _k()).round()), _chrome(color))
 
+func _chrome(c: Color) -> Color:
+	return Color(c, c.a * chrome_alpha)
+
+func is_chrome_visible() -> bool:
+	return _chrome_visible
+
+# Fades the frame, text and icons out (false) or back in (true); the main sprite stays
+# and moves to center on the grab point while hidden (driven by the same chrome_alpha tween).
+func set_chrome_visible(v: bool) -> void:
+	if v == _chrome_visible:
+		return
+	_chrome_visible = v
+	if _chrome_tween != null:
+		_chrome_tween.kill()
+	_chrome_tween = create_tween()
+	_chrome_tween.tween_property(self, "chrome_alpha", 1.0 if v else 0.0, CHROME_FADE_T)
+
+# Not faded by chrome_alpha: only the main sprite uses this.
 func _tex_region(t: Texture2D, pos: Vector2, size: Vector2, region: Rect2) -> void:
 	draw_texture_rect_region(t, Rect2((pos * _k()).round(), (size * _k()).round()), region)
 
@@ -141,7 +175,7 @@ func _draw() -> void:
 	var tex: Texture2D = CARD_BG_TEXTURES.get(type_str_bg, CARD_BG_DEFAULT)
 	var tex_size := tex.get_size()
 	draw_set_transform(Vector2.ZERO, 0.0, scaled_size() / tex_size)
-	draw_texture(tex, Vector2.ZERO)
+	draw_texture(tex, Vector2.ZERO, _chrome(Color.WHITE))
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 	if card_id.is_empty():
@@ -202,7 +236,19 @@ func _draw() -> void:
 		var sprite_y := 25.0
 		var src_x := float(_sprite_frame * _sprite_frame_size.x)
 		var src_rect := Rect2(src_x, 0.0, float(_sprite_frame_size.x), float(_sprite_frame_size.y))
-		_tex_region(_sprite_tex, Vector2(sprite_x, sprite_y), sprite_draw_size, src_rect)
+		var sprite_pos := Vector2(sprite_x, sprite_y)
+		# While the chrome fades out during a drag, glide the sprite to center on the grab point (cursor)
+		# and resize it to strip_sprite_screen_size, if set.
+		if chrome_alpha < 1.0:
+			var t := 1.0 - chrome_alpha
+			var strip_size := sprite_draw_size
+			if strip_sprite_screen_size > 0.0:
+				var s := strip_sprite_screen_size / (global_scale.x * _k())
+				strip_size = Vector2(s, s)
+			var cursor_pos := drag_offset / _k() - strip_size / 2.0
+			sprite_pos = sprite_pos.lerp(cursor_pos, t)
+			sprite_draw_size = sprite_draw_size.lerp(strip_size, t)
+		_tex_region(_sprite_tex, sprite_pos, sprite_draw_size, src_rect)
   
 	# Upkeep icons
 	var ux := 10.0

@@ -13,6 +13,8 @@ const HAND_ARC_SEP_DECAY := 0.96   # separation multiplier per card from n = 3 o
 const HAND_ARC_MAX_DEG := 10.0
 const TRANSITION_T     := 0.3
 const DEAL_INTERVAL    := 0.12
+# strip_card_above_hand: the card strips once its top edge rises this far above the top of the hand (negative = below).
+const STRIP_THRESHOLD_Y := 80.0
 
 signal sell_requested(card: Node2D)
 signal card_drag_started
@@ -36,6 +38,8 @@ var card_filter: Callable = show_all
 var drop_handler: Callable = Callable()
 # Card ids still waiting to be dealt by deal(); not yet in hand_cards.
 var _deal_queue: Array[String] = []
+# While dragging a hand card above the top of the hand, fade out everything but its main sprite (used by town).
+var strip_card_above_hand := false
 var _deal_tween: Tween = null
 
 static func show_all(_card_id: String) -> bool:
@@ -112,6 +116,8 @@ func process_drag() -> void:
 	var card := _hand_card_dragging
 	if card == null:
 		return
+	if strip_card_above_hand:
+		card.set_chrome_visible(card.global_position.y >= hand_top_y() - STRIP_THRESHOLD_Y)
 	var shown := _shown_nodes()
 	if shown.size() <= 1:
 		return
@@ -264,6 +270,13 @@ func card_position(index: int) -> Vector2:
 	var local_bottom_center := Vector2(card_w / 2.0, card_h)
 	return arc_pt - local_bottom_center.rotated(card_rotation(index))
 
+# Screen y of the highest top edge among the shown hand slots (rotation ignored).
+func hand_top_y() -> float:
+	var top := INF
+	for n in _shown_nodes():
+		top = minf(top, slot_position(n).y)
+	return top
+
 func lift_card(card: Node2D) -> void:
 	var global := card.global_position
 	card.reparent(_top_layer)
@@ -319,6 +332,7 @@ func _connect_hover(card: Node2D, base_z: int) -> void:
 		drop_card(card)
 		if drop_handler.is_valid() and drop_handler.call(card):
 			return
+		card.set_chrome_visible(true)
 		var drop_y: float = card.global_position.y + card_h / 2.0
 		if drop_y <= _parent.get_viewport_rect().size.y / 3.0:
 			sell_requested.emit(card)

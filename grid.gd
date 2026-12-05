@@ -7,6 +7,9 @@ const CELL_SIZE := 64
 const GRID_OFFSET := Vector2(0, -50)  # shift from screen center
 const GRID_FILL := Color(1, 1, 1, 0.08)
 const GRID_LINE := Color(1, 1, 1, 0.5)
+const HIGHLIGHT_FILL := Color(0.2, 0.9, 0.3, 0.3)
+const HIGHLIGHT_LINE := Color(0.2, 0.9, 0.3, 1.0)
+const NO_CELL := Vector2i(-1, -1)
 const ZOOM_MIN := 0.5
 const ZOOM_MAX := 3.0
 const ZOOM_STEP := 1.1
@@ -14,6 +17,12 @@ const ZOOM_STEP := 1.1
 var tiles: Dictionary = {}  # Vector2i -> Tile
 var _pan := Vector2.ZERO
 var _panning := false
+# Cell drawn as the drop target, or NO_CELL for none.
+var highlight_cell := NO_CELL:
+	set(value):
+		if highlight_cell != value:
+			highlight_cell = value
+			queue_redraw()
 
 func _ready() -> void:
 	get_viewport().size_changed.connect(_update_position)
@@ -91,3 +100,7 @@ func _draw() -> void:
 			var rect := Rect2(_cell_pos(Vector2i(x, y)), cell)
 			draw_rect(rect, GRID_FILL)
 			draw_rect(rect, GRID_LINE, false, 1.0)
+	if highlight_cell != NO_CELL:
+		var rect := Rect2(_cell_pos(highlight_cell), cell)
+		draw_rect(rect, HIGHLIGHT_FILL)
+		draw_rect(rect, HIGHLIGHT_LINE, false, 2.0)

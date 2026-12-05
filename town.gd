@@ -17,6 +17,7 @@ func _ready() -> void:
 	_hand.show_sell_value = false
 	_hand.card_filter = HandManager.town_filter
 	_hand.preview_left = true
+	_hand.strip_card_above_hand = true
 	_hand.setup(self, _top_layer)
 	_hand.drop_handler = _on_card_dropped
 	_hand.hand_cards.assign(GameState.hand_cards)
@@ -38,17 +39,35 @@ func _ready() -> void:
 
 # Hand drop handler: a card released over an empty grid cell becomes a tile.
 func _on_card_dropped(card: Node2D) -> bool:
-	var center: Vector2 = card.global_position + card.card_size * card.scale / 2.0
-	var c := _grid.cell_at(center)
-	if c.x < 0 or _grid.has_tile(c):
+	_grid.highlight_cell = Grid.NO_CELL
+	var c := _drop_cell(card)
+	if c == Grid.NO_CELL:
 		return false
 	_grid.place_tile(c, card.card_id)
 	_hand.remove_card(card)
 	GameState.tiles = _grid.tiles_to_state()
 	return true
 
+# Empty grid cell under the card, or Grid.NO_CELL if it can't be placed there.
+# Uses the sprite (centered on the cursor) once the card is stripped, else the card's center.
+func _drop_cell(card: Node2D) -> Vector2i:
+	var point: Vector2
+	if card.is_chrome_visible():
+		point = card.global_position + card.card_size * card.scale / 2.0
+	else:
+		point = card.to_global(card.drag_offset)
+	var c := _grid.cell_at(point)
+	if c == Grid.NO_CELL or _grid.has_tile(c):
+		return Grid.NO_CELL
+	return c
+
 func _process(_delta: float) -> void:
 	_hand.process_drag()
+	var dragging := _hand._hand_card_dragging
+	_grid.highlight_cell = _drop_cell(dragging) if is_instance_valid(dragging) else Grid.NO_CELL
+	if is_instance_valid(dragging):
+		# Stripped sprite matches a grid cell on screen, following zoom.
+		dragging.strip_sprite_screen_size = Grid.CELL_SIZE * _grid.scale.x
 
 func _on_shop_button_pressed() -> void:
 	GameState.hand_cards.assign(_hand.hand_cards)
