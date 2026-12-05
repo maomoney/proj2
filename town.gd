@@ -65,6 +65,7 @@ func _process(_delta: float) -> void:
 	_hand.process_drag()
 	var dragging := _hand._hand_card_dragging
 	_grid.highlight_cell = _drop_cell(dragging) if is_instance_valid(dragging) else Grid.NO_CELL
+	_grid.show_lines = is_instance_valid(dragging)
 	if is_instance_valid(dragging):
 		# Stripped sprite matches a grid cell on screen, following zoom.
 		dragging.strip_sprite_screen_size = Grid.CELL_SIZE * _grid.scale.x

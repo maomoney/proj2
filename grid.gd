@@ -1,11 +1,10 @@
 extends Node2D
 class_name Grid
 
-const GRID_COLS := 5
-const GRID_ROWS := 5
+const GRID_COLS := 21
+const GRID_ROWS := 21
 const CELL_SIZE := 64
 const GRID_OFFSET := Vector2(0, -50)  # shift from screen center
-const GRID_FILL := Color(1, 1, 1, 0.08)
 const GRID_LINE := Color(1, 1, 1, 0.5)
 const HIGHLIGHT_FILL := Color(0.2, 0.9, 0.3, 0.3)
 const HIGHLIGHT_LINE := Color(0.2, 0.9, 0.3, 1.0)
@@ -13,6 +12,11 @@ const NO_CELL := Vector2i(-1, -1)
 const ZOOM_MIN := 0.5
 const ZOOM_MAX := 3.0
 const ZOOM_STEP := 1.1
+const GRASS_TEXS: Array[Texture2D] = [
+	preload("res://assets/map/grass1.png"),
+	preload("res://assets/map/grass2.png"),
+	preload("res://assets/map/grass3.png"),
+]
 
 var tiles: Dictionary = {}  # Vector2i -> Tile
 var _pan := Vector2.ZERO
@@ -22,6 +26,13 @@ var highlight_cell := NO_CELL:
 	set(value):
 		if highlight_cell != value:
 			highlight_cell = value
+			queue_redraw()
+
+# Grid lines are only drawn while a card is being dragged.
+var show_lines := false:
+	set(value):
+		if show_lines != value:
+			show_lines = value
 			queue_redraw()
 
 func _ready() -> void:
@@ -93,13 +104,18 @@ func _zoom_at(screen_pos: Vector2, factor: float) -> void:
 	position = screen_pos + (position - screen_pos) * ratio
 	_pan = position - _base_position()
 
+# Random-looking but fixed per cell, so the ground doesn't reshuffle on redraw or reload.
+func _grass_for(c: Vector2i) -> Texture2D:
+	return GRASS_TEXS[hash(c) % GRASS_TEXS.size()]
+
 func _draw() -> void:
 	var cell := Vector2(CELL_SIZE, CELL_SIZE)
 	for x in GRID_COLS:
 		for y in GRID_ROWS:
 			var rect := Rect2(_cell_pos(Vector2i(x, y)), cell)
-			draw_rect(rect, GRID_FILL)
-			draw_rect(rect, GRID_LINE, false, 1.0)
+			draw_texture_rect(_grass_for(Vector2i(x, y)), rect, false)
+			if show_lines:
+				draw_rect(rect, GRID_LINE, false, 1.0)
 	if highlight_cell != NO_CELL:
 		var rect := Rect2(_cell_pos(highlight_cell), cell)
 		draw_rect(rect, HIGHLIGHT_FILL)
