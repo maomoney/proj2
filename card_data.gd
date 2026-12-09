@@ -74,6 +74,18 @@ const BUILDINGS: Dictionary = {
 		"spriteFPS": 		"4",
 		"spriteRes": 		"64,64"
 	},
+	"university": {
+		"name":        	"university",
+		"description": 	"Produces Science",
+		"cost":        	8,
+		"requires":	   [],
+		"upkeep": 		{},
+		"yield": 			{"science": 10},
+		"yieldPerWorker":	{"science": 5},
+		"sprite": 			"assets/buildings/university.png",
+		"spriteFPS": 		"4",
+		"spriteRes": 		"64,64"
+	},
 	"pasture": {
 		"name":        	"Pasture",
 		"description": 	"Produces Horses. Consumes Food",
@@ -86,6 +98,83 @@ const BUILDINGS: Dictionary = {
 		"sprite": 			"assets/buildings/pasture.png",
 		"spriteFPS": 		"4",
 		"spriteRes": 		"64,64" 
+	},
+	"market": {
+		"name":        	"Market",
+		"description": 	"Resources sell for +1 Gold",
+		"cost":        	20,
+		"requires":	   	[],
+		"sprite": 			"assets/buildings/market.png",
+		"spriteFPS": 		"4",
+		"spriteRes": 		"64,64"
+	},
+	"copper_mine": {
+		"name":        	"Copper Mine",
+		"description": 	"Produces Copper. Consumes Food",
+		"cost":        	15,
+		"requires":	   	[],
+		"upkeep": 		{"food": 1},
+		"icon":    	 	Vector2i(10, 3),
+		"yield": 			{"copper": 1},
+		"yieldPerWorker":	{"copper": 1},
+		"sprite": 			"assets/buildings/copper_mine.png",
+		"spriteFPS": 		"4",
+		"spriteRes": 		"64,64" 
+	},
+	"iron_mine": {
+		"name":        	"Iron Mine",
+		"description": 	"Produces Iron. Consumes Food",
+		"cost":        	15,
+		"requires":	   	[],
+		"upkeep": 		{"food": 1},
+		"icon":    	 	Vector2i(10, 3),
+		"yield": 			{"iron": 1},
+		"yieldPerWorker":	{"iron": 1},
+		"sprite": 			"assets/buildings/iron_mine.png",
+		"spriteFPS": 		"4",
+		"spriteRes": 		"64,64" 
+	},
+	"coal_mine": {
+		"name":        	"Coal Mine",
+		"description": 	"Produces Coal. Consumes Food",
+		"cost":        	15,
+		"requires":	   	[],
+		"upkeep": 		{"food": 1},
+		"icon":    	 	Vector2i(10, 3),
+		"yield": 			{"coal": 1},
+		"yieldPerWorker":	{"coal": 1},
+		"sprite": 			"assets/buildings/coal_mine.png",
+		"spriteFPS": 		"4",
+		"spriteRes": 		"64,64" 
+	},
+	"temple": {
+		"name":        	"Temple",
+		"description": 	"+1 free Refresh per turn",
+		"cost":        	20,
+		"requires":	   	[],
+		"sprite": 			"assets/buildings/temple.png",
+		"spriteFPS": 		"4",
+		"spriteRes": 		"64,64"
+	},
+	"blacksmith": {
+		"name":        	"Blacksmith",
+		"description": 	"Melee, Cav units +1 atk",
+		"cost":        	20,
+		"requires":	   	[],
+		"upkeep": 		{"iron": 2},
+		"sprite": 			"assets/buildings/blacksmith.png",
+		"spriteFPS": 		"4",
+		"spriteRes": 		"64,64"
+	},
+	"armorer": {
+		"name":        	"Armorer",
+		"description": 	"Melee, Cav units +1 def",
+		"cost":        	10,
+		"requires":	   	[],
+		"upkeep": 		{"iron": 2},
+		"sprite": 			"assets/buildings/armorer.png",
+		"spriteFPS": 		"4",
+		"spriteRes": 		"64,64"
 	}
 }
 

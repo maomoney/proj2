@@ -16,6 +16,7 @@ const COST_LABEL_HEIGHT   := 20.0
 const COST_LABEL_WIDTH    := 80.0   # background rect width, centered under the card
 const COST_LABEL_BG_COLOR := Color(0.12, 0.12, 0.12, 0.85)
 const COST_LABEL_COLOR    := Color(0.949, 0.761, 0.051, 1)
+const COST_LABEL_NO_AFFORD_COLOR := Color(0.9, 0.25, 0.25, 1)
 const COST_LABEL_FONT_SIZE := 10
 const COIN_TEXTURE        := preload("res://assets/icons/coin.png")
 const BEAKER_TEXTURE      := preload("res://assets/icons/beaker.png")
@@ -352,6 +353,19 @@ func _sell_hand_card(card: Node2D) -> void:
 
 func _update_gold_label() -> void:
 	$UI/TitleRow/RefreshButton.text = "Refresh (%dg)" % refresh_cost
+	_update_cost_label_colors()
+
+# Cost labels turn red when the card's currency (gold, or science for techs) can't cover it.
+func _update_cost_label_colors() -> void:
+	for card in cards:
+		if not card.has_meta("cost_label"):
+			continue
+		var cost := int(CardData.get_all().get(card.card_id, {}).get("cost", 0))
+		var is_tech := CardData.get_type(card.card_id) == "Tech"
+		var color := SCIENCE_LABEL_COLOR if is_tech else COST_LABEL_COLOR
+		if (science if is_tech else gold) < cost:
+			color = COST_LABEL_NO_AFFORD_COLOR
+		(card.get_meta("cost_label") as Label).add_theme_color_override("font_color", color)
 
 # Changes gold and animates the label counting from the old value to the new one.
 func _change_gold(amount: int) -> void:

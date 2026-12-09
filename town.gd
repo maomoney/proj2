@@ -106,7 +106,7 @@ func _build_explore_tooltip() -> void:
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_theme_constant_override("separation", 4)
 	_explore_tooltip.add_child(row)
-	var title := _tooltip_label("Explore", Color.WHITE)
+	var title := _tooltip_label("Expand", Color.WHITE)
 	row.add_child(title)
 	var spacer := Control.new()
 	spacer.custom_minimum_size = Vector2(8, 0)

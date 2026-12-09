@@ -12,6 +12,19 @@ const NO_CELL := Vector2i(-1, -1)
 const ZOOM_MIN := 0.5
 const ZOOM_MAX := 3.0
 const ZOOM_STEP := 1.1
+# Trackpad two-finger scroll reports many small deltas per gesture rather than one
+# discrete step, so it's converted to zoom via this exponent instead of ZOOM_STEP.
+const ZOOM_SCROLL_SENSITIVITY := 0.02
+# Strip drawn just outside explored ground; unrotated, its left side faces inside (edge on a cell's right).
+const GRASS_EDGE_TEX: Texture2D = preload("res://assets/map/grassedge.png")
+# Neighbor direction -> [rotation, scale] of the edge strip. Left and bottom are
+# mirrors of right and top (flipped along the outward axis) rather than rotations.
+const EDGE_DIRS := {
+	Vector2i.RIGHT: [0.0, Vector2(1, 1)],
+	Vector2i.LEFT: [0.0, Vector2(-1, 1)],
+	Vector2i.UP: [-PI / 2.0, Vector2(1, 1)],
+	Vector2i.DOWN: [-PI / 2.0, Vector2(-1, 1)],
+}
 const GRASS_TEXS: Array[Texture2D] = [
 	preload("res://assets/map/grass1.png"),
 	preload("res://assets/map/grass2.png"),
@@ -124,7 +137,8 @@ func tiles_to_state() -> Array:
 		out.append({"x": c.x, "y": c.y, "card_id": tiles[c].card_id})
 	return out
 
-# Pan with middle/right mouse drag, zoom with the wheel (towards the cursor).
+# Pan with middle/right mouse drag; zoom with the mouse wheel, a trackpad pinch, or a
+# trackpad's two-finger scroll (all towards the cursor).
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
@@ -137,6 +151,13 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event is InputEventMouseMotion and _panning:
 		_pan += (event as InputEventMouseMotion).relative
 		_update_position()
+	elif event is InputEventMagnifyGesture:
+		var mg := event as InputEventMagnifyGesture
+		_zoom_at(mg.position, mg.factor)
+	elif event is InputEventPanGesture:
+		var pg := event as InputEventPanGesture
+		var factor := exp(-pg.delta.y * ZOOM_SCROLL_SENSITIVITY)
+		_zoom_at(pg.position, factor)
 
 func _zoom_at(screen_pos: Vector2, factor: float) -> void:
 	var new_scale := clampf(scale.x * factor, ZOOM_MIN, ZOOM_MAX)
@@ -161,7 +182,22 @@ func _draw() -> void:
 			draw_texture_rect(_grass_for(c), rect, false)
 			if show_lines:
 				draw_rect(rect, GRID_LINE, false, 1.0)
+	_draw_edges()
 	if highlight_cell != NO_CELL:
 		var rect := Rect2(_cell_pos(highlight_cell), cell)
 		draw_rect(rect, HIGHLIGHT_FILL)
 		draw_rect(rect, HIGHLIGHT_LINE, false, 2.0)
+
+# Decorative grass lip on every explored cell side that borders unexplored ground (or the map edge).
+# Purely visual: it lies over unexplored cells but doesn't change what they allow.
+func _draw_edges() -> void:
+	var half := CELL_SIZE / 2.0
+	var strip := Rect2(half, -half, GRASS_EDGE_TEX.get_width(), CELL_SIZE)
+	for c in explored:
+		var center := _cell_pos(c) + Vector2(half, half)
+		for d in EDGE_DIRS:
+			if explored.has(c + d):
+				continue
+			draw_set_transform(center, EDGE_DIRS[d][0], EDGE_DIRS[d][1])
+			draw_texture_rect(GRASS_EDGE_TEX, strip, false)
+	draw_set_transform(Vector2.ZERO)

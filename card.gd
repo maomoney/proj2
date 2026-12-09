@@ -103,6 +103,7 @@ const UPKEEP_ICONS := {
 	"steel":  preload("res://assets/icons/steel.png"),
 	"oil":    preload("res://assets/icons/oil.png"),
 	"science":    preload("res://assets/icons/beaker.png"),
+	"coal":    preload("res://assets/icons/coal.png"),
 }
 
 # const TYPE_COLORS := {
