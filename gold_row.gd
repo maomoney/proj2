@@ -1,11 +1,19 @@
 extends HBoxContainer
 
-const FONT_SIZE    := 10
-const OUTLINE_SIZE := 8
-const GAP_SIZE     := 3   # width of the *Gap spacers between each icon and its label
+const FONT_SIZE    := 5
+const OUTLINE_SIZE := 4
+const GAP_SIZE     := 1    # width of the *Gap spacers between each icon and its label
+const ICON_SIZE    := 16   # square size of each *Icon TextureRect
+const SPACER_SIZE  := 8   # width of the *Spacer* controls between each icon/label group
 
 func _ready() -> void:
 	for child in get_children():
+		if child is TextureRect and child.name.ends_with("Icon"):
+			child.custom_minimum_size = Vector2(ICON_SIZE, ICON_SIZE)
+			continue
+		if child is Control and child.name.begins_with("Spacer"):
+			child.custom_minimum_size = Vector2(SPACER_SIZE, 0)
+			continue
 		if child is Control and child.name.ends_with("Gap"):
 			child.custom_minimum_size.x = GAP_SIZE
 			continue

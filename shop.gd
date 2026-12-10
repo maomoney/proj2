@@ -6,8 +6,8 @@ const REFRESH_COST_INITIAL = 2
 const REFRESH_COST_INCREMENT = 1
 
 
-const CARD_WIDTH := 128.0
-const CARD_SPACING    := 135.0
+const CARD_WIDTH := 78.0
+const CARD_SPACING    := 79.0
 
 const SHOP_SCALE    := 1.1
 const SHOP_LIFT 	:= 0
