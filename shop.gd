@@ -1,6 +1,6 @@
 extends Node2D
 
-const RESOLUTIONS := [Vector2i(1280, 720), Vector2i(1920, 1080), Vector2i(2560, 1440), Vector2i(3840, 2160)]
+const RESOLUTIONS := [Vector2i(640, 380), Vector2i(756, 474), Vector2i(1280, 720), Vector2i(1920, 1080), Vector2i(2560, 1440), Vector2i(3024, 1898), Vector2i(3840, 2160)]
 const CARD_SCRIPT := preload("res://card.gd")
 const REFRESH_COST_INITIAL = 2
 const REFRESH_COST_INCREMENT = 1
@@ -464,7 +464,9 @@ func _on_settings_close_pressed() -> void:
 
 func _on_resolution_selected(index: int) -> void:
 	var res: Vector2i = RESOLUTIONS[index]
-	get_window().size = res
+	get_tree().root.content_scale_size = res
+	# get_window().size = res
+
 	get_window().move_to_center()
 
 func quick_save() -> void:
