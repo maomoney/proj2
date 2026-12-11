@@ -1,6 +1,6 @@
 extends Node2D
 
-const RESOLUTIONS := [Vector2i(640, 380), Vector2i(756, 474), Vector2i(1280, 720), Vector2i(1920, 1080), Vector2i(2560, 1440), Vector2i(3024, 1898), Vector2i(3840, 2160)]
+const RESOLUTIONS := [Vector2i(640, 360), Vector2i(756, 474), Vector2i(1280, 720), Vector2i(1920, 1080), Vector2i(2560, 1440), Vector2i(3024, 1898), Vector2i(3840, 2160)]
 const CARD_SCRIPT := preload("res://card.gd")
 const REFRESH_COST_INITIAL = 2
 const REFRESH_COST_INCREMENT = 1
@@ -9,9 +9,9 @@ const REFRESH_COST_INCREMENT = 1
 const CARD_WIDTH := 78.0
 const CARD_SPACING    := 79.0
 
-const SHOP_SCALE    := 1.1
-const SHOP_LIFT 	:= 0
 const SHOP_TWEEN_T  := 0.1
+const SHOP_HOVER_ALPHA := 0.5
+const SHOP_HOVER_LIFT  := 15.0
 const COST_LABEL_OFFSET_Y := 185.0  # below the card's bottom edge (card height 180)
 const COST_LABEL_HEIGHT   := 20.0
 const COST_LABEL_WIDTH    := 80.0   # background rect width, centered under the card
@@ -169,8 +169,6 @@ func _spawn_cards(count: int = card_count) -> void:
 	# Shuffle so the building isn't always first.
 	pool.shuffle()
 
-	var total_span := (count - 1) * CARD_SPACING + CARD_WIDTH
-	var start_x    := (get_viewport_rect().size.x - total_span) / 2.0
 	for i in count:
 		var card := Node2D.new()
 		card.set_script(CARD_SCRIPT)
@@ -178,7 +176,7 @@ func _spawn_cards(count: int = card_count) -> void:
 		card.card_id = pool[i] if i < pool.size() else all_ids[randi() % all_ids.size()]
 		add_child(card)
 		card.set_meta("shop_index", i)
-		card.position = Vector2(start_x + i * CARD_SPACING, 100)
+		card.position = _shop_card_position(i, count)
 		card.purchased.connect(_on_card_purchased.bind(card))
 		_connect_shop_hover(card)
 		cards.append(card)
@@ -269,14 +267,13 @@ func _process(_delta: float) -> void:
 	else:
 		_free_shop_preview()
 
-func _shop_card_position(index: int) -> Vector2:
-	var n          := cards.size()
+func _shop_card_position(index: int, count: int = -1) -> Vector2:
+	var n := count if count >= 0 else cards.size()
 	var total_span := (n - 1) * CARD_SPACING + CARD_WIDTH
 	var start_x    := (get_viewport_rect().size.x - total_span) / 2.0
-	return Vector2(start_x + index * CARD_SPACING, 100)
+	return Vector2(int(start_x + index * CARD_SPACING), 50)
 
 func _connect_shop_hover(card: Node2D) -> void:
-	var card_w: float = card.card_size.x
 	var card_h: float = card.card_size.y
 	card.drag_started.connect(func() -> void:
 		_shop_card_dragging = card
@@ -309,13 +306,10 @@ func _connect_shop_hover(card: Node2D) -> void:
 		if _shop_card_dragging != null and _shop_card_dragging != card:
 			return
 		_shop_card_hovered = card
-		# _hand.lift_card(card)
-		var base  := _shop_card_position(card.get_meta("shop_index") as int)
-		var offset := Vector2(card_w / 2.0 * (1.0 - SHOP_SCALE),
-							  card_h / 2.0 * (1.0 - SHOP_SCALE) - SHOP_LIFT)
+		var base := _shop_card_position(card.get_meta("shop_index") as int)
 		var tw := create_tween().set_parallel(true)
-		tw.tween_property(card, "scale",    Vector2(SHOP_SCALE, SHOP_SCALE), SHOP_TWEEN_T)
-		tw.tween_property(card, "position", base + offset,                   SHOP_TWEEN_T)
+		tw.tween_property(card, "modulate:a", SHOP_HOVER_ALPHA, SHOP_TWEEN_T)
+		tw.tween_property(card, "position", base - Vector2(0, SHOP_HOVER_LIFT), SHOP_TWEEN_T)
 	)
 	card.mouse_exited.connect(func() -> void:
 		if _shop_card_hovered == card:
@@ -323,17 +317,15 @@ func _connect_shop_hover(card: Node2D) -> void:
 		_hand.drop_card(card)
 		var base := _shop_card_position(card.get_meta("shop_index") as int)
 		var tw := create_tween().set_parallel(true)
-		tw.tween_property(card, "scale",    Vector2.ONE, SHOP_TWEEN_T)
-		tw.tween_property(card, "position", base,        SHOP_TWEEN_T)
+		tw.tween_property(card, "modulate:a", 1.0, SHOP_TWEEN_T)
+		tw.tween_property(card, "position", base, SHOP_TWEEN_T)
 	)
 
 func _reindex_shop_cards() -> void:
 	var n := cards.size()
-	var total_span := (n - 1) * CARD_SPACING + CARD_WIDTH
-	var start_x    := (get_viewport_rect().size.x - total_span) / 2.0
 	for i in n:
 		cards[i].set_meta("shop_index", i)
-		var target := Vector2(start_x + i * CARD_SPACING, 100)
+		var target := _shop_card_position(i)
 		var tw := create_tween().set_parallel(true)
 		tw.tween_property(cards[i], "position", target, 3*SHOP_TWEEN_T)
 		tw.tween_property(cards[i], "scale",    Vector2.ONE, 3*SHOP_TWEEN_T)

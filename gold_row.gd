@@ -1,6 +1,6 @@
 extends HBoxContainer
 
-const FONT_SIZE    := 5
+const FONT_SIZE    := 16
 const OUTLINE_SIZE := 4
 const GAP_SIZE     := 1    # width of the *Gap spacers between each icon and its label
 const ICON_SIZE    := 16   # square size of each *Icon TextureRect

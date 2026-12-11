@@ -1,6 +1,6 @@
-[gd_resource type="FontVariation" format=3 uid="uid://5onv6f364hbk"]
+[gd_resource type="FontVariation" load_steps=2 format=3]
 
-[ext_resource type="FontFile" uid="uid://qekrro654vs8" path="res://assets/QuinqueFive.ttf" id="1"]
+[ext_resource type="FontFile" path="res://assets/m5x7.ttf" id="1"]
 
 [resource]
 base_font = ExtResource("1")

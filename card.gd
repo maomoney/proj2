@@ -6,7 +6,7 @@ signal mouse_exited
 signal drag_started
 signal drag_ended
 
-var card_size := Vector2(78, 120)
+var card_size := Vector2(78, 116)
 var card_id: String = "":
 	set(value):
 		if card_id != value:
@@ -60,7 +60,6 @@ var _chrome_tween: Tween = null
 const CHROME_FADE_T := 0.15
 
 const PREVIEW_SCALE   := 2.0
-const FONT_SIZE       := 5
 const CORNER_RADIUS   := 6.0
 const DRAG_THRESHOLD  := 5.0
 const BG_COLOR        := Color(0.97, 0.95, 0.90)
@@ -75,6 +74,10 @@ const COIN_TEXTURE   := preload("res://assets/icons/coin.png")
 const BEAKER_TEXTURE := preload("res://assets/icons/beaker.png")
 const WORKER_TEXTURE := preload("res://assets/icons/worker.png")
 const LABEL_FONT     := preload("res://assets/game_font.tres")
+const DESC_FONT      := preload("res://assets/desc_font.tres")
+
+const FONT_SIZE       := 16
+const DESC_FONT_SIZE := 16
 
 const CARD_BG_TEXTURES := {
 	"Building": preload("res://assets/cards/building.png"),
@@ -133,17 +136,19 @@ func scaled_size() -> Vector2:
 func _fs(size: int) -> int:
 	return int(round(size * _k()))
    
-func _text(pos: Vector2, s: String, size: int, color: Color, width := -1.0, outline := false) -> void:
+func _text(pos: Vector2, s: String, size: int, color: Color, width := -1.0, outline := false, font: Font = null) -> void:
+	var f := font if font != null else LABEL_FONT
 	var w := width * _k() if width > 0.0 else -1.0
 	var p := (pos * _k()).round()
 	var fs := _fs(size)
 	if outline:
-		draw_string_outline(LABEL_FONT, p, s, HORIZONTAL_ALIGNMENT_LEFT, w, fs, maxi(4, roundi(_k())), _chrome(Color.WHITE))
-	draw_string(LABEL_FONT, p, s, HORIZONTAL_ALIGNMENT_LEFT, w, fs, _chrome(color))
+		draw_string_outline(f, p, s, HORIZONTAL_ALIGNMENT_LEFT, w, fs, maxi(4, roundi(_k())), _chrome(Color.WHITE))
+	draw_string(f, p, s, HORIZONTAL_ALIGNMENT_LEFT, w, fs, _chrome(color))
 
 # Text width in base units, measured at the scaled font size.
-func _text_w(s: String, size: int) -> float:
-	return LABEL_FONT.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, _fs(size)).x / _k()
+func _text_w(s: String, size: int, font: Font = null) -> float:
+	var f := font if font != null else LABEL_FONT
+	return f.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, _fs(size)).x / _k()
 
 func _tex(t: Texture2D, pos: Vector2, size: Vector2) -> void:
 	draw_texture_rect(t, Rect2((pos * _k()).round(), (size * _k()).round()), false, _chrome(Color.WHITE))
@@ -211,14 +216,7 @@ func _tex_region(t: Texture2D, pos: Vector2, size: Vector2, region: Rect2) -> vo
 
 func _draw() -> void:
 	
-	_tex(CARD_BG_SPRITE, Vector2(5,10), Vector2(78.0, 60.0))
-
-	var type_str_bg: String = CardData.get_type(card_id) if not card_id.is_empty() else ""
-	var tex: Texture2D = CARD_BG_TEXTURES.get(type_str_bg, CARD_BG_DEFAULT)
-	var tex_size := tex.get_size()
-	draw_set_transform(Vector2.ZERO, 0.0, scaled_size() / tex_size)
-	draw_texture(tex, Vector2.ZERO, _chrome(Color.WHITE))
-	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	_tex(CARD_BG_SPRITE, Vector2(4,18), Vector2(70.0, 65.0))
 
 	if card_id.is_empty():
 		return
@@ -226,20 +224,12 @@ func _draw() -> void:
 	if data.is_empty():
 		return
 
-	var margin     := 5.0
-	var text_width := card_size.x - margin * 2.0
-
-	var type_str: String = CardData.get_type(card_id)
-	var type_col: Color  = TYPE_COLORS.get(type_str, Color.GRAY)
-	var name_str: String = data.get("name", "")
-	_text(Vector2(margin, 10.0), name_str.to_upper(), FONT_SIZE, type_col, text_width)
-
 	# Sprite animation
 	if _sprite_tex != null:
 		var sprite_draw_size := Vector2(64.0, 64.0)
 		var _yield_empty: bool = (data.get("yield", {}) as Dictionary).is_empty()
 		var sprite_x := 5 # 30.0 if _yield_empty else 50.0
-		var sprite_y := 15.0
+		var sprite_y := 10.0
 		var src_x := float(_sprite_frame * _sprite_frame_size.x)
 		var src_rect := Rect2(src_x, 0.0, float(_sprite_frame_size.x), float(_sprite_frame_size.y))
 		var sprite_pos := Vector2(sprite_x, sprite_y)
@@ -255,6 +245,22 @@ func _draw() -> void:
 			sprite_pos = sprite_pos.lerp(cursor_pos, t)
 			sprite_draw_size = sprite_draw_size.lerp(strip_size, t)
 		_tex_region(_sprite_tex, sprite_pos, sprite_draw_size, src_rect)
+
+	var type_str_bg: String = CardData.get_type(card_id) if not card_id.is_empty() else ""
+	var tex: Texture2D = CARD_BG_TEXTURES.get(type_str_bg, CARD_BG_DEFAULT)
+	var tex_size := tex.get_size()
+	draw_set_transform(Vector2.ZERO, 0.0, scaled_size() / tex_size)
+	draw_texture(tex, Vector2.ZERO, _chrome(Color.WHITE))
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+	var margin     := 5.0
+	var text_width := card_size.x - margin * 2.0
+
+	var type_str: String = CardData.get_type(card_id)
+	var type_col: Color  = TYPE_COLORS.get(type_str, Color.GRAY)
+	var name_str: String = data.get("name", "")
+	_text(Vector2(margin + 2, 13.0), name_str, FONT_SIZE, type_col, text_width)
+	# _text(Vector2(margin, 10.0), name_str.to_upper(), FONT_SIZE, type_col, text_width)
   
 	# Unit stat icons
 	if type_str == "Unit":
@@ -293,11 +299,11 @@ func _draw() -> void:
 				# _tex(tex_icon, Vector2(bx, by), icon_size)
 				_text(Vector2(bx + 4.0, by + 18.0), "+" + str(yld_per[res_name]) + "/", FONT_SIZE, TEXT_COLOR, -1.0, true)
 				_tex(WORKER_TEXTURE, Vector2(bx + icon_size.x + 4.0, by + 10.0), Vector2(9.0, 9.0))
-				_icon_outline(WORKER_TEXTURE, Vector2(bx + icon_size.x + 4.0, by + 10.0), Vector2(9.0, 9.0))
+				_icon_outline(WORKER_TEXTURE, Vector2(bx + icon_size.x + 4.0, by + 10.0), Vector2(8.0, 8.0))
 
 	# Upkeep icons
-	var ux := margin + 2.0
-	var uy := 78.0
+	var ux := margin + 4.0
+	var uy := 66.0
 
 	if type_str != "Tech":
 		var upkeep: Dictionary = data.get("upkeep", {})
@@ -322,8 +328,8 @@ func _draw() -> void:
 	# Description
 	# var desc_str: String = data.get("description", "").to_upper()
 	var desc_str: String = data.get("description", "")
-	var line_height := 6.0
-	var desc_font_size := FONT_SIZE
+	var line_height := 8.0
+	var desc_font_size := DESC_FONT_SIZE
 	var desc_lines := desc_str.split("\n")
 	var flat_lines: Array[String] = []
 	for raw_line in desc_lines:
@@ -331,7 +337,7 @@ func _draw() -> void:
 		var current := ""
 		for word in words:
 			var test := (current + " " + word).strip_edges()
-			if _text_w(test, desc_font_size) <= text_width - 8:
+			if _text_w(test, desc_font_size, DESC_FONT) <= text_width - 8:
 				current = test
 			else:
 				if current != "":
@@ -339,9 +345,9 @@ func _draw() -> void:
 				current = word
 		if current != "":
 			flat_lines.append(current)
-	var dy := 100.0
+	var dy := 94.0
 	for line in flat_lines:
-		_text(Vector2(margin + 7.0, dy), line, desc_font_size, TEXT_COLOR_DIM)
+		_text(Vector2(margin + 2.0, dy), line, desc_font_size, TEXT_COLOR_DIM, -1.0, false, DESC_FONT)
 		dy += line_height
 
 	# Sell value, centered above the card (below would be off-screen for hand cards)
