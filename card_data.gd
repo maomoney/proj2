@@ -187,6 +187,18 @@ const BUILDINGS: Dictionary = {
 		"spriteFPS": 		"4",
 		"spriteRes": 		"64,64" 
 	},
+	"bank": {
+		"name":        	"Bank",
+		"description": 	"Produces Gold",
+		"cost":        	10,
+		"requires":	   [],
+		"upkeep": 		{},
+		"yield": 			{"coin": 20},
+		"yieldPerWorker":	{"coin": 10},
+		"sprite": 			"assets/buildings/bank.png",
+		"spriteFPS": 		"4",
+		"spriteRes": 		"64,64"
+	}
 }
 
 const TECHS: Dictionary = {

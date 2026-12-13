@@ -106,19 +106,20 @@ const UPKEEP_ICONS := {
 	"steel":  preload("res://assets/icons/steel.png"),
 	"oil":    preload("res://assets/icons/oil.png"),
 	"science":    preload("res://assets/icons/beaker.png"),
+	"coin":    preload("res://assets/icons/coin.png"),
 	"coal":    preload("res://assets/icons/coal.png"),
 }
 
-const UPKEEP_ICONS_8 := {
-	"food":   preload("res://assets/icons/food8.png"),
-	"horse": preload("res://assets/icons/horse8.png"),
-	"copper": preload("res://assets/icons/copper8.png"),
-	"iron":   preload("res://assets/icons/iron8.png"),
-	"steel":  preload("res://assets/icons/steel8.png"),
-	"oil":    preload("res://assets/icons/oil8.png"),
-	"science":    preload("res://assets/icons/beaker.png"),
-	"coal":    preload("res://assets/icons/coal8.png"),
-}
+# const UPKEEP_ICONS_8 := {
+# 	"food":   preload("res://assets/icons/food8.png"),
+# 	"horse": preload("res://assets/icons/horse8.png"),
+# 	"copper": preload("res://assets/icons/copper8.png"),
+# 	"iron":   preload("res://assets/icons/iron8.png"),
+# 	"steel":  preload("res://assets/icons/steel8.png"),
+# 	"oil":    preload("res://assets/icons/oil8.png"),
+# 	"science":    preload("res://assets/icons/beaker.png")
+# 	"coal":    preload("res://assets/icons/coal8.png"),
+# }
 
 # const TYPE_COLORS := {
 # 	"Building":     Color(0.52, 0.18, 0.80),
@@ -309,7 +310,7 @@ func _draw() -> void:
 					continue
 				# _tex(tex_icon, Vector2(bx, by), icon_size)
 				_text(Vector2(bx, by + 10.0), "+" + str(yld_per[res_name]) + "/", FONT_SIZE, Color.BLACK, -1.0, false, DESC_FONT)
-				_tex(WORKER_TEXTURE, Vector2(bx + 12.0, by + 3.0), Vector2(8.0, 8.0))
+				_tex(WORKER_TEXTURE, Vector2(bx + 8.0 + 4*str(yld_per[res_name]).length(), by + 3.0), Vector2(8.0, 8.0))
 				# _icon_outline(WORKER_TEXTURE, Vector2(bx + icon_size.x + 4.0, by + 10.0), Vector2(8.0, 8.0))
 
 	# Upkeep icons
