@@ -7,10 +7,10 @@ const HAND_SCALE       := 1.4
 const HAND_LIFT        := 20.0
 const HAND_TWEEN_T     := 0.1
 const HAND_ARC_RADIUS  := 4000.0
-const HAND_Y_OFFSET    := 25.0   # negative = up
+const HAND_Y_OFFSET    := 40.0   # negative = up
 const HAND_ARC_SEP_DEG   := 1.0    # separation for n <= 2
-const HAND_ARC_SEP_DECAY := 0.96   # separation multiplier per card from n = 3 on
-const HAND_ARC_MAX_DEG := 10.0
+const HAND_ARC_SEP_DECAY := 0.95   # separation multiplier per card from n = 3 on
+const HAND_ARC_MAX_DEG := 5.0
 const TRANSITION_T     := 0.3
 const DEAL_INTERVAL    := 0.12
 # strip_card_above_hand: the card strips once its top edge rises this far above the top of the hand (negative = below).
@@ -391,5 +391,5 @@ func _hover(card: Node2D) -> void:
 	var vp := _parent.get_viewport_rect().size
 	var size: Vector2 = preview.scaled_size()
 	var px := PREVIEW_LEFT_MARGIN if preview_left else (vp.x - size.x) / 2.0
-	preview.position = Vector2(px, (vp.y - size.y) / 2.0 - 90).round()
+	preview.position = Vector2(px, (vp.y - size.y) / 2.0 - 50).round()
 	_preview_card = preview

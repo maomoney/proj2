@@ -6,7 +6,7 @@ signal mouse_exited
 signal drag_started
 signal drag_ended
 
-var card_size := Vector2(78, 116)
+var card_size := Vector2(78, 117)
 var card_id: String = "":
 	set(value):
 		if card_id != value:
@@ -109,6 +109,17 @@ const UPKEEP_ICONS := {
 	"coal":    preload("res://assets/icons/coal.png"),
 }
 
+const UPKEEP_ICONS_8 := {
+	"food":   preload("res://assets/icons/food8.png"),
+	"horse": preload("res://assets/icons/horse8.png"),
+	"copper": preload("res://assets/icons/copper8.png"),
+	"iron":   preload("res://assets/icons/iron8.png"),
+	"steel":  preload("res://assets/icons/steel8.png"),
+	"oil":    preload("res://assets/icons/oil8.png"),
+	"science":    preload("res://assets/icons/beaker.png"),
+	"coal":    preload("res://assets/icons/coal8.png"),
+}
+
 # const TYPE_COLORS := {
 # 	"Building":     Color(0.52, 0.18, 0.80),
 # 	"Unit": Color(0.80, 0.18, 0.18),
@@ -142,7 +153,7 @@ func _text(pos: Vector2, s: String, size: int, color: Color, width := -1.0, outl
 	var p := (pos * _k()).round()
 	var fs := _fs(size)
 	if outline:
-		draw_string_outline(f, p, s, HORIZONTAL_ALIGNMENT_LEFT, w, fs, maxi(4, roundi(_k())), _chrome(Color.WHITE))
+		draw_string_outline(f, p, s, HORIZONTAL_ALIGNMENT_LEFT, w, fs, roundi(_k()*4), _chrome(Color.BLACK))
 	draw_string(f, p, s, HORIZONTAL_ALIGNMENT_LEFT, w, fs, _chrome(color))
 
 # Text width in base units, measured at the scaled font size.
@@ -186,12 +197,12 @@ static func _outline_mask_for(tex: Texture2D) -> Texture2D:
 	return out
 
 # 1px outline hugging the opaque pixels of `tex`, drawn around the same pos/size it's shown at with _tex.
-func _icon_outline(tex: Texture2D, pos: Vector2, size: Vector2) -> void:
-	var mask := _outline_mask_for(tex)
-	var texel := size / Vector2(tex.get_width(), tex.get_height())
-	var out_pos := pos - texel
-	var out_size := size + texel * 2.0
-	draw_texture_rect(mask, Rect2((out_pos * _k()).round(), (out_size * _k()).round()), false, _chrome(Color.WHITE))
+# func _icon_outline(tex: Texture2D, pos: Vector2, size: Vector2) -> void:
+# 	var mask := _outline_mask_for(tex)
+# 	var texel := size / Vector2(tex.get_width(), tex.get_height())
+# 	var out_pos := pos - texel
+# 	var out_size := size + texel * 2.0
+# 	draw_texture_rect(mask, Rect2((out_pos * _k()).round(), (out_size * _k()).round()), false, _chrome(Color.WHITE))
 
 func _chrome(c: Color) -> Color:
 	return Color(c, c.a * chrome_alpha)
@@ -216,7 +227,7 @@ func _tex_region(t: Texture2D, pos: Vector2, size: Vector2, region: Rect2) -> vo
 
 func _draw() -> void:
 	
-	_tex(CARD_BG_SPRITE, Vector2(4,18), Vector2(70.0, 65.0))
+	_tex(CARD_BG_SPRITE, Vector2(4,17), Vector2(70.0, 65.0))
 
 	if card_id.is_empty():
 		return
@@ -228,8 +239,8 @@ func _draw() -> void:
 	if _sprite_tex != null:
 		var sprite_draw_size := Vector2(64.0, 64.0)
 		var _yield_empty: bool = (data.get("yield", {}) as Dictionary).is_empty()
-		var sprite_x := 5 # 30.0 if _yield_empty else 50.0
-		var sprite_y := 10.0
+		var sprite_x := 7 # 30.0 if _yield_empty else 50.0
+		var sprite_y := 7.0
 		var src_x := float(_sprite_frame * _sprite_frame_size.x)
 		var src_rect := Rect2(src_x, 0.0, float(_sprite_frame_size.x), float(_sprite_frame_size.y))
 		var sprite_pos := Vector2(sprite_x, sprite_y)
@@ -254,32 +265,32 @@ func _draw() -> void:
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 	var margin     := 5.0
-	var text_width := card_size.x - margin * 2.0
+	var text_width := card_size.x - margin 
 
 	var type_str: String = CardData.get_type(card_id)
-	var type_col: Color  = TYPE_COLORS.get(type_str, Color.GRAY)
+	# var type_col: Color  = TYPE_COLORS.get(type_str, Color.GRAY)
 	var name_str: String = data.get("name", "")
-	_text(Vector2(margin + 2, 13.0), name_str, FONT_SIZE, type_col, text_width)
+	_text(Vector2(margin + 1.0, 12.0), name_str.to_upper(), FONT_SIZE, Color.WHITE, text_width, true, DESC_FONT)
 	# _text(Vector2(margin, 10.0), name_str.to_upper(), FONT_SIZE, type_col, text_width)
   
 	# Unit stat icons
 	if type_str == "Unit":
 		var stat_icon_size := Vector2(8, 8)
-		var stat_y := 20.0
+		var stat_y := 19.0
 		var sx: float = margin + 5.0
 		var sy := stat_y
 		for key in STAT_COL1 + STAT_COL2:
 			if not data.has(key):
 				continue
 			_tex(STAT_ICONS[key], Vector2(sx, sy), stat_icon_size)
-			_icon_outline(STAT_ICONS[key], Vector2(sx, sy), stat_icon_size)
-			_text(Vector2(sx + stat_icon_size.x + 3.0, sy + 8.0), str(data[key]), FONT_SIZE, TEXT_COLOR)
-			sy += stat_icon_size.y + 1.0
+			# _icon_outline(STAT_ICONS[key], Vector2(sx, sy), stat_icon_size)
+			_text(Vector2(sx + stat_icon_size.x + 3.0, sy + 8.0), str(data[key]), FONT_SIZE, TEXT_COLOR, -1, false, DESC_FONT)
+			sy += stat_icon_size.y 
 	elif type_str == "Building":
 		var icon_size := Vector2(16.0, 16.0)
 		var gap := 2.0
-		var by := 28.0
-		var bx := 12.0
+		var by := 100.0
+		var bx := 47.0
 		var yld: Dictionary = data.get("yield", {})
 		var yld_per: Dictionary = data.get("yieldPerWorker", {})
 		if not yld.is_empty():
@@ -287,47 +298,51 @@ func _draw() -> void:
 				var tex_icon: Texture2D = UPKEEP_ICONS.get(res_name)
 				if tex_icon == null:
 					continue
-				_tex(tex_icon, Vector2(bx, by), icon_size)
-				_icon_outline(tex_icon, Vector2(bx, by), icon_size)
-				_text(Vector2(bx + 4.0, by + 26.0), "+" + str(yld[res_name]), FONT_SIZE, TEXT_COLOR, -1.0, true)
+				_tex(tex_icon, Vector2(bx - 19, by - 8), icon_size)
+				# _icon_outline(tex_icon, Vector2(bx, by), icon_size)
+				_text(Vector2(bx, by), "+" + str(yld[res_name]), FONT_SIZE, Color.BLACK, -1.0, false, DESC_FONT)
 		if not yld_per.is_empty():
-			by += icon_size.y + gap
+			# by += icon_size.y + gap
 			for res_name in yld_per:
 				var tex_icon: Texture2D = UPKEEP_ICONS.get(res_name)
 				if tex_icon == null:
 					continue
 				# _tex(tex_icon, Vector2(bx, by), icon_size)
-				_text(Vector2(bx + 4.0, by + 18.0), "+" + str(yld_per[res_name]) + "/", FONT_SIZE, TEXT_COLOR, -1.0, true)
-				_tex(WORKER_TEXTURE, Vector2(bx + icon_size.x + 4.0, by + 10.0), Vector2(9.0, 9.0))
-				_icon_outline(WORKER_TEXTURE, Vector2(bx + icon_size.x + 4.0, by + 10.0), Vector2(8.0, 8.0))
+				_text(Vector2(bx, by + 10.0), "+" + str(yld_per[res_name]) + "/", FONT_SIZE, Color.BLACK, -1.0, false, DESC_FONT)
+				_tex(WORKER_TEXTURE, Vector2(bx + 12.0, by + 3.0), Vector2(8.0, 8.0))
+				# _icon_outline(WORKER_TEXTURE, Vector2(bx + icon_size.x + 4.0, by + 10.0), Vector2(8.0, 8.0))
 
 	# Upkeep icons
-	var ux := margin + 4.0
-	var uy := 66.0
+	var ux := 22.0
+	var uy := 68.0
 
 	if type_str != "Tech":
 		var upkeep: Dictionary = data.get("upkeep", {})
 		if not upkeep.is_empty():
 			var icon_size := Vector2(16.0, 16.0)
-			var gap := 2.0
+			var gap := 1.0
 			for res_name in upkeep:
 				var count: int = int(upkeep[res_name])
-				var tex_icon: Texture2D = UPKEEP_ICONS.get(res_name)
+				var tex_icon: Texture2D = UPKEEP_ICONS.get(res_name) #if preview_only else UPKEEP_ICONS_8.get(res_name)
 				if tex_icon == null:
 					continue
 				for i in count:
 					_tex(tex_icon, Vector2(ux, uy), icon_size)
 					ux += icon_size.x + gap
 		else:
-			_text(Vector2(ux + 2.0, uy + 15.0), "NO UPKEEP", FONT_SIZE, TEXT_COLOR, text_width)
+			_text(Vector2(ux + 2.0, uy + 15.0), "NO UPKEEP", FONT_SIZE, TEXT_COLOR, text_width, false, DESC_FONT)
 
 	else:
-		_tex(BEAKER_TEXTURE, Vector2(ux, uy), Vector2(16.0, 16.0))
-		_text(Vector2(ux + 17.0, uy + 15.0), "TECHNOLOGY ", FONT_SIZE, TEXT_COLOR, text_width)
+		# _tex(BEAKER_TEXTURE, Vector2(ux, uy), Vector2(16.0, 16.0))
+		_text(Vector2(ux + 2.0, uy + 15.0), "TECHNOLOGY ", FONT_SIZE, TEXT_COLOR, text_width, false, DESC_FONT)
 
 	# Description
 	# var desc_str: String = data.get("description", "").to_upper()
+
+
 	var desc_str: String = data.get("description", "")
+	if type_str == "Building" and (not data.get("yield", {}).is_empty()):
+		desc_str = "Yield:"
 	var line_height := 8.0
 	var desc_font_size := DESC_FONT_SIZE
 	var desc_lines := desc_str.split("\n")
@@ -345,9 +360,9 @@ func _draw() -> void:
 				current = word
 		if current != "":
 			flat_lines.append(current)
-	var dy := 94.0
+	var dy := 96.0
 	for line in flat_lines:
-		_text(Vector2(margin + 2.0, dy), line, desc_font_size, TEXT_COLOR_DIM, -1.0, false, DESC_FONT)
+		_text(Vector2(margin + 1.0, dy), line, desc_font_size, TEXT_COLOR_DIM, -1.0, false, DESC_FONT)
 		dy += line_height
 
 	# Sell value, centered above the card (below would be off-screen for hand cards)
@@ -371,8 +386,8 @@ func _draw() -> void:
 		var icon := BEAKER_TEXTURE if is_tech else COIN_TEXTURE
 		var cost_color := Color(0.4, 0.78, 1.0, 1) if is_tech else GOLD_COLOR
 		var num_str := "%d" % cost
-		var coin_size := Vector2(int(32.0/PREVIEW_SCALE), int(32.0/PREVIEW_SCALE) )
-		var font_size := int(10.0 / PREVIEW_SCALE)  # 10px on screen after preview scaling
+		var coin_size := Vector2(int(16.0/PREVIEW_SCALE), int(16.0/PREVIEW_SCALE) )
+		var font_size := int(16.0 / PREVIEW_SCALE)  # 10px on screen after preview scaling
 		var total_w := coin_size.x + 2.0 + _text_w(num_str, font_size)
 		var pad := Vector2(4.5, 3.0)
 		var bg_w := total_w + pad.x * 2.0
@@ -384,7 +399,7 @@ func _draw() -> void:
 		var icon_y := below_y + pad.y
 		var icon_center_y := icon_y + coin_size.y * 0.5
 		_tex(icon, Vector2(start_x, icon_y), coin_size)
-		_text(Vector2(start_x + coin_size.x + 2.0, icon_center_y + 4.0), num_str, font_size, cost_color)
+		_text(Vector2(start_x + coin_size.x + 2.0, icon_center_y + 2.0), num_str, font_size, cost_color)
 
 func _load_sprite() -> void:
 	_sprite_tex = null
@@ -423,6 +438,11 @@ func _input(event: InputEvent) -> void:
 	# A card freed this frame (e.g. just sold) can still get events before deletion
 	if preview_only or is_queued_for_deletion() or not is_visible_in_tree():
 		return
+	if GameState.input_blocked:
+		if _hovered:
+			_hovered = false
+			mouse_exited.emit()
+		return
 	if event is InputEventMouseMotion:
 		if dragging:
 			return  # don't update hover state while dragging
@@ -436,7 +456,7 @@ func _input(event: InputEvent) -> void:
 			mouse_exited.emit()
 
 func _unhandled_input(event: InputEvent) -> void:
-	if preview_only or is_queued_for_deletion() or not is_visible_in_tree():
+	if preview_only or is_queued_for_deletion() or not is_visible_in_tree() or GameState.input_blocked:
 		return
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 		var local := to_local(event.position)

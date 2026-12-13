@@ -41,16 +41,6 @@ func _ready() -> void:
 	$UI/GoldRow/GoldLabel.text    = str(GameState.gold)
 	$UI/GoldRow/ScienceLabel.text = str(GameState.science)
 
-	const RESOLUTIONS := [Vector2i(1280, 720), Vector2i(1920, 1080), Vector2i(2560, 1440), Vector2i(3840, 2160)]
-	var res_dropdown: OptionButton = $UI/SettingsModal/MarginContainer/VBox/TabContainer/Graphics/ResolutionOption
-	for r in RESOLUTIONS:
-		res_dropdown.add_item("%d × %d" % [r.x, r.y])
-	var current := DisplayServer.window_get_size()
-	for i in RESOLUTIONS.size():
-		if RESOLUTIONS[i] == current:
-			res_dropdown.selected = i
-			break
-
 # Hand drop handler: a card released over an empty grid cell becomes a tile.
 func _on_card_dropped(card: Node2D) -> bool:
 	_grid.highlight_cell = Grid.NO_CELL
@@ -113,7 +103,7 @@ func _build_explore_tooltip() -> void:
 	row.add_child(spacer)
 	var icon := TextureRect.new()
 	icon.texture = COIN_TEX
-	icon.custom_minimum_size = Vector2(24, 24)
+	icon.custom_minimum_size = Vector2(16, 16)
 	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -128,10 +118,10 @@ func _tooltip_label(text: String, color: Color) -> Label:
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	label.add_theme_font_override("font", GAME_FONT)
-	label.add_theme_font_size_override("font_size", 10)
+	label.add_theme_font_size_override("font_size", 16)
 	label.add_theme_color_override("font_color", color)
 	label.add_theme_color_override("font_outline_color", Color.BLACK)
-	label.add_theme_constant_override("outline_size", 8)
+	label.add_theme_constant_override("outline_size", 4)
 	return label
 
 func _update_explore_tooltip(c: Vector2i) -> void:
@@ -170,26 +160,6 @@ func _unhandled_input(event: InputEvent) -> void:
 func _on_shop_button_pressed() -> void:
 	GameState.hand_cards.assign(_hand.hand_cards)
 	get_tree().change_scene_to_file("res://shop.tscn")
-
-func _on_menu_button_pressed() -> void:
-	$UI/Modal.open()
-
-func _on_close_button_pressed() -> void:
-	$UI/Modal.close()
-
-func _on_settings_button_pressed() -> void:
-	$UI/Modal.close()
-	$UI/SettingsModal.show()
-
-func _on_settings_close_pressed() -> void:
-	$UI/SettingsModal.hide()
-	$UI/Modal.open()
-
-func _on_resolution_selected(index: int) -> void:
-	const RESOLUTIONS := [Vector2i(1280, 720), Vector2i(1920, 1080), Vector2i(2560, 1440), Vector2i(3840, 2160)]
-	var res: Vector2i = RESOLUTIONS[index]
-	get_window().size = res
-	get_window().move_to_center()
 
 func _on_save_exit_pressed() -> void:
 	GameState.hand_cards.assign(_hand.hand_cards)

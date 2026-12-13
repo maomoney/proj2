@@ -2,8 +2,8 @@ class_name FloatText
 
 const FLOAT_TEXT_RISE     := 40.0
 const FLOAT_TEXT_T        := 0.8
-const FLOAT_TEXT_SIZE     := 10
-const FLOAT_ICON_SIZE     := 20.0
+const FLOAT_TEXT_SIZE     := 16
+const FLOAT_ICON_SIZE     := 16.0
 const LABEL_FONT          := preload("res://assets/game_font.tres")
 const COIN_TEXTURE        := preload("res://assets/icons/coin.png")
 const BEAKER_TEXTURE      := preload("res://assets/icons/beaker.png")

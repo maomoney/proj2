@@ -199,7 +199,7 @@ const TECHS: Dictionary = {
 const WORKERS: Dictionary = {
 	"worker": {
 		"name":        "Worker",
-		"description": "Increases Building Yield, consumes Food",
+		"description": "Increases Yield. Consumes Food",
 		"cost":        5,
 		"upkeep": 		{"food": 1},
 	},

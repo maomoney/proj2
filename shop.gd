@@ -1,6 +1,5 @@
 extends Node2D
 
-const RESOLUTIONS := [Vector2i(640, 360), Vector2i(756, 474), Vector2i(1280, 720), Vector2i(1920, 1080), Vector2i(2560, 1440), Vector2i(3024, 1898), Vector2i(3840, 2160)]
 const CARD_SCRIPT := preload("res://card.gd")
 const REFRESH_COST_INITIAL = 2
 const REFRESH_COST_INCREMENT = 1
@@ -12,13 +11,13 @@ const CARD_SPACING    := 79.0
 const SHOP_TWEEN_T  := 0.1
 const SHOP_HOVER_ALPHA := 0.5
 const SHOP_HOVER_LIFT  := 15.0
-const COST_LABEL_OFFSET_Y := 185.0  # below the card's bottom edge (card height 180)
+const COST_LABEL_OFFSET_Y := 120.0  # below the card's bottom edge 
 const COST_LABEL_HEIGHT   := 20.0
-const COST_LABEL_WIDTH    := 80.0   # background rect width, centered under the card
+const COST_LABEL_WIDTH    := 50.0   # background rect width, centered under the card
 const COST_LABEL_BG_COLOR := Color(0.12, 0.12, 0.12, 0.85)
 const COST_LABEL_COLOR    := Color(0.949, 0.761, 0.051, 1)
 const COST_LABEL_NO_AFFORD_COLOR := Color(0.9, 0.25, 0.25, 1)
-const COST_LABEL_FONT_SIZE := 10
+const COST_LABEL_FONT_SIZE := 16
 const COIN_TEXTURE        := preload("res://assets/icons/coin.png")
 const BEAKER_TEXTURE      := preload("res://assets/icons/beaker.png")
 const LABEL_FONT          := preload("res://assets/game_font.tres")
@@ -75,18 +74,6 @@ func _ready() -> void:
 		if _shop_card_dragging == null:
 			$UI/TitleRow/RefreshButton.disabled = false
 	)
-
-	$UI/Modal.close()
-	$UI/SettingsModal.hide()
-
-	var res_dropdown: OptionButton = $UI/SettingsModal/MarginContainer/VBox/TabContainer/Graphics/ResolutionOption
-	for r in RESOLUTIONS:
-		res_dropdown.add_item("%d × %d" % [r.x, r.y])
-	var current := DisplayServer.window_get_size()
-	for i in RESOLUTIONS.size():
-		if RESOLUTIONS[i] == current:
-			res_dropdown.selected = i
-			break
 
 	# Load from GameState (set by town or save/load)
 	gold              = GameState.gold
@@ -201,7 +188,7 @@ func _add_cost_label(card: Node2D) -> void:
 	var is_tech := CardData.get_type(card.card_id) == "Tech"
 	var icon_rect := TextureRect.new()
 	icon_rect.texture = BEAKER_TEXTURE if is_tech else COIN_TEXTURE
-	icon_rect.custom_minimum_size = Vector2(32, 32)
+	icon_rect.custom_minimum_size = Vector2(16, 16)
 	icon_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	icon_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	icon_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -440,27 +427,6 @@ func _on_refresh_pressed() -> void:
 	refresh_cost += REFRESH_COST_INCREMENT
 	_spawn_cards()
 	_update_gold_label()
-
-func _on_menu_button_pressed() -> void:
-	$UI/Modal.open()
-
-func _on_close_button_pressed() -> void:
-	$UI/Modal.close()
-
-func _on_settings_button_pressed() -> void:
-	$UI/Modal.close()
-	$UI/SettingsModal.show()
-
-func _on_settings_close_pressed() -> void:
-	$UI/SettingsModal.hide()
-	$UI/Modal.open()
-
-func _on_resolution_selected(index: int) -> void:
-	var res: Vector2i = RESOLUTIONS[index]
-	get_tree().root.content_scale_size = res
-	# get_window().size = res
-
-	get_window().move_to_center()
 
 func quick_save() -> void:
 	GameState.techs_researched.assign(techs_researched)
