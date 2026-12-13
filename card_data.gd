@@ -175,7 +175,18 @@ const BUILDINGS: Dictionary = {
 		"sprite": 			"assets/buildings/armorer.png",
 		"spriteFPS": 		"4",
 		"spriteRes": 		"64,64"
-	}
+	},
+	"crane": {
+		"name":        	"Treadwheel Crane",
+		"description": 	"Adjacent mines +1 Yield",
+		"cost":        	15,
+		"requires":	   	[],
+		"upkeep": 		{},
+		"icon":    	 	Vector2i(10, 3),
+		"sprite": 			"assets/buildings/crane.png",
+		"spriteFPS": 		"4",
+		"spriteRes": 		"64,64" 
+	},
 }
 
 const TECHS: Dictionary = {
