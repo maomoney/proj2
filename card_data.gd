@@ -198,6 +198,29 @@ const BUILDINGS: Dictionary = {
 		"sprite": 			"assets/buildings/bank.png",
 		"spriteFPS": 		"4",
 		"spriteRes": 		"64,64"
+	},
+	"foundry": {
+		"name":        	"Steel Foundry",
+		"description": 	"Produces Steel",
+		"cost":        	15,
+		"requires":	   	[],
+		"upkeep": 		{"iron": 2, "coal": 1},
+		"icon":    	 	Vector2i(10, 3),
+		"yield": 			{"steel": 3},
+		"sprite": 			"assets/buildings/foundry.png",
+		"spriteFPS": 		"4",
+		"spriteRes": 		"64,64" 
+	},
+	"factory": {
+		"name":        	"Factory",
+		"description": 	"Gunpowder units +1 atk, +1 def",
+		"cost":        	15,
+		"requires":	   	[],
+		"upkeep": 		{"steel": 2},
+		"icon":    	 	Vector2i(10, 3),
+		"sprite": 			"assets/buildings/factory.png",
+		"spriteFPS": 		"4",
+		"spriteRes": 		"64,64" 
 	}
 }
 

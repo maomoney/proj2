@@ -8,7 +8,7 @@ var input_blocked := false  # true while a menu/settings overlay is open
 
 # In-memory state passed between scenes (not saved to disk automatically)
 var hand_cards: Array[String] = []
-var gold := 200
+var gold := 400
 var science := 200
 var techs_researched: Array[String] = []
 # Placed town tiles: [{"x": int, "y": int, "card_id": String}]
