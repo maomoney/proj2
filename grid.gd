@@ -50,6 +50,7 @@ var show_lines := false:
 			queue_redraw()
 
 func _ready() -> void:
+	scale = Vector2(2.0, 2.0) / 3.0
 	get_viewport().size_changed.connect(_update_position)
 	_update_position()
 
