@@ -1,6 +1,6 @@
-[gd_resource type="Theme" load_steps=2 format=3]
+[gd_resource type="Theme" format=3 uid="uid://cymhfa57flicf"]
 
-[ext_resource type="FontVariation" path="res://assets/game_font.tres" id="1"]
+[ext_resource type="FontVariation" uid="uid://7ji82m4gllua" path="res://assets/game_font.tres" id="1"]
 
 [resource]
 default_font = ExtResource("1")

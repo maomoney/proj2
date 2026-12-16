@@ -6,11 +6,10 @@ const HAND_BASE_SCALE  := 1.0
 const HAND_SCALE       := 1.4
 const HAND_LIFT        := 20.0
 const HAND_TWEEN_T     := 0.1
-const HAND_ARC_RADIUS  := 4000.0
 const HAND_Y_OFFSET    := 40.0   # negative = up
-const HAND_ARC_SEP_DEG   := 1.0    # separation for n <= 2
-const HAND_ARC_SEP_DECAY := 0.95   # separation multiplier per card from n = 3 on
-const HAND_ARC_MAX_DEG := 5.0
+const HAND_SEP         := 75.0  # separation in pixels for n <= 2
+const HAND_SEP_DECAY   := 0.95   # separation multiplier per card from n = 3 on
+const HAND_SEP_MAX     := 350.0  # cap on total spread width, in pixels
 const TRANSITION_T     := 0.3
 const DEAL_INTERVAL    := 0.12
 # strip_card_above_hand: the card strips once its top edge rises this far above the top of the hand (negative = below).
@@ -248,27 +247,25 @@ func _reindex() -> void:
 		hand_nodes[i].z_index = i
 		hand_cards.append(hand_nodes[i].card_id)
 
-func card_angle(index: int) -> float:
-	var n := _shown_count()
+func card_sep(n: int) -> float:
 	if n <= 1:
-		return -PI / 2.0
-	# Separation shrinks with each card past 2, capped so the total spread stays within HAND_ARC_MAX_DEG
-	var sep_deg := HAND_ARC_SEP_DEG * pow(HAND_ARC_SEP_DECAY, maxi(n - 2, 0))
-	var sep := minf(sep_deg, HAND_ARC_MAX_DEG / (n - 1))
-	return -PI / 2.0 + (index - (n - 1) / 2.0) * deg_to_rad(sep)
+		return 0.0
+	# Separation shrinks with each card past 2, capped so the total spread stays within HAND_SEP_MAX
+	var sep := HAND_SEP * pow(HAND_SEP_DECAY, maxi(n - 2, 0))
+	return minf(sep, HAND_SEP_MAX / (n - 1))
 
-func card_rotation(index: int) -> float:
-	return card_angle(index) + PI / 2.0
+func card_rotation(_index: int) -> float:
+	return 0.0
 
 func card_position(index: int) -> Vector2:
 	var vp     := _parent.get_viewport_rect().size
-	var center := Vector2(vp.x / 2.0, vp.y + HAND_ARC_RADIUS + HAND_Y_OFFSET)
-	var angle  := card_angle(index)
-	var arc_pt := center + Vector2(cos(angle), sin(angle)) * HAND_ARC_RADIUS
+	var n      := _shown_count()
+	var sep    := card_sep(n)
 	var card_w := 100.0 * HAND_BASE_SCALE
 	var card_h := 140.0 * HAND_BASE_SCALE
-	var local_bottom_center := Vector2(card_w / 2.0, card_h)
-	return arc_pt - local_bottom_center.rotated(card_rotation(index))
+	var x := vp.x / 2.0 - card_w / 2.0 + (index - (n - 1) / 2.0) * sep
+	var y := vp.y + HAND_Y_OFFSET - card_h
+	return Vector2(x, y)
 
 # Screen y of the highest top edge among the shown hand slots (rotation ignored).
 func hand_top_y() -> float:
