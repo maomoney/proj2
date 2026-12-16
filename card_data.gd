@@ -221,7 +221,29 @@ const BUILDINGS: Dictionary = {
 		"sprite": 			"assets/buildings/factory.png",
 		"spriteFPS": 		"4",
 		"spriteRes": 		"64,64" 
-	}
+	},
+	"pumpjack": {
+		"name":        	"Pumpjack",
+		"description": 	"Produces Oil",
+		"cost":        	15,
+		"requires":	   	[],
+		"icon":    	 	Vector2i(10, 3),
+		"yield": 			{"oil": 1},
+		"sprite": 			"assets/buildings/pumpjack.png",
+		"spriteFPS": 		"4",
+		"spriteRes": 		"64,64" 
+	},
+	"train": {
+		"name":        	"Train Station",
+		"description": 	"Adjacent farms, mines +3 Yield",
+		"cost":        	15,
+		"requires":	   	[],
+		"upkeep": 		{"steel": 1, "coal": 1},
+		"icon":    	 	Vector2i(10, 3),
+		"sprite": 			"assets/buildings/train.png",
+		"spriteFPS": 		"4",
+		"spriteRes": 		"64,64" 
+	},
 }
 
 const TECHS: Dictionary = {
