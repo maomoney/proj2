@@ -8,9 +8,12 @@ const GRID_OFFSET := Vector2(0, -50)  # shift from screen center
 const GRID_LINE := Color(1, 1, 1, 0.5)
 const HIGHLIGHT_FILL := Color(0.2, 0.9, 0.3, 0.3)
 const HIGHLIGHT_LINE := Color(0.2, 0.9, 0.3, 1.0)
+const EXPLORABLE_OUTLINE := Color(1, 1, 1, 0.9)
+const EXPLORE_COST_FONT: Font = preload("res://assets/desc_font.tres")
+const EXPLORE_COST_FONT_SIZE := 16.0
 const NO_CELL := Vector2i(-1, -1)
 const ZOOM_MIN := 1.0 / 3.0
-const ZOOM_MAX := 3.0
+const ZOOM_MAX := 1.0
 const ZOOM_STEP := 1.1
 const ZOOM_INITIAL := 1.0 / 3.0
 # Trackpad two-finger scroll reports many small deltas per gesture rather than one
@@ -34,6 +37,8 @@ const GRASS_TEXS: Array[Texture2D] = [
 
 var tiles: Dictionary = {}  # Vector2i -> Tile
 var explored: Dictionary = {}  # Vector2i -> true
+# Gold cost to explore a cell, supplied by the owning scene (e.g. town.gd).
+var explore_cost_fn: Callable
 var _pan := Vector2.ZERO
 var _panning := false
 # Cell drawn as the drop target, or NO_CELL for none.
@@ -82,6 +87,11 @@ func cell_at(global_pos: Vector2) -> Vector2i:
 
 func is_explored(c: Vector2i) -> bool:
 	return explored.has(c)
+
+# Chebyshev distance from the grid's center cell.
+func distance_from_center(c: Vector2i) -> int:
+	var center := Vector2i(GRID_COLS, GRID_ROWS) / 2
+	return maxi(absi(c.x - center.x), absi(c.y - center.y))
 
 # Unexplored cell that shares an edge with an explored one.
 func can_explore(c: Vector2i) -> bool:
@@ -167,6 +177,8 @@ func _zoom_at(screen_pos: Vector2, factor: float) -> void:
 	scale = Vector2(new_scale, new_scale)
 	# Keep the point under the cursor fixed.
 	position = screen_pos + (position - screen_pos) * ratio
+	# Explore-cost text counteracts scale to stay a constant screen size; redraw to match.
+	queue_redraw()
 	_pan = position - _base_position()
 
 # Random-looking but fixed per cell, so the ground doesn't reshuffle on redraw or reload.
@@ -179,27 +191,55 @@ func _draw() -> void:
 		for y in GRID_ROWS:
 			var c := Vector2i(x, y)
 			var rect := Rect2(_cell_pos(c), cell)
-			if not explored.has(c):
-				continue
-			draw_texture_rect(_grass_for(c), rect, false)
-			if show_lines:
-				draw_rect(rect, GRID_LINE, false, 1.0)
+			if explored.has(c):
+				draw_texture_rect(_grass_for(c), rect, false)
+				if show_lines:
+					draw_rect(rect, GRID_LINE, false, 1.0)
+			elif can_explore(c):
+				_draw_explorable(c, rect)
 	_draw_edges()
 	if highlight_cell != NO_CELL:
 		var rect := Rect2(_cell_pos(highlight_cell), cell)
 		draw_rect(rect, HIGHLIGHT_FILL)
 		draw_rect(rect, HIGHLIGHT_LINE, false, 2.0)
 
-# Decorative grass lip on every explored cell side that borders unexplored ground (or the map edge).
+# Faded grass plus the gold cost to reveal it, centered in the tile.
+func _draw_explorable(c: Vector2i, rect: Rect2) -> void:
+	draw_texture_rect(_grass_for(c), rect, false, Color(1, 1, 1, 0.5))
+	# draw_rect(rect, EXPLORABLE_OUTLINE, false, 1.0)
+	if not explore_cost_fn.is_valid():
+		return
+	var cost: int = explore_cost_fn.call(c)
+	# Counteract the grid's zoom so the text reads at a constant screen size and offset.
+	var font_size := EXPLORE_COST_FONT_SIZE / scale.x
+	# var outline_size := roundi( 4 / scale.x)
+	var baseline_offset := (4) / scale.x
+	var pos := Vector2(rect.position.x, rect.position.y + rect.size.y / 2.0 + baseline_offset)
+	# draw_string_outline(EXPLORE_COST_FONT, pos, str(cost), HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, font_size, outline_size, Color.BLACK)
+	draw_string(EXPLORE_COST_FONT, pos, str(cost), HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, font_size, Color.GRAY)
+
+# Decorative grass lip on every explored cell side that borders unexplored ground (or the map edge),
+# plus a fainter lip one ring further out, at the edge of the explorable preview.
 # Purely visual: it lies over unexplored cells but doesn't change what they allow.
 func _draw_edges() -> void:
 	var half := CELL_SIZE / 2.0
 	var strip := Rect2(half, -half, GRASS_EDGE_TEX.get_width(), CELL_SIZE)
+	var explorable: Dictionary = {}  # Vector2i -> true
 	for c in explored:
 		var center := _cell_pos(c) + Vector2(half, half)
 		for d in EDGE_DIRS:
-			if explored.has(c + d):
+			var n: Vector2i = c + d
+			if explored.has(n):
 				continue
 			draw_set_transform(center, EDGE_DIRS[d][0], EDGE_DIRS[d][1])
 			draw_texture_rect(GRASS_EDGE_TEX, strip, false)
+			explorable[n] = true
+	for e in explorable:
+		var center := _cell_pos(e) + Vector2(half, half)
+		for d in EDGE_DIRS:
+			var n: Vector2i = e + d
+			if explored.has(n) or explorable.has(n):
+				continue
+			draw_set_transform(center, EDGE_DIRS[d][0], EDGE_DIRS[d][1])
+			draw_texture_rect(GRASS_EDGE_TEX, strip, false, Color(1, 1, 1, 0.5))
 	draw_set_transform(Vector2.ZERO)

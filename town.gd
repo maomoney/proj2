@@ -4,6 +4,9 @@ const GRID_SCENE := preload("res://grid.tscn")
 const COIN_TEX := preload("res://assets/icons/coin.png")
 const GAME_FONT := preload("res://assets/game_font.tres")
 const EXPLORE_COST := 10
+const EXPLORE_COST_INC := 5
+# Distance of the nearest explorable ring (load_explored reveals a radius-1 area around it).
+const EXPLORE_COST_BASE_DISTANCE := 2
 const TOOLTIP_OFFSET := Vector2(16, 16)
 const GOLD_COLOR := Color(0.949, 0.761, 0.051, 1)
 const NO_GOLD_COLOR := Color(0.9, 0.25, 0.25, 1)
@@ -16,6 +19,7 @@ var _explore_cost_label: Label
 
 func _ready() -> void:
 	_grid = GRID_SCENE.instantiate()
+	_grid.explore_cost_fn = _explore_cost
 	add_child(_grid)
 	_top_layer = CanvasLayer.new()
 	_top_layer.layer = 10
@@ -88,6 +92,12 @@ func _explore_cell() -> Vector2i:
 		return Grid.NO_CELL
 	return c
 
+# Gold cost to explore a cell: the base cost for the nearest ring, plus an increment
+# for each additional tile of distance from the center beyond that.
+func _explore_cost(c: Vector2i) -> int:
+	var extra_dist := _grid.distance_from_center(c) - EXPLORE_COST_BASE_DISTANCE
+	return EXPLORE_COST + EXPLORE_COST_INC * maxi(0, extra_dist)
+
 func _build_explore_tooltip() -> void:
 	_explore_tooltip = PanelContainer.new()
 	_explore_tooltip.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -96,7 +106,7 @@ func _build_explore_tooltip() -> void:
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_theme_constant_override("separation", 4)
 	_explore_tooltip.add_child(row)
-	var title := _tooltip_label("Expand", Color.WHITE)
+	var title := _tooltip_label("Explore", Color.WHITE)
 	row.add_child(title)
 	var spacer := Control.new()
 	spacer.custom_minimum_size = Vector2(8, 0)
@@ -128,7 +138,9 @@ func _update_explore_tooltip(c: Vector2i) -> void:
 	_explore_tooltip.visible = c != Grid.NO_CELL
 	if not _explore_tooltip.visible:
 		return
-	var affordable := GameState.gold >= EXPLORE_COST
+	var cost := _explore_cost(c)
+	var affordable := GameState.gold >= cost
+	_explore_cost_label.text = str(cost)
 	_explore_cost_label.add_theme_color_override("font_color", GOLD_COLOR if affordable else NO_GOLD_COLOR)
 	# Keep the tooltip on screen near the cursor.
 	var mouse := get_viewport().get_mouse_position()
@@ -148,13 +160,16 @@ func _unhandled_input(event: InputEvent) -> void:
 	if is_instance_valid(_hand._hand_card_dragging):
 		return
 	var c := _explore_cell()
-	if c == Grid.NO_CELL or GameState.gold < EXPLORE_COST:
+	if c == Grid.NO_CELL:
 		return
-	GameState.gold -= EXPLORE_COST
+	var cost := _explore_cost(c)
+	if GameState.gold < cost:
+		return
+	GameState.gold -= cost
 	$UI/GoldRow/GoldLabel.text = str(GameState.gold)
 	_grid.explore(c)
 	GameState.explored = _grid.explored_to_state()
-	FloatText.spawn(_top_layer, _grid.cell_screen_center(c), -EXPLORE_COST, false)
+	FloatText.spawn(_top_layer, _grid.cell_screen_center(c), -cost, false)
 	get_viewport().set_input_as_handled()
 
 func _on_shop_button_pressed() -> void:
