@@ -9,9 +9,10 @@ const GRID_LINE := Color(1, 1, 1, 0.5)
 const HIGHLIGHT_FILL := Color(0.2, 0.9, 0.3, 0.3)
 const HIGHLIGHT_LINE := Color(0.2, 0.9, 0.3, 1.0)
 const NO_CELL := Vector2i(-1, -1)
-const ZOOM_MIN := 0.5
+const ZOOM_MIN := 1.0 / 3.0
 const ZOOM_MAX := 3.0
 const ZOOM_STEP := 1.1
+const ZOOM_INITIAL := 1.0 / 3.0
 # Trackpad two-finger scroll reports many small deltas per gesture rather than one
 # discrete step, so it's converted to zoom via this exponent instead of ZOOM_STEP.
 const ZOOM_SCROLL_SENSITIVITY := 0.02
@@ -50,7 +51,7 @@ var show_lines := false:
 			queue_redraw()
 
 func _ready() -> void:
-	scale = Vector2(2.0, 2.0) / 3.0
+	scale = Vector2(ZOOM_INITIAL, ZOOM_INITIAL)
 	get_viewport().size_changed.connect(_update_position)
 	_update_position()
 
