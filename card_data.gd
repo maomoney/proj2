@@ -244,6 +244,17 @@ const BUILDINGS: Dictionary = {
 		"spriteFPS": 		"4",
 		"spriteRes": 		"64,64" 
 	},
+	"monastery": {
+		"name":        	"Monastery",
+		"description": 	"Remove 1 non-tech card from Shop",
+		"cost":        	15,
+		"requires":	   	[],
+		"upkeep": 		{},
+		"icon":    	 	Vector2i(10, 3),
+		"sprite": 			"assets/buildings/monastery.png",
+		"spriteFPS": 		"4",
+		"spriteRes": 		"64,64" 
+	},
 }
 
 const TECHS: Dictionary = {

@@ -4,7 +4,7 @@ class_name Grid
 const GRID_COLS := 21
 const GRID_ROWS := 21
 const CELL_SIZE := 64
-const GRID_OFFSET := Vector2(0, -50)  # shift from screen center
+const GRID_OFFSET := Vector2(0, -30)  # shift from screen center
 const GRID_LINE := Color(1, 1, 1, 0.5)
 const HIGHLIGHT_FILL := Color(0.2, 0.9, 0.3, 0.3)
 const HIGHLIGHT_LINE := Color(0.2, 0.9, 0.3, 1.0)
@@ -15,7 +15,7 @@ const NO_CELL := Vector2i(-1, -1)
 const ZOOM_MIN := 1.0 / 3.0
 const ZOOM_MAX := 1.0
 const ZOOM_STEP := 1.1
-const ZOOM_INITIAL := 1.0 / 3.0
+const ZOOM_INITIAL := 2.0 / 3.0
 # Trackpad two-finger scroll reports many small deltas per gesture rather than one
 # discrete step, so it's converted to zoom via this exponent instead of ZOOM_STEP.
 const ZOOM_SCROLL_SENSITIVITY := 0.02

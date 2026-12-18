@@ -358,8 +358,10 @@ func _connect_hover(card: Node2D, base_z: int) -> void:
 			return
 		hand_card_hovered = null
 		unhover(card)
-		# A card under the mouse may have had its enter rejected while this one was on top
-		if _hand_card_dragging != null:
+		# A card under the mouse may have had its enter rejected while this one was on top.
+		# Skip if this exit came from the card starting a drag: promoting a neighbor here
+		# would make drag_started redirect the drag to it.
+		if _hand_card_dragging != null or card.dragging:
 			return
 		var next: Node2D = null
 		for n in hand_nodes:
