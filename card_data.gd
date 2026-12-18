@@ -276,6 +276,17 @@ const BUILDINGS: Dictionary = {
 		"spriteFPS": 		"4",
 		"spriteRes": 		"64,64" 
 	},
+	"launch_site": {
+		"name":        	"Launch Site",
+		"description": 	"+1 Launch Progress / turn",
+		"cost":        	15,
+		"requires":	   	[],
+		"upkeep": 		{"copper": 1, "steel": 1, "oil": 1},
+		"icon":    	 	Vector2i(10, 3),
+		"sprite": 			"assets/buildings/launch_site.png",
+		"spriteFPS": 		"4",
+		"spriteRes": 		"64,64" 
+	},
 }
 
 const TECHS: Dictionary = {
