@@ -370,14 +370,15 @@ func _draw() -> void:
 	if show_cost:
 		var sell_value: int = int(int(data.get("cost", 0)) / 2.0)
 		var num_str := "%d" % sell_value
-		var coin_size := Vector2(26.0, 26.0)
+		var coin_size := Vector2(16.0, 16.0)
 		var total_w := coin_size.x + 3.0 + _text_w(num_str, 10)
 		var start_x := (card_size.x - total_w) / 2.0
 		var coin_y := -(coin_size.y + 3.0)
 		var coin_center_y := coin_y + coin_size.y * 0.5
+		var font_size := 16.0
 		# _text(Vector2(start_x - 20.0, coin_center_y + 5.0), "Sell", 14, GOLD_COLOR)
 		_tex(COIN_TEXTURE, Vector2(start_x, coin_y), coin_size)
-		_text(Vector2(start_x + coin_size.x + 3.0, coin_center_y + 5.0), num_str, 10, GOLD_COLOR)
+		_text(Vector2(start_x + coin_size.x + 3.0, coin_center_y + 5.0), num_str, font_size, GOLD_COLOR)
 
 	if preview_only:
 		var cost: int = int(data.get("cost", 0))
@@ -388,7 +389,7 @@ func _draw() -> void:
 		var cost_color := Color(0.4, 0.78, 1.0, 1) if is_tech else GOLD_COLOR
 		var num_str := "%d" % cost
 		var coin_size := Vector2(int(16.0/PREVIEW_SCALE), int(16.0/PREVIEW_SCALE) )
-		var font_size := int(16.0 / PREVIEW_SCALE)  # 10px on screen after preview scaling
+		var font_size := int(16.0 / PREVIEW_SCALE)  # 16px on screen after preview scaling
 		var total_w := coin_size.x + 2.0 + _text_w(num_str, font_size)
 		var pad := Vector2(4.5, 3.0)
 		var bg_w := total_w + pad.x * 2.0

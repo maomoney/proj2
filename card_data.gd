@@ -166,6 +166,16 @@ const BUILDINGS: Dictionary = {
 		"spriteFPS": 		"4",
 		"spriteRes": 		"64,64"
 	},
+	"fletcher": {
+		"name":        	"Fletcher",
+		"description": 	"Ranged units +1 atk",
+		"cost":        	20,
+		"requires":	   	[],
+		"upkeep": 		{"iron": 3},
+		"sprite": 			"assets/buildings/fletcher.png",
+		"spriteFPS": 		"4",
+		"spriteRes": 		"64,64"
+	},
 	"armorer": {
 		"name":        	"Armorer",
 		"description": 	"Melee, Cav units +1 def",
@@ -252,6 +262,17 @@ const BUILDINGS: Dictionary = {
 		"upkeep": 		{},
 		"icon":    	 	Vector2i(10, 3),
 		"sprite": 			"assets/buildings/monastery.png",
+		"spriteFPS": 		"4",
+		"spriteRes": 		"64,64" 
+	},
+	"scout_camp": {
+		"name":        	"Scout Camp",
+		"description": 	"Exploring costs -5 Gold",
+		"cost":        	15,
+		"requires":	   	[],
+		"upkeep": 		{"horse": 1},
+		"icon":    	 	Vector2i(10, 3),
+		"sprite": 			"assets/buildings/scout_camp.png",
 		"spriteFPS": 		"4",
 		"spriteRes": 		"64,64" 
 	},
