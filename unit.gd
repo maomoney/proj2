@@ -6,6 +6,11 @@ const SPRITE_FPS := 4.0
 
 var cell_size := 32.0
 var cell := Vector2i.ZERO
+# Mirror the sprite horizontally (around the cell center) so it faces left.
+var flip_h := false:
+	set(value):
+		flip_h = value
+		queue_redraw()
 var card_id: String = "":
 	set(value):
 		card_id = value
@@ -72,4 +77,7 @@ func _draw() -> void:
 	var size := Vector2(_frame_size)
 	var anchor := Vector2(size.x / 2.0, size.x / 2.0)
 	var pos := Vector2(cell_size, cell_size) / 2.0 - anchor
+	if flip_h:
+		draw_set_transform(Vector2(cell_size, 0.0), 0.0, Vector2(-1.0, 1.0))
 	draw_texture_rect_region(_tex, Rect2(pos, size), src)
+	draw_set_transform(Vector2.ZERO)

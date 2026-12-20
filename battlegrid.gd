@@ -9,7 +9,10 @@ const GRID_OFFSET := Vector2(30, -30)  # shift from screen center
 const GRID_LINE := Color(1, 1, 1, 0.5)
 const HIGHLIGHT_FILL := Color(0.2, 0.9, 0.3, 0.3)
 const HIGHLIGHT_LINE := Color(0.2, 0.9, 0.3, 1.0)
+const ENEMY_SIDE_LINE := Color(0.9, 0.2, 0.2, 1.0)
+const ENEMY_SIDE_DASH := 4.0
 const NO_CELL := Vector2i(-1, -1)
+const ENEMIES := preload("res://enemies.gd")
 const ZOOM_MIN := 1.0 / 3.0
 const ZOOM_MAX := 2.0
 const ZOOM_STEP := 1.1
@@ -23,7 +26,8 @@ const GRASS_TEXS: Array[Texture2D] = [
 	preload("res://assets/map/grass3.png"),
 ]
 
-var units: Dictionary = {}  # Vector2i -> Unit
+var units: Dictionary = {}  # Vector2i -> Unit (player)
+var enemies: Dictionary = {}  # Vector2i -> Unit (enemy)
 var _unit_layer := Node2D.new()
 var _pan := Vector2.ZERO
 var _panning := false
@@ -34,6 +38,7 @@ var highlight_cell := NO_CELL:
 			highlight_cell = value
 			queue_redraw()
 
+# Grid lines on the player side (where units can be placed), shown while dragging.
 var show_lines := false:
 	set(value):
 		if show_lines != value:
@@ -75,27 +80,52 @@ func cell_at(global_pos: Vector2) -> Vector2i:
 		return NO_CELL
 	return c
 
-func has_unit(c: Vector2i) -> bool:
-	return units.has(c)
+# Player units may only be placed on the left half of the field.
+func is_player_side(c: Vector2i) -> bool:
+	return c.x < GRID_COLS / 2
 
-func place_unit(c: Vector2i, card_id: String) -> void:
+# True if a player or enemy unit occupies the cell.
+func has_unit(c: Vector2i) -> bool:
+	return units.has(c) or enemies.has(c)
+
+func place_unit(c: Vector2i, card_id: String, enemy := false) -> void:
 	var unit := Unit.new()
 	unit.cell_size = CELL_SIZE
 	unit.cell = c
 	unit.card_id = card_id
+	unit.flip_h = enemy  # enemies face left, toward the player side
+	if enemy:
+		unit.material = ENEMIES.palette_material()
 	unit.position = _cell_pos(c)
 	_unit_layer.add_child(unit)
-	units[c] = unit
+	(enemies if enemy else units)[c] = unit
 
-func load_units(data: Array) -> void:
+func load_units(data: Array, enemy := false) -> void:
 	for u in data:
-		place_unit(Vector2i(u["x"], u["y"]), u["card_id"])
+		place_unit(Vector2i(u["x"], u["y"]), u["card_id"], enemy)
 
-func units_to_state() -> Array:
+func units_to_state(enemy := false) -> Array:
+	var source: Dictionary = enemies if enemy else units
 	var out: Array = []
-	for c in units:
-		out.append({"x": c.x, "y": c.y, "card_id": units[c].card_id})
+	for c in source:
+		out.append({"x": c.x, "y": c.y, "card_id": source[c].card_id})
 	return out
+
+# Places enemies on random free cells of the right half. counts: card_id -> number.
+# Stops early if the right half fills up.
+func spawn_enemies(counts: Dictionary) -> void:
+	var free: Array[Vector2i] = []
+	for x in range(GRID_COLS / 2, GRID_COLS):
+		for y in GRID_ROWS:
+			if not has_unit(Vector2i(x, y)):
+				free.append(Vector2i(x, y))
+	free.shuffle()
+	for card_id in counts:
+		for i in int(counts[card_id]):
+			if free.is_empty():
+				push_warning("Battlefield full: not all enemies spawned")
+				return
+			place_unit(free.pop_back(), card_id, true)
 
 # Pan with middle/right mouse drag; zoom with the mouse wheel, a trackpad pinch, or a
 # trackpad's two-finger scroll (all towards the cursor).
@@ -136,9 +166,18 @@ func _draw() -> void:
 		for y in GRID_ROWS:
 			var rect := Rect2(_cell_pos(Vector2i(x, y)), cell)
 			draw_texture_rect(_grass_for(Vector2i(x, y)), rect, false)
-			if show_lines:
+			if show_lines and is_player_side(Vector2i(x, y)):
 				draw_rect(rect, GRID_LINE, false, 1.0)
+	_draw_enemy_side_box()
 	if highlight_cell != NO_CELL:
 		var rect := Rect2(_cell_pos(highlight_cell), cell)
 		draw_rect(rect, HIGHLIGHT_FILL)
 		draw_rect(rect, HIGHLIGHT_LINE, false, 2.0)
+
+# Dotted red outline around the right half, where units can't be placed.
+func _draw_enemy_side_box() -> void:
+	var top_left := _cell_pos(Vector2i(GRID_COLS / 2, 0))
+	var bottom_right := _grid_size() / 2.0
+	var corners := [top_left, Vector2(bottom_right.x, top_left.y), bottom_right, Vector2(top_left.x, bottom_right.y)]
+	for i in corners.size():
+		draw_dashed_line(corners[i], corners[(i + 1) % corners.size()], ENEMY_SIDE_LINE, 1.0, ENEMY_SIDE_DASH)

@@ -3,6 +3,7 @@
 [ext_resource type="Script" path="res://battlefield.gd" id="1"]
 [ext_resource type="PackedScene" path="res://battlegrid.tscn" id="2_grid"]
 [ext_resource type="FontVariation" path="res://assets/game_font.tres" id="3"]
+[ext_resource type="PackedScene" path="res://turn_label.tscn" id="6_turn"]
 [ext_resource type="PackedScene" path="res://gold_row.tscn" id="4_gold"]
 
 [node name="Battlefield" type="Node2D"]
@@ -13,6 +14,8 @@ script = ExtResource("1")
 [node name="UI" type="CanvasLayer" parent="."]
 
 [node name="GoldRow" parent="UI" instance=ExtResource("4_gold")]
+
+[node name="TurnLabel" parent="UI" instance=ExtResource("6_turn")]
 
 [node name="DoneButton" type="Button" parent="UI"]
 anchors_preset = -1

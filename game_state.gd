@@ -10,11 +10,15 @@ var input_blocked := false  # true while a menu/settings overlay is open
 var hand_cards: Array[String] = []
 var gold := 1000
 var science := 200
+# Current turn; advances each time the player returns to the shop from the battlefield.
+var turn := 1
 var techs_researched: Array[String] = []
 # Placed town tiles: [{"x": int, "y": int, "card_id": String}]
 var tiles: Array = []
 # Units placed on the battlefield: [{"x": int, "y": int, "card_id": String}]
 var battle_units: Array = []
+# Enemy units on the battlefield, same shape; spawned on entering, cleared on returning to the shop.
+var battle_enemies: Array = []
 # Explored grid cells: [{"x": int, "y": int}]; empty means a fresh map (center revealed).
 var explored: Array = []
 const SAVE_PATH := "user://save.json"
@@ -30,6 +34,8 @@ func save_game(p_cards: Array, p_hand_cards: Array[String], p_gold: int, p_scien
 		"tiles":            tiles,
 		"explored":         explored,
 		"battle_units":     battle_units,
+		"battle_enemies":   battle_enemies,
+		"turn":             turn,
 	}
 	for card in p_cards:
 		data["cards"].append({"x": card.position.x, "y": card.position.y, "card_id": card.card_id})
@@ -49,6 +55,10 @@ func load_game() -> Dictionary:
 	tiles = []
 	for t in raw.get("tiles", []):
 		tiles.append({"x": int(t["x"]), "y": int(t["y"]), "card_id": str(t["card_id"])})
+	turn = int(raw.get("turn", 1))
+	battle_enemies = []
+	for u in raw.get("battle_enemies", []):
+		battle_enemies.append({"x": int(u["x"]), "y": int(u["y"]), "card_id": str(u["card_id"])})
 	battle_units = []
 	for u in raw.get("battle_units", []):
 		battle_units.append({"x": int(u["x"]), "y": int(u["y"]), "card_id": str(u["card_id"])})
