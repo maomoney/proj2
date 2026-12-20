@@ -16,6 +16,7 @@ var _top_layer: CanvasLayer
 var _grid: Grid
 var _explore_tooltip: PanelContainer
 var _explore_cost_label: Label
+var _leaving := false
 
 func _ready() -> void:
 	_grid = GRID_SCENE.instantiate()
@@ -41,9 +42,6 @@ func _ready() -> void:
 		_grid.explore(c)
 	GameState.explored = _grid.explored_to_state()
 	_build_explore_tooltip()
-
-	$UI/GoldRow/GoldLabel.text    = str(GameState.gold)
-	$UI/GoldRow/ScienceLabel.text = str(GameState.science)
 
 # Hand drop handler: a card released over an empty grid cell becomes a tile.
 func _on_card_dropped(card: Node2D) -> bool:
@@ -172,11 +170,15 @@ func _unhandled_input(event: InputEvent) -> void:
 	FloatText.spawn(_top_layer, _grid.cell_screen_center(c), -cost, false)
 	get_viewport().set_input_as_handled()
 
-func _on_shop_button_pressed() -> void:
+func _on_done_button_pressed() -> void:
+	if _leaving:
+		return
+	_leaving = true
 	GameState.hand_cards.assign(_hand.hand_cards)
-	get_tree().change_scene_to_file("res://shop.tscn")
+	# Slide non-unit cards off-screen and bring units up before switching scenes
+	await _hand.set_filter(HandManager.battle_filter).finished
+	GameState.swap_scene("res://battlefield.tscn")
 
-func _on_save_exit_pressed() -> void:
+func quick_save() -> void:
 	GameState.hand_cards.assign(_hand.hand_cards)
 	GameState.save_game([], _hand.hand_cards, GameState.gold, GameState.science, "town")
-	get_tree().change_scene_to_file("res://main.tscn")

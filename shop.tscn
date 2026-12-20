@@ -3,7 +3,6 @@
 [ext_resource type="Script" path="res://shop.gd" id="1"]
 [ext_resource type="PackedScene" path="res://gold_row.tscn" id="2_gold"]
 [ext_resource type="FontVariation" path="res://assets/game_font.tres" id="3"]
-[ext_resource type="PackedScene" path="res://menu_overlay.tscn" id="5"]
 
 [sub_resource type="LabelSettings" id="LabelSettings_shop"]
 font = ExtResource("3")
@@ -43,7 +42,7 @@ text = "Refresh (2g)"
 theme_override_fonts/font = ExtResource("3")
 label_settings = SubResource("LabelSettings_shop")
 
-[node name="TownButton" type="Button" parent="UI"]
+[node name="DoneButton" type="Button" parent="UI"]
 anchor_left = 1.0
 anchor_right = 1.0
 anchor_top = 1.0
@@ -52,11 +51,8 @@ offset_left = -70.0
 offset_right = -20.0
 offset_top = -42.0
 offset_bottom = -10.0
-text = "Town"
+text = "Done"
 theme_override_fonts/font = ExtResource("3")
 
-[node name="MenuOverlay" parent="UI" instance=ExtResource("5")]
-
-[connection signal="pressed" from="UI/TownButton" to="." method="_on_town_button_pressed"]
+[connection signal="pressed" from="UI/DoneButton" to="." method="_on_done_button_pressed"]
 [connection signal="pressed" from="UI/TitleRow/RefreshButton" to="." method="_on_refresh_pressed"]
-[connection signal="save_exit_pressed" from="UI/MenuOverlay" to="." method="_on_save_exit_pressed"]

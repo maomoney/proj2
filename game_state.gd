@@ -3,7 +3,7 @@ extends Node
 const FONT_SIZE := 24
 
 var should_load_save := false
-var saved_scene := "shop"  # "shop" or "town"; set by load_game()
+var saved_scene := "shop"  # "shop", "town" or "battlefield"; set by load_game()
 var input_blocked := false  # true while a menu/settings overlay is open
 
 # In-memory state passed between scenes (not saved to disk automatically)

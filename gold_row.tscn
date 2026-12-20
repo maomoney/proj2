@@ -1,4 +1,4 @@
-[gd_scene load_steps=13 format=3]
+[gd_scene load_steps=14 format=3]
 
 [ext_resource type="Texture2D" uid="uid://dr1tp4swwkgw5" path="res://assets/icons/coin.png" id="1"]
 [ext_resource type="FontVariation" path="res://assets/game_font.tres" id="2"]
@@ -11,6 +11,7 @@
 [ext_resource type="Texture2D" path="res://assets/icons/oil.png" id="8"]
 [ext_resource type="Texture2D" path="res://assets/icons/coal.png" id="10"]
 [ext_resource type="Script" path="res://gold_row.gd" id="11"]
+[ext_resource type="PackedScene" path="res://menu_overlay.tscn" id="12"]
 
 [sub_resource type="LabelSettings" id="LabelSettings_gold"]
 font = ExtResource("2")
@@ -203,3 +204,8 @@ theme_override_colors/font_outline_color = Color(0, 0, 0, 1)
 theme_override_constants/outline_size = 8
 theme_override_fonts/font = ExtResource("2")
 text = "0/0"
+
+[node name="MenuLayer" type="CanvasLayer" parent="."]
+layer = 20
+
+[node name="MenuOverlay" parent="MenuLayer" instance=ExtResource("12")]

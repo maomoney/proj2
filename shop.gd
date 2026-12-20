@@ -432,12 +432,7 @@ func quick_save() -> void:
 	GameState.techs_researched.assign(techs_researched)
 	GameState.save_game(cards, _hand.all_cards(), gold, science)
 
-func _on_save_exit_pressed() -> void:
-	GameState.techs_researched.assign(techs_researched)
-	GameState.save_game(cards, _hand.all_cards(), gold, science)
-	get_tree().change_scene_to_file("res://main.tscn")
-
-func _on_town_button_pressed() -> void:
+func _on_done_button_pressed() -> void:
 	if _leaving:
 		return
 	_leaving = true

@@ -8,6 +8,9 @@ const SPACER_SIZE  := 8   # width of the *Spacer* controls between each icon/lab
 const LABEL_Y_OFFSET := 5 # px labels are nudged up to align with icons
 
 func _ready() -> void:
+	# Scenes that track their own totals (e.g. shop) overwrite these in their _ready.
+	$GoldLabel.text    = str(GameState.gold)
+	$ScienceLabel.text = str(GameState.science)
 	for child in get_children():
 		if child is TextureRect and child.name.ends_with("Icon"):
 			child.custom_minimum_size = Vector2(ICON_SIZE, ICON_SIZE)

@@ -3,7 +3,6 @@
 [ext_resource type="Script" uid="uid://dps64hwlxu7xw" path="res://town.gd" id="1"]
 [ext_resource type="PackedScene" path="res://gold_row.tscn" id="2_gold"]
 [ext_resource type="FontVariation" path="res://assets/game_font.tres" id="3"]
-[ext_resource type="PackedScene" path="res://menu_overlay.tscn" id="5"]
 
 [node name="Town" type="Node2D" unique_id=2129561322]
 script = ExtResource("1")
@@ -12,7 +11,7 @@ script = ExtResource("1")
 
 [node name="GoldRow" parent="UI" instance=ExtResource("2_gold")]
 
-[node name="ShopButton" type="Button" parent="UI" unique_id=212717764]
+[node name="DoneButton" type="Button" parent="UI" unique_id=212717764]
 anchors_preset = -1
 anchor_left = 1.0
 anchor_right = 1.0
@@ -22,10 +21,7 @@ offset_left = -70.0
 offset_top = -42.0
 offset_right = -20.0
 offset_bottom = -10.0
-text = "Shop"
+text = "Done"
 theme_override_fonts/font = ExtResource("3")
 
-[node name="MenuOverlay" parent="UI" instance=ExtResource("5")]
-
-[connection signal="pressed" from="UI/ShopButton" to="." method="_on_shop_button_pressed"]
-[connection signal="save_exit_pressed" from="UI/MenuOverlay" to="." method="_on_save_exit_pressed"]
+[connection signal="pressed" from="UI/DoneButton" to="." method="_on_done_button_pressed"]

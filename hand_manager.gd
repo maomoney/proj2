@@ -48,6 +48,9 @@ static func show_all(_card_id: String) -> bool:
 static func town_filter(card_id: String) -> bool:
 	return CardData.get_type(card_id) != "Unit"
 
+static func battle_filter(card_id: String) -> bool:
+	return CardData.get_type(card_id) == "Unit"
+
 var _parent: Node2D
 var _top_layer: CanvasLayer
 var _sell_drop_zone: ColorRect
