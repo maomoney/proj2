@@ -23,7 +23,8 @@ const GRASS_TEXS: Array[Texture2D] = [
 	preload("res://assets/map/grass3.png"),
 ]
 
-var tiles: Dictionary = {}  # Vector2i -> Tile
+var units: Dictionary = {}  # Vector2i -> Unit
+var _unit_layer := Node2D.new()
 var _pan := Vector2.ZERO
 var _panning := false
 # Cell drawn as the drop target, or NO_CELL for none.
@@ -40,6 +41,11 @@ var show_lines := false:
 			queue_redraw()
 
 func _ready() -> void:
+	# Units overhang neighboring cells, so lower rows draw on top. They live in their own
+	# y-sorted layer: a y-sorted node sorts itself at its origin (the grid's center),
+	# which would hide units above the center under the grid's ground drawing.
+	_unit_layer.y_sort_enabled = true
+	add_child(_unit_layer)
 	scale = Vector2(ZOOM_INITIAL, ZOOM_INITIAL)
 	get_viewport().size_changed.connect(_update_position)
 	_update_position()
@@ -69,17 +75,27 @@ func cell_at(global_pos: Vector2) -> Vector2i:
 		return NO_CELL
 	return c
 
-func has_tile(c: Vector2i) -> bool:
-	return tiles.has(c)
+func has_unit(c: Vector2i) -> bool:
+	return units.has(c)
 
-func place_tile(c: Vector2i, card_id: String) -> void:
-	var tile := Tile.new()
-	tile.tile_size = CELL_SIZE
-	tile.cell = c
-	tile.card_id = card_id
-	tile.position = _cell_pos(c)
-	add_child(tile)
-	tiles[c] = tile
+func place_unit(c: Vector2i, card_id: String) -> void:
+	var unit := Unit.new()
+	unit.cell_size = CELL_SIZE
+	unit.cell = c
+	unit.card_id = card_id
+	unit.position = _cell_pos(c)
+	_unit_layer.add_child(unit)
+	units[c] = unit
+
+func load_units(data: Array) -> void:
+	for u in data:
+		place_unit(Vector2i(u["x"], u["y"]), u["card_id"])
+
+func units_to_state() -> Array:
+	var out: Array = []
+	for c in units:
+		out.append({"x": c.x, "y": c.y, "card_id": units[c].card_id})
+	return out
 
 # Pan with middle/right mouse drag; zoom with the mouse wheel, a trackpad pinch, or a
 # trackpad's two-finger scroll (all towards the cursor).

@@ -22,6 +22,7 @@ const SPRITE_FPS        := 8.0
 var _sprite_tex: Texture2D = null
 var _sprite_frame_size: Vector2i = CardData.DEFAULT_SPRITE_RES
 var _sprite_frames: int    = 0
+var _sprite_row: int       = 0
 var _sprite_frame: int     = 0
 var _sprite_accum: float   = 0.0
 var _sprite_fps: float     = SPRITE_FPS
@@ -55,6 +56,14 @@ var strip_sprite_screen_size := 0.0:
 	set(value):
 		if strip_sprite_screen_size != value:
 			strip_sprite_screen_size = value
+			queue_redraw()
+# Alternative to strip_sprite_screen_size: on-screen px per sprite px while the chrome is hidden
+# (> 0 enables). The frame keeps its own size and proportions, and the center of its top
+# square sits on the cursor, matching how a placed Unit sits in its cell.
+var strip_sprite_screen_scale := 0.0:
+	set(value):
+		if strip_sprite_screen_scale != value:
+			strip_sprite_screen_scale = value
 			queue_redraw()
 var _chrome_tween: Tween = null
 const CHROME_FADE_T := 0.15
@@ -236,6 +245,8 @@ func _draw() -> void:
 	if data.is_empty():
 		return
 
+	var type_str: String = CardData.get_type(card_id)
+
 	# Sprite animation
 	if _sprite_tex != null:
 		var sprite_draw_size := Vector2(64.0, 64.0)
@@ -243,17 +254,29 @@ func _draw() -> void:
 		var sprite_x := 7 # 30.0 if _yield_empty else 50.0
 		var sprite_y := 7.0
 		var src_x := float(_sprite_frame * _sprite_frame_size.x)
-		var src_rect := Rect2(src_x, 0.0, float(_sprite_frame_size.x), float(_sprite_frame_size.y))
+		if type_str == "Unit":
+			sprite_draw_size = Vector2(64.0, 80.0)
+			sprite_x = 12
+			sprite_y = 10
+		# Only the preview plays the spriteRow animation; other cards show frame (0, 0).
+		var src_y := float(_sprite_row * _sprite_frame_size.y) if is_preview else 0.0
+		var src_rect := Rect2(src_x, src_y, float(_sprite_frame_size.x), float(_sprite_frame_size.y))
 		var sprite_pos := Vector2(sprite_x, sprite_y)
 		# While the chrome fades out during a drag, glide the sprite to center on the grab point (cursor)
 		# and resize it to strip_sprite_screen_size, if set.
 		if chrome_alpha < 1.0:
 			var t := 1.0 - chrome_alpha
 			var strip_size := sprite_draw_size
-			if strip_sprite_screen_size > 0.0:
+			var strip_anchor := strip_size / 2.0
+			if strip_sprite_screen_scale > 0.0:
+				var px := strip_sprite_screen_scale / (global_scale.x * _k())
+				strip_size = Vector2(_sprite_frame_size) * px
+				strip_anchor = Vector2(strip_size.x, strip_size.x) / 2.0
+			elif strip_sprite_screen_size > 0.0:
 				var s := strip_sprite_screen_size / (global_scale.x * _k())
 				strip_size = Vector2(s, s)
-			var cursor_pos := drag_offset / _k() - strip_size / 2.0
+				strip_anchor = strip_size / 2.0
+			var cursor_pos := drag_offset / _k() - strip_anchor
 			sprite_pos = sprite_pos.lerp(cursor_pos, t)
 			sprite_draw_size = sprite_draw_size.lerp(strip_size, t)
 		_tex_region(_sprite_tex, sprite_pos, sprite_draw_size, src_rect)
@@ -268,7 +291,6 @@ func _draw() -> void:
 	var margin     := 5.0
 	var text_width := card_size.x - margin 
 
-	var type_str: String = CardData.get_type(card_id)
 	# var type_col: Color  = TYPE_COLORS.get(type_str, Color.GRAY)
 	var name_str: String = data.get("name", "")
 	_text(Vector2(margin + 1.0, 12.0), name_str.to_upper(), FONT_SIZE, Color.WHITE, text_width, true, DESC_FONT)
@@ -420,6 +442,7 @@ func _load_sprite() -> void:
 	_sprite_tex = tex
 	_sprite_frame_size = CardData.sprite_res(data)
 	_sprite_frames = maxi(1, tex.get_width() / _sprite_frame_size.x)
+	_sprite_row = CardData.sprite_row(data)
 	_sprite_fps = float(data.get("spriteFPS", SPRITE_FPS))
 	set_process(_sprite_frames > 1)
 

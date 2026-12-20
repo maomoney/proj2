@@ -13,6 +13,8 @@ var science := 200
 var techs_researched: Array[String] = []
 # Placed town tiles: [{"x": int, "y": int, "card_id": String}]
 var tiles: Array = []
+# Units placed on the battlefield: [{"x": int, "y": int, "card_id": String}]
+var battle_units: Array = []
 # Explored grid cells: [{"x": int, "y": int}]; empty means a fresh map (center revealed).
 var explored: Array = []
 const SAVE_PATH := "user://save.json"
@@ -27,6 +29,7 @@ func save_game(p_cards: Array, p_hand_cards: Array[String], p_gold: int, p_scien
 		"scene":            p_scene,
 		"tiles":            tiles,
 		"explored":         explored,
+		"battle_units":     battle_units,
 	}
 	for card in p_cards:
 		data["cards"].append({"x": card.position.x, "y": card.position.y, "card_id": card.card_id})
@@ -46,6 +49,9 @@ func load_game() -> Dictionary:
 	tiles = []
 	for t in raw.get("tiles", []):
 		tiles.append({"x": int(t["x"]), "y": int(t["y"]), "card_id": str(t["card_id"])})
+	battle_units = []
+	for u in raw.get("battle_units", []):
+		battle_units.append({"x": int(u["x"]), "y": int(u["y"]), "card_id": str(u["card_id"])})
 	explored = []
 	for e in raw.get("explored", []):
 		explored.append({"x": int(e["x"]), "y": int(e["y"])})

@@ -11,7 +11,11 @@ const UNITS: Dictionary = {
 		"atk":			1,
 		"hp":			10,
 		"def":          0,
-		"speed": 		1
+		"speed": 		1,
+		"sprite": 		"assets/units/templates.png",
+		"spriteRes": 	"64,80",
+		"spriteFPS": 	"12",
+		"spriteRow": 	"1"
 	},
 	"bowman": {
 		"name":        "Bowman",
@@ -37,7 +41,11 @@ const UNITS: Dictionary = {
 		"atk":			2,
 		"hp":			20,
 		"def":          1,
-		"speed": 		2
+		"speed": 		2,
+		"sprite": 		"assets/units/chariot.png",
+		"spriteRes": 	"64,80",
+		"spriteFPS": 	"12",
+		"spriteRow": 	"1"
 	},
 }
 
@@ -62,231 +70,231 @@ const BUILDINGS: Dictionary = {
 		"spriteFPS": 		"4",
 		"spriteRes": 		"64,64"
 	},
-	"library": {
-		"name":        	"Library",
-		"description": 	"Produces Science",
-		"cost":        	8,
-		"requires":	   ["writing"],
-		"upkeep": 		{},
-		"yield": 			{"science": 5},
-		"yieldPerWorker":	{"science": 3},
-		"sprite": 			"assets/buildings/library2.png",
-		"spriteFPS": 		"4",
-		"spriteRes": 		"64,64"
-	},
-	"university": {
-		"name":        	"University",
-		"description": 	"Produces Science",
-		"cost":        	8,
-		"requires":	   [],
-		"upkeep": 		{},
-		"yield": 			{"science": 10},
-		"yieldPerWorker":	{"science": 5},
-		"sprite": 			"assets/buildings/university.png",
-		"spriteFPS": 		"4",
-		"spriteRes": 		"64,64"
-	},
-	"pasture": {
-		"name":        	"Pasture",
-		"description": 	"Produces Horses. Consumes Food",
-		"cost":        	15,
-		"requires":	   	[],
-		"upkeep": 		{"food": 1},
-		"icon":    	 	Vector2i(10, 3),
-		"yield": 			{"horse": 1},
-		"yieldPerWorker":	{"horse": 1},
-		"sprite": 			"assets/buildings/pasture.png",
-		"spriteFPS": 		"4",
-		"spriteRes": 		"64,64" 
-	},
-	"market": {
-		"name":        	"Market",
-		"description": 	"Resources sell for +1 Gold",
-		"cost":        	20,
-		"requires":	   	[],
-		"sprite": 			"assets/buildings/market.png",
-		"spriteFPS": 		"4",
-		"spriteRes": 		"64,64"
-	},
-	"copper_mine": {
-		"name":        	"Copper Mine",
-		"description": 	"Produces Copper. Consumes Food",
-		"cost":        	15,
-		"requires":	   	[],
-		"upkeep": 		{"food": 3},
-		"icon":    	 	Vector2i(10, 3),
-		"yield": 			{"copper": 1},
-		"yieldPerWorker":	{"copper": 1},
-		"sprite": 			"assets/buildings/copper_mine.png",
-		"spriteFPS": 		"4",
-		"spriteRes": 		"64,64" 
-	},
-	"iron_mine": {
-		"name":        	"Iron Mine",
-		"description": 	"Produces Iron. Consumes Food",
-		"cost":        	15,
-		"requires":	   	[],
-		"upkeep": 		{"food": 3},
-		"icon":    	 	Vector2i(10, 3),
-		"yield": 			{"iron": 1},
-		"yieldPerWorker":	{"iron": 1},
-		"sprite": 			"assets/buildings/iron_mine.png",
-		"spriteFPS": 		"4",
-		"spriteRes": 		"64,64" 
-	},
-	"coal_mine": {
-		"name":        	"Coal Mine",
-		"description": 	"Produces Coal. Consumes Food",
-		"cost":        	15,
-		"requires":	   	[],
-		"upkeep": 		{"food": 3},
-		"icon":    	 	Vector2i(10, 3),
-		"yield": 			{"coal": 1},
-		"yieldPerWorker":	{"coal": 1},
-		"sprite": 			"assets/buildings/coal_mine.png",
-		"spriteFPS": 		"4",
-		"spriteRes": 		"64,64" 
-	},
-	"temple": {
-		"name":        	"Temple",
-		"description": 	"+1 free Refresh per turn",
-		"cost":        	20,
-		"requires":	   	[],
-		"sprite": 			"assets/buildings/temple.png",
-		"spriteFPS": 		"4",
-		"spriteRes": 		"64,64"
-	},
-	"blacksmith": {
-		"name":        	"Blacksmith",
-		"description": 	"Melee, Cav units +1 atk",
-		"cost":        	20,
-		"requires":	   	[],
-		"upkeep": 		{"iron": 3},
-		"sprite": 			"assets/buildings/blacksmith.png",
-		"spriteFPS": 		"4",
-		"spriteRes": 		"64,64"
-	},
-	"fletcher": {
-		"name":        	"Fletcher",
-		"description": 	"Ranged units +1 atk",
-		"cost":        	20,
-		"requires":	   	[],
-		"upkeep": 		{"iron": 3},
-		"sprite": 			"assets/buildings/fletcher.png",
-		"spriteFPS": 		"4",
-		"spriteRes": 		"64,64"
-	},
-	"armorer": {
-		"name":        	"Armorer",
-		"description": 	"Melee, Cav units +1 def",
-		"cost":        	10,
-		"requires":	   	[],
-		"upkeep": 		{"iron": 2},
-		"sprite": 			"assets/buildings/armorer.png",
-		"spriteFPS": 		"4",
-		"spriteRes": 		"64,64"
-	},
-	"crane": {
-		"name":        	"Treadwheel Crane",
-		"description": 	"Adjacent mines +1 Yield",
-		"cost":        	15,
-		"requires":	   	[],
-		"upkeep": 		{},
-		"icon":    	 	Vector2i(10, 3),
-		"sprite": 			"assets/buildings/crane.png",
-		"spriteFPS": 		"4",
-		"spriteRes": 		"64,64" 
-	},
-	"bank": {
-		"name":        	"Bank",
-		"description": 	"Produces Gold",
-		"cost":        	10,
-		"requires":	   [],
-		"upkeep": 		{},
-		"yield": 			{"coin": 20},
-		"yieldPerWorker":	{"coin": 10},
-		"sprite": 			"assets/buildings/bank.png",
-		"spriteFPS": 		"4",
-		"spriteRes": 		"64,64"
-	},
-	"foundry": {
-		"name":        	"Steel Foundry",
-		"description": 	"Produces Steel",
-		"cost":        	15,
-		"requires":	   	[],
-		"upkeep": 		{"iron": 2, "coal": 1},
-		"icon":    	 	Vector2i(10, 3),
-		"yield": 			{"steel": 3},
-		"sprite": 			"assets/buildings/foundry.png",
-		"spriteFPS": 		"4",
-		"spriteRes": 		"64,64" 
-	},
-	"factory": {
-		"name":        	"Factory",
-		"description": 	"Gunpowder units +1 atk, +1 def",
-		"cost":        	15,
-		"requires":	   	[],
-		"upkeep": 		{"steel": 2},
-		"icon":    	 	Vector2i(10, 3),
-		"sprite": 			"assets/buildings/factory.png",
-		"spriteFPS": 		"4",
-		"spriteRes": 		"64,64" 
-	},
-	"pumpjack": {
-		"name":        	"Pumpjack",
-		"description": 	"Produces Oil",
-		"cost":        	15,
-		"requires":	   	[],
-		"icon":    	 	Vector2i(10, 3),
-		"yield": 			{"oil": 1},
-		"sprite": 			"assets/buildings/pumpjack.png",
-		"spriteFPS": 		"4",
-		"spriteRes": 		"64,64" 
-	},
-	"train": {
-		"name":        	"Train Station",
-		"description": 	"Adjacent farms, mines +3 Yield",
-		"cost":        	15,
-		"requires":	   	[],
-		"upkeep": 		{"steel": 1, "coal": 1},
-		"icon":    	 	Vector2i(10, 3),
-		"sprite": 			"assets/buildings/train.png",
-		"spriteFPS": 		"4",
-		"spriteRes": 		"64,64" 
-	},
-	"monastery": {
-		"name":        	"Monastery",
-		"description": 	"Remove 1 non-tech card from Shop",
-		"cost":        	15,
-		"requires":	   	[],
-		"upkeep": 		{},
-		"icon":    	 	Vector2i(10, 3),
-		"sprite": 			"assets/buildings/monastery.png",
-		"spriteFPS": 		"4",
-		"spriteRes": 		"64,64" 
-	},
-	"scout_camp": {
-		"name":        	"Scout Camp",
-		"description": 	"Exploring costs -5 Gold",
-		"cost":        	15,
-		"requires":	   	[],
-		"upkeep": 		{"horse": 1},
-		"icon":    	 	Vector2i(10, 3),
-		"sprite": 			"assets/buildings/scout_camp.png",
-		"spriteFPS": 		"4",
-		"spriteRes": 		"64,64" 
-	},
-	"launch_site": {
-		"name":        	"Launch Site",
-		"description": 	"+1 Launch Progress / turn",
-		"cost":        	15,
-		"requires":	   	[],
-		"upkeep": 		{"copper": 1, "steel": 1, "oil": 1},
-		"icon":    	 	Vector2i(10, 3),
-		"sprite": 			"assets/buildings/launch_site.png",
-		"spriteFPS": 		"4",
-		"spriteRes": 		"64,64" 
-	},
+	# "library": {
+	# 	"name":        	"Library",
+	# 	"description": 	"Produces Science",
+	# 	"cost":        	8,
+	# 	"requires":	   ["writing"],
+	# 	"upkeep": 		{},
+	# 	"yield": 			{"science": 5},
+	# 	"yieldPerWorker":	{"science": 3},
+	# 	"sprite": 			"assets/buildings/library2.png",
+	# 	"spriteFPS": 		"4",
+	# 	"spriteRes": 		"64,64"
+	# },
+	# "university": {
+	# 	"name":        	"University",
+	# 	"description": 	"Produces Science",
+	# 	"cost":        	8,
+	# 	"requires":	   [],
+	# 	"upkeep": 		{},
+	# 	"yield": 			{"science": 10},
+	# 	"yieldPerWorker":	{"science": 5},
+	# 	"sprite": 			"assets/buildings/university.png",
+	# 	"spriteFPS": 		"4",
+	# 	"spriteRes": 		"64,64"
+	# },
+	# "pasture": {
+	# 	"name":        	"Pasture",
+	# 	"description": 	"Produces Horses. Consumes Food",
+	# 	"cost":        	15,
+	# 	"requires":	   	[],
+	# 	"upkeep": 		{"food": 1},
+	# 	"icon":    	 	Vector2i(10, 3),
+	# 	"yield": 			{"horse": 1},
+	# 	"yieldPerWorker":	{"horse": 1},
+	# 	"sprite": 			"assets/buildings/pasture.png",
+	# 	"spriteFPS": 		"4",
+	# 	"spriteRes": 		"64,64" 
+	# },
+	# "market": {
+	# 	"name":        	"Market",
+	# 	"description": 	"Resources sell for +1 Gold",
+	# 	"cost":        	20,
+	# 	"requires":	   	[],
+	# 	"sprite": 			"assets/buildings/market.png",
+	# 	"spriteFPS": 		"4",
+	# 	"spriteRes": 		"64,64"
+	# },
+	# "copper_mine": {
+	# 	"name":        	"Copper Mine",
+	# 	"description": 	"Produces Copper. Consumes Food",
+	# 	"cost":        	15,
+	# 	"requires":	   	[],
+	# 	"upkeep": 		{"food": 3},
+	# 	"icon":    	 	Vector2i(10, 3),
+	# 	"yield": 			{"copper": 1},
+	# 	"yieldPerWorker":	{"copper": 1},
+	# 	"sprite": 			"assets/buildings/copper_mine.png",
+	# 	"spriteFPS": 		"4",
+	# 	"spriteRes": 		"64,64" 
+	# },
+	# "iron_mine": {
+	# 	"name":        	"Iron Mine",
+	# 	"description": 	"Produces Iron. Consumes Food",
+	# 	"cost":        	15,
+	# 	"requires":	   	[],
+	# 	"upkeep": 		{"food": 3},
+	# 	"icon":    	 	Vector2i(10, 3),
+	# 	"yield": 			{"iron": 1},
+	# 	"yieldPerWorker":	{"iron": 1},
+	# 	"sprite": 			"assets/buildings/iron_mine.png",
+	# 	"spriteFPS": 		"4",
+	# 	"spriteRes": 		"64,64" 
+	# },
+	# "coal_mine": {
+	# 	"name":        	"Coal Mine",
+	# 	"description": 	"Produces Coal. Consumes Food",
+	# 	"cost":        	15,
+	# 	"requires":	   	[],
+	# 	"upkeep": 		{"food": 3},
+	# 	"icon":    	 	Vector2i(10, 3),
+	# 	"yield": 			{"coal": 1},
+	# 	"yieldPerWorker":	{"coal": 1},
+	# 	"sprite": 			"assets/buildings/coal_mine.png",
+	# 	"spriteFPS": 		"4",
+	# 	"spriteRes": 		"64,64" 
+	# },
+	# "temple": {
+	# 	"name":        	"Temple",
+	# 	"description": 	"+1 free Refresh per turn",
+	# 	"cost":        	20,
+	# 	"requires":	   	[],
+	# 	"sprite": 			"assets/buildings/temple.png",
+	# 	"spriteFPS": 		"4",
+	# 	"spriteRes": 		"64,64"
+	# },
+	# "blacksmith": {
+	# 	"name":        	"Blacksmith",
+	# 	"description": 	"Melee, Cav units +1 atk",
+	# 	"cost":        	20,
+	# 	"requires":	   	[],
+	# 	"upkeep": 		{"iron": 3},
+	# 	"sprite": 			"assets/buildings/blacksmith.png",
+	# 	"spriteFPS": 		"4",
+	# 	"spriteRes": 		"64,64"
+	# },
+	# "fletcher": {
+	# 	"name":        	"Fletcher",
+	# 	"description": 	"Ranged units +1 atk",
+	# 	"cost":        	20,
+	# 	"requires":	   	[],
+	# 	"upkeep": 		{"iron": 3},
+	# 	"sprite": 			"assets/buildings/fletcher.png",
+	# 	"spriteFPS": 		"4",
+	# 	"spriteRes": 		"64,64"
+	# },
+	# "armorer": {
+	# 	"name":        	"Armorer",
+	# 	"description": 	"Melee, Cav units +1 def",
+	# 	"cost":        	10,
+	# 	"requires":	   	[],
+	# 	"upkeep": 		{"iron": 2},
+	# 	"sprite": 			"assets/buildings/armorer.png",
+	# 	"spriteFPS": 		"4",
+	# 	"spriteRes": 		"64,64"
+	# },
+	# "crane": {
+	# 	"name":        	"Treadwheel Crane",
+	# 	"description": 	"Adjacent mines +1 Yield",
+	# 	"cost":        	15,
+	# 	"requires":	   	[],
+	# 	"upkeep": 		{},
+	# 	"icon":    	 	Vector2i(10, 3),
+	# 	"sprite": 			"assets/buildings/crane.png",
+	# 	"spriteFPS": 		"4",
+	# 	"spriteRes": 		"64,64" 
+	# },
+	# "bank": {
+	# 	"name":        	"Bank",
+	# 	"description": 	"Produces Gold",
+	# 	"cost":        	10,
+	# 	"requires":	   [],
+	# 	"upkeep": 		{},
+	# 	"yield": 			{"coin": 20},
+	# 	"yieldPerWorker":	{"coin": 10},
+	# 	"sprite": 			"assets/buildings/bank.png",
+	# 	"spriteFPS": 		"4",
+	# 	"spriteRes": 		"64,64"
+	# },
+	# "foundry": {
+	# 	"name":        	"Steel Foundry",
+	# 	"description": 	"Produces Steel",
+	# 	"cost":        	15,
+	# 	"requires":	   	[],
+	# 	"upkeep": 		{"iron": 2, "coal": 1},
+	# 	"icon":    	 	Vector2i(10, 3),
+	# 	"yield": 			{"steel": 3},
+	# 	"sprite": 			"assets/buildings/foundry.png",
+	# 	"spriteFPS": 		"4",
+	# 	"spriteRes": 		"64,64" 
+	# },
+	# "factory": {
+	# 	"name":        	"Factory",
+	# 	"description": 	"Gunpowder units +1 atk, +1 def",
+	# 	"cost":        	15,
+	# 	"requires":	   	[],
+	# 	"upkeep": 		{"steel": 2},
+	# 	"icon":    	 	Vector2i(10, 3),
+	# 	"sprite": 			"assets/buildings/factory.png",
+	# 	"spriteFPS": 		"4",
+	# 	"spriteRes": 		"64,64" 
+	# },
+	# "pumpjack": {
+	# 	"name":        	"Pumpjack",
+	# 	"description": 	"Produces Oil",
+	# 	"cost":        	15,
+	# 	"requires":	   	[],
+	# 	"icon":    	 	Vector2i(10, 3),
+	# 	"yield": 			{"oil": 1},
+	# 	"sprite": 			"assets/buildings/pumpjack.png",
+	# 	"spriteFPS": 		"4",
+	# 	"spriteRes": 		"64,64" 
+	# },
+	# "train": {
+	# 	"name":        	"Train Station",
+	# 	"description": 	"Adjacent farms, mines +3 Yield",
+	# 	"cost":        	15,
+	# 	"requires":	   	[],
+	# 	"upkeep": 		{"steel": 1, "coal": 1},
+	# 	"icon":    	 	Vector2i(10, 3),
+	# 	"sprite": 			"assets/buildings/train.png",
+	# 	"spriteFPS": 		"4",
+	# 	"spriteRes": 		"64,64" 
+	# },
+	# "monastery": {
+	# 	"name":        	"Monastery",
+	# 	"description": 	"Remove 1 non-tech card from Shop",
+	# 	"cost":        	15,
+	# 	"requires":	   	[],
+	# 	"upkeep": 		{},
+	# 	"icon":    	 	Vector2i(10, 3),
+	# 	"sprite": 			"assets/buildings/monastery.png",
+	# 	"spriteFPS": 		"4",
+	# 	"spriteRes": 		"64,64" 
+	# },
+	# "scout_camp": {
+	# 	"name":        	"Scout Camp",
+	# 	"description": 	"Exploring costs -5 Gold",
+	# 	"cost":        	15,
+	# 	"requires":	   	[],
+	# 	"upkeep": 		{"horse": 1},
+	# 	"icon":    	 	Vector2i(10, 3),
+	# 	"sprite": 			"assets/buildings/scout_camp.png",
+	# 	"spriteFPS": 		"4",
+	# 	"spriteRes": 		"64,64" 
+	# },
+	# "launch_site": {
+	# 	"name":        	"Launch Site",
+	# 	"description": 	"+1 Launch Progress / turn",
+	# 	"cost":        	15,
+	# 	"requires":	   	[],
+	# 	"upkeep": 		{"copper": 1, "steel": 1, "oil": 1},
+	# 	"icon":    	 	Vector2i(10, 3),
+	# 	"sprite": 			"assets/buildings/launch_site.png",
+	# 	"spriteFPS": 		"4",
+	# 	"spriteRes": 		"64,64" 
+	# },
 }
 
 const TECHS: Dictionary = {
@@ -338,6 +346,17 @@ static func sprite_res(data: Dictionary) -> Vector2i:
 				return v
 		push_warning("Invalid spriteRes '%s', using default" % res)
 	return DEFAULT_SPRITE_RES
+
+# Row of a multi-row spritesheet holding the card's animation: "spriteRow" as an int or
+# numeric string, else 0 (the top row).
+static func sprite_row(data: Dictionary) -> int:
+	var row = data.get("spriteRow", 0)
+	if row is String and row.strip_edges().is_valid_int():
+		row = row.strip_edges().to_int()
+	if row is int and row >= 0:
+		return row
+	push_warning("Invalid spriteRow '%s', using 0" % str(row))
+	return 0
 
 static func get_type(card_id: String) -> String:
 	if UNITS.has(card_id):     return "Unit"
