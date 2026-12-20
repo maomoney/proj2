@@ -100,6 +100,18 @@ func place_unit(c: Vector2i, card_id: String, enemy := false) -> void:
 	_unit_layer.add_child(unit)
 	(enemies if enemy else units)[c] = unit
 
+# Lifts a player unit off its cell (it stays in the scene) so it can be dragged; null if none.
+func take_unit(c: Vector2i) -> Unit:
+	var unit: Unit = units.get(c)
+	units.erase(c)
+	return unit
+
+# Sets a taken player unit down on a cell.
+func put_unit(unit: Unit, c: Vector2i) -> void:
+	unit.cell = c
+	unit.position = _cell_pos(c)
+	units[c] = unit
+
 func load_units(data: Array, enemy := false) -> void:
 	for u in data:
 		place_unit(Vector2i(u["x"], u["y"]), u["card_id"], enemy)

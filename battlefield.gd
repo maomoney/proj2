@@ -1,10 +1,18 @@
 extends Node2D
 
 const ENEMIES := preload("res://enemies.gd")
+# With an empty hand, releasing a unit this close to the bottom of the screen returns it.
+const HAND_RETURN_ZONE := 60.0
+const CARD_SCRIPT := preload("res://card.gd")
 
 var _hand: HandManager
 var _top_layer: CanvasLayer
 @onready var _grid: BattleGrid = $BattleGrid
+# Placed unit being dragged, and where it was grabbed relative to its position (grid-local).
+var _dragged_unit: Unit = null
+var _drag_grab := Vector2.ZERO
+# Card shown in place of the dragged unit while it is over the hand.
+var _drag_card: Node2D = null
 
 func _ready() -> void:
 	_top_layer = CanvasLayer.new()
@@ -30,6 +38,20 @@ func _ready() -> void:
 
 func _process(_delta: float) -> void:
 	_hand.process_drag()
+	if _dragged_unit != null:
+		_dragged_unit.position = _grid.to_local(get_global_mouse_position()) - _drag_grab
+		var over_hand := _over_hand()
+		# Same chrome fade as a hand card leaving the hand, in reverse: the card grows its
+		# frame around the sprite over the hand, and fades back to the bare unit off it.
+		_drag_card.set_chrome_visible(over_hand)
+		_drag_card.strip_sprite_screen_scale = _grid.scale.x
+		_drag_card.position = get_viewport().get_mouse_position() - _drag_card.drag_offset
+		var card_shown: bool = _drag_card.chrome_alpha > 0.0
+		_drag_card.visible = card_shown
+		_dragged_unit.visible = not card_shown
+		_grid.show_lines = true
+		_grid.highlight_cell = BattleGrid.NO_CELL if over_hand else _unit_drop_cell(_dragged_unit)
+		return
 	var dragging := _hand._hand_card_dragging
 	var is_dragging := is_instance_valid(dragging)
 	_grid.show_lines = is_dragging
@@ -37,6 +59,74 @@ func _process(_delta: float) -> void:
 	if is_dragging:
 		# Stripped sprite matches a placed Unit on screen (1:1 with the grid), following zoom.
 		dragging.strip_sprite_screen_scale = _grid.scale.x
+
+# Left-drag a placed player unit to move it to another cell or back into the hand.
+# Unhandled input, so the Done button and hand cards take clicks first.
+func _unhandled_input(event: InputEvent) -> void:
+	if GameState.input_blocked:
+		return
+	var mb := event as InputEventMouseButton
+	if mb == null or mb.button_index != MOUSE_BUTTON_LEFT:
+		return
+	if mb.pressed and _dragged_unit == null and not is_instance_valid(_hand._hand_card_dragging):
+		var c := _grid.cell_at(get_global_mouse_position())
+		var unit: Unit = _grid.take_unit(c) if c != BattleGrid.NO_CELL else null
+		if unit == null:
+			return
+		_dragged_unit = unit
+		# Held by its cell center, where a stripped card centers its sprite, so the unit and
+		# the fading card line up.
+		_drag_grab = Vector2(BattleGrid.CELL_SIZE, BattleGrid.CELL_SIZE) / 2.0
+		unit.z_index = 1  # above other units while dragged
+		_drag_card = Node2D.new()
+		_drag_card.set_script(CARD_SCRIPT)
+		_drag_card.card_id = unit.card_id
+		_drag_card.visible = false
+		_top_layer.add_child(_drag_card)
+		# Start stripped (bare sprite), with the cursor at the card's center.
+		_drag_card.chrome_alpha = 0.0
+		_drag_card.set_chrome_visible(false)
+		_drag_card.drag_offset = _drag_card.scaled_size() / 2.0
+		get_viewport().set_input_as_handled()
+	elif not mb.pressed and _dragged_unit != null:
+		_drop_unit()
+		get_viewport().set_input_as_handled()
+
+# Released over the hand: back to a card. Over a free player cell: moves there.
+# Anywhere else: back to the cell it came from.
+func _drop_unit() -> void:
+	var unit := _dragged_unit
+	_dragged_unit = null
+	unit.z_index = 0
+	unit.visible = true
+	var card_pos := _drag_card.position
+	_drag_card.queue_free()
+	_drag_card = null
+	if _over_hand():
+		_hand.add_card(unit.card_id)
+		# Slide into the hand from where the dragged card was, not from below the screen.
+		_hand.hand_nodes[-1].position = card_pos
+		unit.queue_free()
+	else:
+		var c := _unit_drop_cell(unit)
+		_grid.put_unit(unit, unit.cell if c == BattleGrid.NO_CELL else c)
+	_grid.highlight_cell = BattleGrid.NO_CELL
+	_grid.show_lines = false
+	GameState.battle_units = _grid.units_to_state()
+	GameState.hand_cards.assign(_hand.hand_cards)
+
+# Free player-side cell under a dragged unit's cell center, or NO_CELL.
+func _unit_drop_cell(unit: Unit) -> Vector2i:
+	var center := unit.position + Vector2(BattleGrid.CELL_SIZE, BattleGrid.CELL_SIZE) / 2.0
+	var c := _grid.cell_at(_grid.to_global(center))
+	if c == BattleGrid.NO_CELL or _grid.has_unit(c) or not _grid.is_player_side(c):
+		return BattleGrid.NO_CELL
+	return c
+
+# Cursor is over the hand (or the bottom of the screen when the hand is empty).
+func _over_hand() -> bool:
+	var zone_top := minf(_hand.hand_top_y(), get_viewport_rect().size.y - HAND_RETURN_ZONE)
+	return get_viewport().get_mouse_position().y >= zone_top
 
 # Hand drop handler: a unit card released over an empty cell is placed there.
 func _on_card_dropped(card: Node2D) -> bool:
