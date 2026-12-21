@@ -156,8 +156,16 @@ func lift_of(c: Vector2i) -> float:
 
 # Lift of the ground under a grid-local point of the flat field (e.g. a unit's center).
 func lift_at(p: Vector2) -> float:
+	return lift_of(_cell_under(p))
+
+# Elevation of the ground under a grid-local point of the flat field.
+func elevation_under(p: Vector2) -> int:
+	return elevation_at(_cell_under(p))
+
+# The cell under a grid-local point of the flat field, clamped to the field.
+func _cell_under(p: Vector2) -> Vector2i:
 	var c := Vector2i(((p + _grid_size() / 2.0) / CELL_SIZE).floor())
-	return lift_of(c.clamp(Vector2i.ZERO, Vector2i(GRID_COLS - 1, GRID_ROWS - 1)))
+	return c.clamp(Vector2i.ZERO, Vector2i(GRID_COLS - 1, GRID_ROWS - 1))
 
 # Loads saved elevation (row-major). Data of the wrong size leaves the field flat.
 func set_elevation(data: Array) -> void:

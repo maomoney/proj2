@@ -25,6 +25,8 @@ const END_DELAY := 1.0          # let the last death animation play before repor
 const EPS := 0.01
 # px/s a unit rises or drops to the height of the ground under it (one level in 1/6 s).
 const CLIMB_SPEED := 48.0
+# Damage multiplier for a hit from higher ground than the target's (any number of levels).
+const HIGH_GROUND_BONUS := 1.3
 const DIRS: Array[Vector2i] = [Vector2i.RIGHT, Vector2i.LEFT, Vector2i.DOWN, Vector2i.UP]
 
 class Fighter:
@@ -76,7 +78,8 @@ func _add(u: Unit, enemy: bool) -> void:
 	_fighters.append(f)
 
 func _process(delta: float) -> void:
-	# Elevation is cosmetic: units walk the flat field and are just drawn at the ground's height.
+	# Units walk the flat field and are just drawn at the ground's height; elevation only
+	# matters for damage (high ground bonus, see _on_cycle_finished).
 	for f in _fighters:
 		f.unit.lift = move_toward(f.unit.lift, _grid.lift_at(f.center()), CLIMB_SPEED * delta)
 	if _done:
@@ -293,7 +296,10 @@ func _on_cycle_finished(f: Fighter) -> void:
 	var t := f.target
 	if t == null or not t.unit.alive or f.center().distance_to(t.center()) > _reach(f) + EPS:
 		return
-	t.unit.hp -= maxi(1, f.unit.atk - t.unit.def)
+	var dmg := float(maxi(1, f.unit.atk - t.unit.def))
+	if _grid.elevation_under(f.center()) > _grid.elevation_under(t.center()):
+		dmg *= HIGH_GROUND_BONUS
+	t.unit.hp -= dmg
 	if t.unit.hp <= 0:
 		_kill(t)
 

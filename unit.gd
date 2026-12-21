@@ -68,11 +68,12 @@ var card_id: String = "":
 
 # Combat stats, read from the unit's card data.
 var atk := 0
-var hp := 0:
+# Float so fractional bonus damage (e.g. high ground) adds up across hits.
+var hp := 0.0:
 	set(value):
 		hp = value
 		_refresh_health_bar()
-var max_hp := 0
+var max_hp := 0.0
 var def := 0
 var speed := 0
 # How far the unit's attack reaches from its center: its "range" stat, else Battle.ATTACK_RADIUS.
@@ -137,7 +138,7 @@ func _load_data() -> void:
 		return
 	var data: Dictionary = CardData.UNITS.get(card_id, {})
 	atk   = int(data.get("atk", 0))
-	hp    = int(data.get("hp", 0))
+	hp    = float(data.get("hp", 0))
 	max_hp = hp
 	def   = int(data.get("def", 0))
 	speed = int(data.get("speed", 0))
