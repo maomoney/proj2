@@ -23,7 +23,7 @@ const MIRRORED_ROWS := [ROW_IDLE_RIGHT, ROW_ATTACK_RIGHT, ROW_MOVE_RIGHT, ROW_DE
 # Cycle length (in frames) used for timing, e.g. attacks, when a sheet has one frame per row.
 const FALLBACK_CYCLE_FRAMES := 6
 const DEATH_FADE_T := 0.5
-const MELEE_RANGE := 1  # attack range without a "range" stat: the 4 neighboring cells
+const MELEE_RANGE := 1  # attack range without a "range" stat: the 8 surrounding cells
 # Every unit is drawn this many px above its cell (on top of any lift from elevation).
 const RISE := 8.0
 # Health bar shown during combat, centered this far above the unit's center.
@@ -89,7 +89,7 @@ var hp := 0.0:
 var max_hp := 0.0
 var def := 0
 var speed := 0
-# How many cells away (4-directional steps) the unit can hit: its "range" stat, else melee.
+# How many cells away (diagonals counting as 1) the unit can hit: its "range" stat, else melee.
 var attack_range := MELEE_RANGE
 var alive := true:
 	set(value):

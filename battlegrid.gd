@@ -10,6 +10,7 @@ const GRID_LINE := Color(1, 1, 1, 0.5)
 const HIGHLIGHT_FILL := Color(0.2, 0.9, 0.3, 0.3)
 const HIGHLIGHT_LINE := Color(0.2, 0.9, 0.3, 1.0)
 const SELECTED_LINE := Color.WHITE
+const HOVER_LINE := Color(1.0, 1.0, 1.0, 0.35)
 const ENEMY_SIDE_LINE := Color(0.9, 0.2, 0.2, 1.0)
 const ENEMY_SIDE_DASH := 4.0
 const NO_CELL := Vector2i(-1, -1)
@@ -53,8 +54,8 @@ var enemies: Dictionary = {}  # Vector2i -> Unit (enemy)
 # Elevation per cell, row-major (index y * GRID_COLS + x).
 var elevation: Array[int] = []
 var _unit_layer := Node2D.new()
-# One per row (but the top one), in _unit_layer: redraws the strip of each raised cell's
-# ground that reaches up over the row above, y-sorted so it covers units standing there.
+# One per row (but the top one), in _unit_layer: redraws the ground of each cell standing
+# higher than the cell above it, y-sorted so it covers units in the row above.
 var _lips: Array[Node2D] = []
 # Drawn above the units: the enemy-side box (raised ground would otherwise hide parts of it).
 var _overlay := Node2D.new()
@@ -72,6 +73,13 @@ var selected_cell := NO_CELL:
 	set(value):
 		if selected_cell != value:
 			selected_cell = value
+			_redraw_ground()
+
+# Cell of the hovered unit, drawn faintly outlined, or NO_CELL for none.
+var hover_cell := NO_CELL:
+	set(value):
+		if hover_cell != value:
+			hover_cell = value
 			_redraw_ground()
 
 # Grid lines on the player side (where units can be placed), shown while dragging.
@@ -354,39 +362,54 @@ func _draw() -> void:
 	for y in GRID_ROWS:
 		for x in GRID_COLS:
 			var c := Vector2i(x, y)
-			_draw_cliff(c)
+			_draw_cliff(self, c)
 			_draw_surface(self, Transform2D.IDENTITY, c, CELL_SIZE)
 		# After the whole row's ground: edge strips reach into the neighbors' cells.
 		for x in GRID_COLS:
 			_draw_ridges(self, Transform2D.IDENTITY, Vector2i(x, y), CELL_SIZE)
 	if highlight_cell != NO_CELL:
 		_draw_highlight(self, CELL_SIZE)
+	if hover_cell != NO_CELL:
+		_draw_outline(self, hover_cell, CELL_SIZE, HOVER_LINE)
 	if selected_cell != NO_CELL:
-		_draw_selected(self, CELL_SIZE)
+		_draw_outline(self, selected_cell, CELL_SIZE, SELECTED_LINE)
 
-# A lip: the top strip of each cell in `row` that stands over the lower cell above it,
-# drawn exactly as the ground below it so it only shows where it covers a unit.
+# A lip: the ground of each cell in `row` that stands higher than the cell above it, drawn
+# exactly as the ground below it so it only shows where it covers a unit. All of that
+# ground is in front of the row above, and a unit's sprite reaches well below its own
+# ground (its feet, and further while stepping down a row in combat), so the whole cell
+# is redrawn, not just the part reaching up over the row above.
 func _draw_lip(lip: Node2D, row: int) -> void:
 	var xf := Transform2D(0.0, -lip.position)  # draw in grid coordinates
 	lip.draw_set_transform_matrix(xf)
 	for x in GRID_COLS:
 		var c := Vector2i(x, row)
-		if _lip_height(c) > 0.0:
-			_draw_surface(lip, xf, c, _lip_height(c))
+		if _has_lip(c):
+			_draw_cliff(lip, c, _cliff_shown(c))
+			_draw_surface(lip, xf, c, CELL_SIZE)
 	for x in GRID_COLS:
 		var c := Vector2i(x, row)
-		if _lip_height(c) > 0.0:
-			_draw_ridges(lip, xf, c, _lip_height(c))
-	if highlight_cell.y == row and _lip_height(highlight_cell) > 0.0:
-		_draw_highlight(lip, _lip_height(highlight_cell))
-	if selected_cell.y == row and _lip_height(selected_cell) > 0.0:
-		_draw_selected(lip, _lip_height(selected_cell))
+		if _has_lip(c):
+			_draw_ridges(lip, xf, c, CELL_SIZE)
+	if highlight_cell.y == row and _has_lip(highlight_cell):
+		_draw_highlight(lip, CELL_SIZE)
+	if hover_cell.y == row and _has_lip(hover_cell):
+		_draw_outline(lip, hover_cell, CELL_SIZE, HOVER_LINE)
+	if selected_cell.y == row and _has_lip(selected_cell):
+		_draw_outline(lip, selected_cell, CELL_SIZE, SELECTED_LINE)
 
-# Part of a cell's ground that lies over the cell above's: how much higher it stands than
-# that cell, but never more than the whole surface. None if the cell above is as high, so
-# a unit standing there isn't covered.
-func _lip_height(c: Vector2i) -> float:
-	return clampf(lift_of(c) - lift_of(c + Vector2i.UP), 0.0, CELL_SIZE)
+# Whether a cell stands higher than the cell above it, so its ground hides part of units
+# standing there. Not if that cell is as high: its units stand at or above this ground.
+func _has_lip(c: Vector2i) -> bool:
+	return c.y > 0 and lift_of(c) > lift_of(c + Vector2i.UP)
+
+# How much of a cell's cliff face shows: the cell below's ground covers the rest (and isn't
+# redrawn over a lip unless it's higher still, so a lip mustn't draw that part).
+func _cliff_shown(c: Vector2i) -> float:
+	var below := c + Vector2i.DOWN
+	if not in_bounds(below):
+		return INF
+	return maxf(0.0, lift_of(c) - lift_of(below))
 
 # Adds a short-lived node (e.g. a DamageText) above the units, positioned in grid coordinates.
 func add_effect(n: Node2D) -> void:
@@ -397,16 +420,18 @@ func _draw_overlay() -> void:
 		_draw_enemy_side_box()
 
 # Earth face below a raised cell's ground, down to the flat field, with a dark line at
-# the foot of each level.
-func _draw_cliff(c: Vector2i) -> void:
+# the foot of each level; onto ci, cut to its top `max_h` px.
+func _draw_cliff(ci: CanvasItem, c: Vector2i, max_h := INF) -> void:
 	var levels := elevation_at(c)
-	if levels == 0:
+	var h := minf(levels * ELEVATION_STEP, max_h)
+	if h <= 0.0:
 		return
 	var surface := _surface_rect(c)
-	draw_rect(Rect2(surface.position.x, surface.end.y, CELL_SIZE, levels * ELEVATION_STEP), CLIFF_COLOR)
+	ci.draw_rect(Rect2(surface.position.x, surface.end.y, CELL_SIZE, h), CLIFF_COLOR)
 	for i in levels:
-		var y := surface.end.y + (i + 1) * ELEVATION_STEP - 1
-		draw_rect(Rect2(surface.position.x, y, CELL_SIZE, 1), CLIFF_SHADE)
+		var y := (i + 1) * ELEVATION_STEP - 1
+		if y + 1 <= h:
+			ci.draw_rect(Rect2(surface.position.x, surface.end.y + y, CELL_SIZE, 1), CLIFF_SHADE)
 
 # A cell's ground onto ci: grass and grid lines, cut to its top `height` px. Its edge
 # strips are drawn separately (_draw_ridges), once the neighbors' ground is down.
@@ -426,10 +451,11 @@ func _draw_highlight(ci: CanvasItem, height: float) -> void:
 	_fill_clipped(ci, rect, clip, HIGHLIGHT_FILL)
 	_outline_clipped(ci, rect, clip, HIGHLIGHT_LINE, 2.0)
 
-# The selected unit's cell outline onto ci, cut to the top `height` px of its ground.
-func _draw_selected(ci: CanvasItem, height: float) -> void:
-	var rect := _surface_rect(selected_cell)
-	_outline_clipped(ci, rect, Rect2(rect.position, Vector2(CELL_SIZE, height)), SELECTED_LINE, 1.0)
+# A 1px outline of cell c's ground onto ci (selected / hovered unit), cut to its top
+# `height` px.
+func _draw_outline(ci: CanvasItem, c: Vector2i, height: float, color: Color) -> void:
+	var rect := _surface_rect(c)
+	_outline_clipped(ci, rect, Rect2(rect.position, Vector2(CELL_SIZE, height)), color, 1.0)
 
 # Edge strips (RIDGE_TEXS) just outside the far (top), left and right sides of a cell's
 # ground that sit above the neighbor's. The near (bottom) side already shows as the cliff

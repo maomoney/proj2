@@ -100,26 +100,28 @@ func _update_drag() -> void:
 		# Stripped sprite matches a placed Unit on screen (1:1 with the grid), following zoom.
 		dragging.strip_sprite_screen_scale = _grid.scale.x
 
-# Shows the hovered unit, else the selected one. Dragging any unit (placed or from the hand)
-# deselects and hides the panel; so does the hand's card preview, which sits in its place.
+# The panel shows the selected unit, whose cell is outlined; a hovered unit's cell gets a
+# faint outline. Dragging any unit (placed or from the hand) deselects and hides both; the
+# hand's card preview, which sits in the panel's place, hides the panel.
 func _update_panel() -> void:
 	var dragging := _dragged_unit != null or is_instance_valid(_hand._hand_card_dragging)
 	if dragging or (_selected != null and (not is_instance_valid(_selected) or not _selected.alive)):
 		_selected = null
-	if _selected == null:
-		_grid.selected_cell = BattleGrid.NO_CELL
-	else:
-		_grid.selected_cell = _battle.cell_of(_selected) if _battle != null else _selected.cell
+	_grid.selected_cell = _cell_of(_selected)
+	var hovered: Unit = null
+	if not dragging and not GameState.input_blocked and not _panel.has_mouse():
+		hovered = _grid.unit_at(get_global_mouse_position())
+	_grid.hover_cell = _cell_of(hovered)
 	if dragging or GameState.input_blocked or is_instance_valid(_hand._preview_card):
 		_panel.unit = null
-		return
-	if _panel.has_mouse():
-		# Over the panel itself: keep showing what it shows (hiding it would expose whatever
-		# unit is under it, flickering between the two).
-		if _panel.unit != null and _panel.unit.alive:
-			return
-	var hovered := _grid.unit_at(get_global_mouse_position())
-	_panel.unit = hovered if hovered != null else _selected
+	else:
+		_panel.unit = _selected
+
+# The cell a unit occupies (see Battle.cell_of during combat), or NO_CELL for none.
+func _cell_of(u: Unit) -> Vector2i:
+	if u == null:
+		return BattleGrid.NO_CELL
+	return _battle.cell_of(u) if _battle != null else u.cell
 
 # Any left click deselects (except on the panel); one on a unit selects it again in
 # _unhandled_input, which runs after the UI has had its chance at the click.

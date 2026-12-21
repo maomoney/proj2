@@ -3,7 +3,7 @@ class_name Battle
 
 # Real-time auto-battle on a BattleGrid. Each unit targets the closest living opponent,
 # walks toward it cell by cell (4 directions, BFS around other units), and attacks once
-# it's within range. Ends when one side has no units left.
+# it's within range (8 directions: diagonals count). Ends when one side has no units left.
 #
 # Every unit occupies exactly one cell: the one it stands on, or, while walking, the one
 # it's entering (the cell it left is free the moment it sets off, so another unit can
@@ -21,7 +21,7 @@ const EPS := 0.01
 # px/s a unit rises or drops to the height of the ground under it (one level in 1/6 s).
 const CLIMB_SPEED := 48.0
 # Damage multiplier for a hit from higher ground than the target's (any number of levels).
-const HIGH_GROUND_BONUS := 1.3
+const HIGH_GROUND_BONUS := 1.5
 const DIRS: Array[Vector2i] = [Vector2i.RIGHT, Vector2i.LEFT, Vector2i.DOWN, Vector2i.UP]
 
 class Fighter:
@@ -110,7 +110,7 @@ func _decide(f: Fighter) -> bool:
 		f.unit.play(Unit.Anim.IDLE, f.unit.dir)
 		return false
 	if _in_range(f, f.target):
-		f.unit.play(Unit.Anim.ATTACK, _dir_of(f.target.cell - f.cell))
+		f.unit.play(Unit.Anim.ATTACK, _attack_dir(f.target.cell - f.cell))
 		return false
 	var next := _next_cell(f)
 	# No route right now, or the next cell is being entered: wait and try again next frame.
@@ -125,12 +125,17 @@ func _decide(f: Fighter) -> bool:
 	f.unit.play(Unit.Anim.MOVE, dir)
 	return true
 
+# Walking distance: 4-directional steps.
 static func _dist(a: Vector2i, b: Vector2i) -> int:
 	return absi(a.x - b.x) + absi(a.y - b.y)
 
-# Whether f can hit o: o's cell is within f's range (in 4-directional steps).
+# Attack distance: 8-directional steps, so diagonal neighbors are 1 away.
+static func _reach_dist(a: Vector2i, b: Vector2i) -> int:
+	return maxi(absi(a.x - b.x), absi(a.y - b.y))
+
+# Whether f can hit o: o's cell is within f's range (diagonals included).
 func _in_range(f: Fighter, o: Fighter) -> bool:
-	return _dist(f.cell, o.cell) <= f.unit.attack_range
+	return _reach_dist(f.cell, o.cell) <= f.unit.attack_range
 
 # Keeps the current target while it's in range; otherwise the closest opponent (any one in
 # range first), but the current target is kept unless another is clearly closer.
@@ -152,6 +157,13 @@ func _pick_target(f: Fighter) -> Fighter:
 	if _dist(f.cell, cur.cell) <= best_d + TARGET_SWITCH_MARGIN:
 		return cur
 	return best
+
+# Facing for an attack along v. Exact diagonals have no sprite row of their own: up ones use
+# the attack-up row, down ones the side row (left/right).
+static func _attack_dir(v: Vector2i) -> Unit.Dir:
+	if v.x != 0 and absi(v.x) == absi(v.y) and v.y < 0:
+		return Unit.Dir.UP
+	return _dir_of(v)
 
 static func _dir_of(v: Vector2i) -> Unit.Dir:
 	if absi(v.x) >= absi(v.y):
@@ -192,7 +204,7 @@ func _goal_cells(f: Fighter, target: Fighter) -> Dictionary:
 	var goals := {}
 	var r := f.unit.attack_range
 	for dx in range(-r, r + 1):
-		for dy in range(-r + absi(dx), r - absi(dx) + 1):
+		for dy in range(-r, r + 1):
 			var c := target.cell + Vector2i(dx, dy)
 			if _grid.in_bounds(c) and _occupant.get(c, f) == f:
 				goals[c] = true
