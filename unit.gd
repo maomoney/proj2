@@ -23,6 +23,7 @@ const MIRRORED_ROWS := [ROW_IDLE_RIGHT, ROW_ATTACK_RIGHT, ROW_MOVE_RIGHT, ROW_DE
 # Cycle length (in frames) used for timing, e.g. attacks, when a sheet has one frame per row.
 const FALLBACK_CYCLE_FRAMES := 6
 const DEATH_FADE_T := 0.5
+const MELEE_RANGE := 1  # attack range without a "range" stat: the 4 neighboring cells
 # Every unit is drawn this many px above its cell (on top of any lift from elevation).
 const RISE := 8.0
 # Health bar shown during combat, centered this far above the unit's center.
@@ -32,6 +33,17 @@ const DAMAGE_TEXT_GAP := 3.0  # px between the health bar and a damage number's 
 const HEALTH_BAR_BG := Color(0.0, 0.0, 0.0, 0.7)
 const HEALTH_BAR_PLAYER := Color(0.2, 0.85, 0.3)
 const HEALTH_BAR_ENEMY := Color(0.9, 0.25, 0.25)
+# Hit flash: the sprite turns white, then fades back over FLASH_T seconds.
+const FLASH_T := 0.2
+const FLASH_SHADER := """
+shader_type canvas_item;
+
+void fragment() {
+	COLOR.rgb = vec3(1.0);  // keep the sprite's alpha, so only its silhouette shows
+}
+"""
+
+static var _flash_material: ShaderMaterial = null
 
 var cell_size := 32.0
 # Cell the unit was placed on; unchanged while it moves around in combat.
@@ -77,8 +89,8 @@ var hp := 0.0:
 var max_hp := 0.0
 var def := 0
 var speed := 0
-# How far the unit's attack reaches from its center: its "range" stat, else Battle.ATTACK_RADIUS.
-var attack_radius := Battle.ATTACK_RADIUS
+# How many cells away (4-directional steps) the unit can hit: its "range" stat, else melee.
+var attack_range := MELEE_RANGE
 var alive := true:
 	set(value):
 		alive = value
@@ -96,6 +108,10 @@ var _accum := 0.0
 # Child drawn above every unit (z_index 1) so bars aren't covered by units lower on screen.
 # Not affected by the enemy palette material (CanvasItems don't inherit it by default).
 var _health_bar: Node2D = null
+# Child that redraws the sprite as a white silhouette over it, shown only while flashing.
+# Its own material, so enemies' palette swap underneath is untouched.
+var _flash: Node2D = null
+var _flash_tween: Tween = null
 
 func _ready() -> void:
 	_health_bar = Node2D.new()
@@ -103,6 +119,11 @@ func _ready() -> void:
 	_health_bar.position.y = -(lift + RISE)
 	_health_bar.draw.connect(_draw_health_bar)
 	add_child(_health_bar)
+	_flash = Node2D.new()
+	_flash.material = _get_flash_material()
+	_flash.visible = false
+	_flash.draw.connect(_draw_sprite.bind(_flash))
+	add_child(_flash)
 	_load_data()
 	_refresh_health_bar()
 
@@ -123,6 +144,30 @@ func _draw_health_bar() -> void:
 # The health bar's fill color, by side (also used for the damage numbers this unit deals).
 func health_color() -> Color:
 	return HEALTH_BAR_ENEMY if enemy else HEALTH_BAR_PLAYER
+
+static func _get_flash_material() -> ShaderMaterial:
+	if _flash_material == null:
+		var shader := Shader.new()
+		shader.code = FLASH_SHADER
+		_flash_material = ShaderMaterial.new()
+		_flash_material.shader = shader
+	return _flash_material
+
+# Flashes the sprite white (e.g. when hit). A new flash restarts one in progress.
+func flash() -> void:
+	if _flash == null:
+		return
+	if _flash_tween != null:
+		_flash_tween.kill()
+	_flash.show()
+	# Redrawn every step, so the silhouette keeps up with the animation frame.
+	_flash_tween = create_tween()
+	_flash_tween.tween_method(_set_flash, 1.0, 0.0, FLASH_T).set_ease(Tween.EASE_IN)
+	_flash_tween.tween_callback(_flash.hide)
+
+func _set_flash(amount: float) -> void:
+	_flash.self_modulate.a = amount
+	_flash.queue_redraw()
 
 # Grid-local point just above the health bar, where floating damage numbers start.
 func damage_text_pos() -> Vector2:
@@ -151,7 +196,7 @@ func _load_data() -> void:
 	max_hp = hp
 	def   = int(data.get("def", 0))
 	speed = int(data.get("speed", 0))
-	attack_radius = float(data.get("range", Battle.ATTACK_RADIUS))
+	attack_range = int(data.get("range", MELEE_RANGE))
 	var path: String = data.get("sprite", "")
 	if path.is_empty():
 		return
@@ -231,6 +276,10 @@ func _process(delta: float) -> void:
 # Drawn 1:1 (no resizing). The center of the frame's top square, e.g. (32, 32) in a
 # 64x80 frame, sits RISE (+ lift) px above the cell's center.
 func _draw() -> void:
+	_draw_sprite(self)
+
+# The current frame onto ci (the unit itself, or its flash overlay).
+func _draw_sprite(ci: CanvasItem) -> void:
 	if _tex == null:
 		return
 	var frame := mini(_frame, _frames - 1)
@@ -239,6 +288,6 @@ func _draw() -> void:
 	var anchor := Vector2(size.x / 2.0, size.x / 2.0)
 	var pos := Vector2(cell_size, cell_size) / 2.0 - anchor - Vector2(0.0, lift + RISE)
 	if flip_h:
-		draw_set_transform(Vector2(cell_size, 0.0), 0.0, Vector2(-1.0, 1.0))
-	draw_texture_rect_region(_tex, Rect2(pos, size), src)
-	draw_set_transform(Vector2.ZERO)
+		ci.draw_set_transform(Vector2(cell_size, 0.0), 0.0, Vector2(-1.0, 1.0))
+	ci.draw_texture_rect_region(_tex, Rect2(pos, size), src)
+	ci.draw_set_transform(Vector2.ZERO)

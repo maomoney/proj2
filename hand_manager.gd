@@ -14,7 +14,7 @@ const HAND_ARC_MAX_DEG := 2.8
 const TRANSITION_T     := 0.3
 const DEAL_INTERVAL    := 0.12
 # strip_card_above_hand: the card strips once its top edge rises this far above the top of the hand (negative = below).
-const STRIP_THRESHOLD_Y := 80.0
+const STRIP_THRESHOLD_Y := 60.0
 
 signal sell_requested(card: Node2D)
 signal card_drag_started

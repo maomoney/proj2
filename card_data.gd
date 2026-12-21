@@ -28,7 +28,7 @@ const UNITS: Dictionary = {
 		"atk":			1,
 		"hp":			10,
 		"def":          0,
-		"range":		20,
+		"range":		3,  # cells
 		"speed": 		1
 	},
 	"chariot": {

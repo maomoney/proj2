@@ -4,6 +4,9 @@ const ENEMIES := preload("res://enemies.gd")
 # With an empty hand, releasing a unit this close to the bottom of the screen returns it.
 const HAND_RETURN_ZONE := 60.0
 const CARD_SCRIPT := preload("res://card.gd")
+# Screen px the mouse must move with a player unit held before it's picked up and dragged;
+# released before that, the press was just a click (which selects it).
+const DRAG_THRESHOLD := 4.0
 
 var _hand: HandManager
 var _top_layer: CanvasLayer
@@ -15,6 +18,13 @@ var _drag_grab := Vector2.ZERO
 var _drag_card: Node2D = null
 # Running combat, or null during placement.
 var _battle: Battle = null
+# Stats of the hovered unit, else the selected one.
+var _panel: UnitPanel = null
+# Unit chosen by left click (any side, any phase), or null.
+var _selected: Unit = null
+# Player unit pressed during placement but not yet dragged, and the press's screen position.
+var _press_unit: Unit = null
+var _press_pos := Vector2.ZERO
 
 func _ready() -> void:
 	_top_layer = CanvasLayer.new()
@@ -30,6 +40,10 @@ func _ready() -> void:
 	_hand.drop_handler = _on_card_dropped
 	_hand.hand_cards.assign(GameState.hand_cards)
 	_hand.spawn()
+	_panel = UnitPanel.new()
+	_panel.grid = _grid
+	$UI.add_child(_panel)
+	$UI.move_child(_panel, $UI/SummaryBlocker.get_index())  # under the battle summary
 	# Terrain and enemies are generated once per battle (each turn); a saved battle keeps them.
 	var cells := BattleGrid.GRID_COLS * BattleGrid.GRID_ROWS
 	if GameState.battle_enemies.is_empty() or GameState.battle_elevation.size() != cells:
@@ -46,6 +60,22 @@ func _ready() -> void:
 
 func _process(_delta: float) -> void:
 	_hand.process_drag()
+	_update_press()
+	_update_drag()
+	_update_panel()
+
+# A held player unit is picked up once the mouse moves far enough.
+func _update_press() -> void:
+	if _press_unit == null:
+		return
+	if _battle != null or not is_instance_valid(_press_unit) \
+			or not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+		_press_unit = null
+	elif get_viewport().get_mouse_position().distance_to(_press_pos) > DRAG_THRESHOLD:
+		_pick_up(_press_unit)
+		_press_unit = null
+
+func _update_drag() -> void:
 	if _battle != null:
 		return
 	if _dragged_unit != null:
@@ -70,38 +100,76 @@ func _process(_delta: float) -> void:
 		# Stripped sprite matches a placed Unit on screen (1:1 with the grid), following zoom.
 		dragging.strip_sprite_screen_scale = _grid.scale.x
 
-# Left-drag a placed player unit to move it to another cell or back into the hand.
-# Unhandled input, so the Done button and hand cards take clicks first.
+# Shows the hovered unit, else the selected one. Dragging any unit (placed or from the hand)
+# deselects and hides the panel; so does the hand's card preview, which sits in its place.
+func _update_panel() -> void:
+	var dragging := _dragged_unit != null or is_instance_valid(_hand._hand_card_dragging)
+	if dragging or (_selected != null and (not is_instance_valid(_selected) or not _selected.alive)):
+		_selected = null
+	if _selected == null:
+		_grid.selected_cell = BattleGrid.NO_CELL
+	else:
+		_grid.selected_cell = _battle.cell_of(_selected) if _battle != null else _selected.cell
+	if dragging or GameState.input_blocked or is_instance_valid(_hand._preview_card):
+		_panel.unit = null
+		return
+	if _panel.has_mouse():
+		# Over the panel itself: keep showing what it shows (hiding it would expose whatever
+		# unit is under it, flickering between the two).
+		if _panel.unit != null and _panel.unit.alive:
+			return
+	var hovered := _grid.unit_at(get_global_mouse_position())
+	_panel.unit = hovered if hovered != null else _selected
+
+# Any left click deselects (except on the panel); one on a unit selects it again in
+# _unhandled_input, which runs after the UI has had its chance at the click.
+func _input(event: InputEvent) -> void:
+	var mb := event as InputEventMouseButton
+	if mb != null and mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT \
+			and not GameState.input_blocked and not _panel.has_mouse():
+		_selected = null
+
+# Left click selects a unit. During placement a player unit can also be left-dragged to
+# another cell or back into the hand. Unhandled input, so the Done button and hand cards
+# take clicks first.
 func _unhandled_input(event: InputEvent) -> void:
-	if GameState.input_blocked or _battle != null:
+	if GameState.input_blocked:
 		return
 	var mb := event as InputEventMouseButton
 	if mb == null or mb.button_index != MOUSE_BUTTON_LEFT:
 		return
 	if mb.pressed and _dragged_unit == null and not is_instance_valid(_hand._hand_card_dragging):
-		var c := _grid.cell_at(get_global_mouse_position())
-		var unit: Unit = _grid.take_unit(c) if c != BattleGrid.NO_CELL else null
+		var unit := _grid.unit_at(get_global_mouse_position())
 		if unit == null:
 			return
-		_dragged_unit = unit
-		unit.lift = 0.0  # drawn right at the cursor while dragged; put_unit restores it on drop
-		# Held by its cell center, where a stripped card centers its sprite, so the unit and
-		# the fading card line up.
-		_drag_grab = Vector2(BattleGrid.CELL_SIZE, BattleGrid.CELL_SIZE) / 2.0
-		unit.z_index = 1  # above other units while dragged
-		_drag_card = Node2D.new()
-		_drag_card.set_script(CARD_SCRIPT)
-		_drag_card.card_id = unit.card_id
-		_drag_card.visible = false
-		_top_layer.add_child(_drag_card)
-		# Start stripped (bare sprite), with the cursor at the card's center.
-		_drag_card.chrome_alpha = 0.0
-		_drag_card.set_chrome_visible(false)
-		_drag_card.drag_offset = _drag_card.scaled_size() / 2.0
+		_selected = unit
+		if _battle == null and not unit.enemy:
+			_press_unit = unit
+			_press_pos = mb.position
 		get_viewport().set_input_as_handled()
 	elif not mb.pressed and _dragged_unit != null:
 		_drop_unit()
 		get_viewport().set_input_as_handled()
+
+# Lifts a placed player unit off its cell and starts dragging it.
+func _pick_up(unit: Unit) -> void:
+	if _grid.take_unit(unit.cell) != unit:
+		return
+	_dragged_unit = unit
+	unit.lift = 0.0  # drawn right at the cursor while dragged; put_unit restores it on drop
+	# Held by its cell center, where a stripped card centers its sprite, so the unit and
+	# the fading card line up.
+	_drag_grab = Vector2(BattleGrid.CELL_SIZE, BattleGrid.CELL_SIZE) / 2.0
+	unit.z_index = 1  # above other units while dragged
+	_drag_card = Node2D.new()
+	_drag_card.set_script(CARD_SCRIPT)
+	_drag_card.card_id = unit.card_id
+	_drag_card.visible = false
+	_top_layer.add_child(_drag_card)
+	# Start stripped (bare sprite), with the cursor at the card's center.
+	_drag_card.chrome_alpha = 0.0
+	_drag_card.set_chrome_visible(false)
+	_drag_card.drag_offset = _drag_card.scaled_size() / 2.0
 
 # Released over the hand: back to a card. Over a free player cell: moves there.
 # Anywhere else: back to the cell it came from.

@@ -5,10 +5,11 @@ class_name BattleGrid
 const GRID_COLS := 20
 const GRID_ROWS := 10
 const CELL_SIZE := 32
-const GRID_OFFSET := Vector2(30, -30)  # shift from screen center
+const GRID_OFFSET := Vector2(30, -15)  # shift from screen center
 const GRID_LINE := Color(1, 1, 1, 0.5)
 const HIGHLIGHT_FILL := Color(0.2, 0.9, 0.3, 0.3)
 const HIGHLIGHT_LINE := Color(0.2, 0.9, 0.3, 1.0)
+const SELECTED_LINE := Color.WHITE
 const ENEMY_SIDE_LINE := Color(0.9, 0.2, 0.2, 1.0)
 const ENEMY_SIDE_DASH := 4.0
 const NO_CELL := Vector2i(-1, -1)
@@ -66,6 +67,13 @@ var highlight_cell := NO_CELL:
 			highlight_cell = value
 			_redraw_ground()
 
+# Cell of the selected unit, drawn outlined, or NO_CELL for none.
+var selected_cell := NO_CELL:
+	set(value):
+		if selected_cell != value:
+			selected_cell = value
+			_redraw_ground()
+
 # Grid lines on the player side (where units can be placed), shown while dragging.
 # Dotted red outline of the enemy half (placement phase only).
 var show_enemy_side := true:
@@ -120,6 +128,10 @@ func _update_position() -> void:
 func _cell_pos(c: Vector2i) -> Vector2:
 	return -_grid_size() / 2.0 + Vector2(c) * CELL_SIZE
 
+# Grid-local center of a cell on the flat field (where a unit standing on it is centered).
+func cell_center(c: Vector2i) -> Vector2:
+	return _cell_pos(c) + Vector2(CELL_SIZE, CELL_SIZE) / 2.0
+
 # A cell's ground as drawn: its flat square raised by its elevation.
 func _surface_rect(c: Vector2i) -> Rect2:
 	return Rect2(_cell_pos(c) - Vector2(0.0, lift_of(c)), Vector2(CELL_SIZE, CELL_SIZE))
@@ -128,7 +140,7 @@ func _surface_rect(c: Vector2i) -> Rect2:
 func cell_screen_center(c: Vector2i) -> Vector2:
 	return get_global_transform_with_canvas() * _surface_rect(c).get_center()
 
-func _in_bounds(c: Vector2i) -> bool:
+func in_bounds(c: Vector2i) -> bool:
 	return c.x >= 0 and c.y >= 0 and c.x < GRID_COLS and c.y < GRID_ROWS
 
 # Cell whose ground is drawn under a global position, or NO_CELL if none.
@@ -139,9 +151,9 @@ func cell_at(global_pos: Vector2) -> Vector2i:
 	# cell further down wins where it covers the point; the lowest row is drawn last.
 	for dy in range(_max_lift_rows(), 0, -1):
 		var below := c + Vector2i(0, dy)
-		if _in_bounds(below) and local.y >= below.y * CELL_SIZE - lift_of(below):
+		if in_bounds(below) and local.y >= below.y * CELL_SIZE - lift_of(below):
 			return below
-	return c if _in_bounds(c) else NO_CELL
+	return c if in_bounds(c) else NO_CELL
 
 # How many rows up the highest ground can reach over.
 func _max_lift_rows() -> int:
@@ -215,7 +227,7 @@ func _enforce_slopes() -> void:
 				for dy in range(-1, 2):
 					for dx in range(-1, 2):
 						var n := Vector2i(x + dx, y + dy)
-						if (dx != 0 or dy != 0) and _in_bounds(n):
+						if (dx != 0 or dy != 0) and in_bounds(n):
 							lowest = mini(lowest, elevation_at(n))
 				var k := y * GRID_COLS + x
 				if elevation[k] > lowest + 1:
@@ -243,6 +255,25 @@ func place_unit(c: Vector2i, card_id: String, enemy := false) -> void:
 	unit.lift = lift_of(c)
 	_unit_layer.add_child(unit)
 	(enemies if enemy else units)[c] = unit
+
+# Living unit standing (on its cell's raised ground) at a global position, or null. Where
+# raised ground further down covers the spot, units behind it are hidden there, so they
+# don't count. The lowest on screen (drawn on top) wins.
+func unit_at(global_pos: Vector2) -> Unit:
+	var p := to_local(global_pos)
+	var ground_row := cell_at(global_pos).y  # -1 (NO_CELL) above the field: covers nothing
+	var best: Unit = null
+	for n in _unit_layer.get_children():
+		var u := n as Unit
+		if u == null or not u.alive or not u.visible:
+			continue
+		if not Rect2(u.position - Vector2(0.0, u.lift), Vector2(CELL_SIZE, CELL_SIZE)).has_point(p):
+			continue
+		if ground_row > _cell_under(u.center()).y:
+			continue
+		if best == null or u.position.y > best.position.y:
+			best = u
+	return best
 
 # Lifts a player unit off its cell (it stays in the scene) so it can be dragged; null if none.
 func take_unit(c: Vector2i) -> Unit:
@@ -330,6 +361,8 @@ func _draw() -> void:
 			_draw_ridges(self, Transform2D.IDENTITY, Vector2i(x, y), CELL_SIZE)
 	if highlight_cell != NO_CELL:
 		_draw_highlight(self, CELL_SIZE)
+	if selected_cell != NO_CELL:
+		_draw_selected(self, CELL_SIZE)
 
 # A lip: the top strip of each cell in `row` that stands over the lower cell above it,
 # drawn exactly as the ground below it so it only shows where it covers a unit.
@@ -346,6 +379,8 @@ func _draw_lip(lip: Node2D, row: int) -> void:
 			_draw_ridges(lip, xf, c, _lip_height(c))
 	if highlight_cell.y == row and _lip_height(highlight_cell) > 0.0:
 		_draw_highlight(lip, _lip_height(highlight_cell))
+	if selected_cell.y == row and _lip_height(selected_cell) > 0.0:
+		_draw_selected(lip, _lip_height(selected_cell))
 
 # Part of a cell's ground that lies over the cell above's: how much higher it stands than
 # that cell, but never more than the whole surface. None if the cell above is as high, so
@@ -390,6 +425,11 @@ func _draw_highlight(ci: CanvasItem, height: float) -> void:
 	var clip := Rect2(rect.position, Vector2(CELL_SIZE, height))
 	_fill_clipped(ci, rect, clip, HIGHLIGHT_FILL)
 	_outline_clipped(ci, rect, clip, HIGHLIGHT_LINE, 2.0)
+
+# The selected unit's cell outline onto ci, cut to the top `height` px of its ground.
+func _draw_selected(ci: CanvasItem, height: float) -> void:
+	var rect := _surface_rect(selected_cell)
+	_outline_clipped(ci, rect, Rect2(rect.position, Vector2(CELL_SIZE, height)), SELECTED_LINE, 1.0)
 
 # Edge strips (RIDGE_TEXS) just outside the far (top), left and right sides of a cell's
 # ground that sit above the neighbor's. The near (bottom) side already shows as the cliff
@@ -444,7 +484,7 @@ static func _outline_clipped(ci: CanvasItem, rect: Rect2, clip: Rect2, color: Co
 	ci.draw_polyline(points, color, width)
 
 func _level_or_flat(c: Vector2i) -> int:
-	return elevation_at(c) if _in_bounds(c) else 0
+	return elevation_at(c) if in_bounds(c) else 0
 
 # Dotted red outline around the right half, where units can't be placed. The top edge
 # follows the raised ground of the top row, stepping where its height changes.
