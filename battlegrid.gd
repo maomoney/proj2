@@ -12,6 +12,23 @@ const HIGHLIGHT_LINE := Color(0.2, 0.9, 0.3, 1.0)
 const ENEMY_SIDE_LINE := Color(0.9, 0.2, 0.2, 1.0)
 const ENEMY_SIDE_DASH := 4.0
 const NO_CELL := Vector2i(-1, -1)
+# Terrain height: each cell is 0..MAX_ELEVATION, within 1 of all 8 neighbors, and drawn
+# ELEVATION_STEP px higher per level, with a cliff face showing below its south edge.
+const MAX_ELEVATION := 3
+const ELEVATION_STEP := 12
+const CLIFF_COLOR := Color("8f563b")
+const CLIFF_SHADE := Color("663931")
+# Edge strips along the far, left and right sides of raised ground, where it drops to a lower
+# neighbor, just outside the ground (inner side on its edge). Each is drawn as a left edge
+# (inner side at x = 0, CELL_SIZE tall), stretched along the cell's side; mirrored for right
+# edges and transposed (outer side up) for far edges.
+const RIDGE_TEXS: Array[Texture2D] = [
+	preload("res://assets/map/cliffedge.png")
+]
+
+# Random terrain: this many hills (min, max), each this many cells across in radius (min, max).
+const HILL_COUNT := Vector2i(7, 10)
+const HILL_RADIUS := Vector2(1.5, 4.5)
 const ENEMIES := preload("res://enemies.gd")
 const ZOOM_MIN := 1.0 / 3.0
 const ZOOM_MAX := 2.0
@@ -29,9 +46,17 @@ const GRASS_TEXS: Array[Texture2D] = [
 	preload("res://assets/map/grass32p6.png"),
 ]
 
+
 var units: Dictionary = {}  # Vector2i -> Unit (player)
 var enemies: Dictionary = {}  # Vector2i -> Unit (enemy)
+# Elevation per cell, row-major (index y * GRID_COLS + x).
+var elevation: Array[int] = []
 var _unit_layer := Node2D.new()
+# One per row (but the top one), in _unit_layer: redraws the strip of each raised cell's
+# ground that reaches up over the row above, y-sorted so it covers units standing there.
+var _lips: Array[Node2D] = []
+# Drawn above the units: the enemy-side box (raised ground would otherwise hide parts of it).
+var _overlay := Node2D.new()
 var _pan := Vector2.ZERO
 var _panning := false
 # Cell drawn as the drop target, or NO_CELL for none.
@@ -39,7 +64,7 @@ var highlight_cell := NO_CELL:
 	set(value):
 		if highlight_cell != value:
 			highlight_cell = value
-			queue_redraw()
+			_redraw_ground()
 
 # Grid lines on the player side (where units can be placed), shown while dragging.
 # Dotted red outline of the enemy half (placement phase only).
@@ -47,13 +72,16 @@ var show_enemy_side := true:
 	set(value):
 		if show_enemy_side != value:
 			show_enemy_side = value
-			queue_redraw()
+			_overlay.queue_redraw()
 
 var show_lines := false:
 	set(value):
 		if show_lines != value:
 			show_lines = value
-			queue_redraw()
+			_redraw_ground()
+
+func _init() -> void:
+	elevation.resize(GRID_COLS * GRID_ROWS)  # all 0 (flat)
 
 func _ready() -> void:
 	# Units overhang neighboring cells, so lower rows draw on top. They live in their own
@@ -61,6 +89,16 @@ func _ready() -> void:
 	# which would hide units above the center under the grid's ground drawing.
 	_unit_layer.y_sort_enabled = true
 	add_child(_unit_layer)
+	for row in range(1, GRID_ROWS):
+		var lip := Node2D.new()
+		# Sorts after units whose center is in the row above, before those in this row
+		# (a unit's position is its cell's top-left, half a cell above its center).
+		lip.position.y = _cell_pos(Vector2i(0, row)).y - CELL_SIZE / 2.0
+		lip.draw.connect(_draw_lip.bind(lip, row))
+		_unit_layer.add_child(lip)
+		_lips.append(lip)
+	_overlay.draw.connect(_draw_overlay)
+	add_child(_overlay)
 	scale = Vector2(ZOOM_INITIAL, ZOOM_INITIAL)
 	get_viewport().size_changed.connect(_update_position)
 	_update_position()
@@ -82,17 +120,99 @@ func _update_position() -> void:
 func _cell_pos(c: Vector2i) -> Vector2:
 	return -_grid_size() / 2.0 + Vector2(c) * CELL_SIZE
 
-# Screen-space center of a cell, following pan and zoom.
-func cell_screen_center(c: Vector2i) -> Vector2:
-	return get_global_transform_with_canvas() * (_cell_pos(c) + Vector2(CELL_SIZE, CELL_SIZE) / 2.0)
+# A cell's ground as drawn: its flat square raised by its elevation.
+func _surface_rect(c: Vector2i) -> Rect2:
+	return Rect2(_cell_pos(c) - Vector2(0.0, lift_of(c)), Vector2(CELL_SIZE, CELL_SIZE))
 
-# Cell under a global position, or NO_CELL if outside the grid.
+# Screen-space center of a cell's (raised) ground, following pan and zoom.
+func cell_screen_center(c: Vector2i) -> Vector2:
+	return get_global_transform_with_canvas() * _surface_rect(c).get_center()
+
+func _in_bounds(c: Vector2i) -> bool:
+	return c.x >= 0 and c.y >= 0 and c.x < GRID_COLS and c.y < GRID_ROWS
+
+# Cell whose ground is drawn under a global position, or NO_CELL if none.
 func cell_at(global_pos: Vector2) -> Vector2i:
 	var local := (global_pos - global_position) / scale.x + _grid_size() / 2.0
 	var c := Vector2i((local / CELL_SIZE).floor())
-	if c.x < 0 or c.y < 0 or c.x >= GRID_COLS or c.y >= GRID_ROWS:
-		return NO_CELL
-	return c
+	# Raised ground reaches up over the rows above it, and is drawn on top of them, so a
+	# cell further down wins where it covers the point; the lowest row is drawn last.
+	for dy in range(_max_lift_rows(), 0, -1):
+		var below := c + Vector2i(0, dy)
+		if _in_bounds(below) and local.y >= below.y * CELL_SIZE - lift_of(below):
+			return below
+	return c if _in_bounds(c) else NO_CELL
+
+# How many rows up the highest ground can reach over.
+func _max_lift_rows() -> int:
+	return ceili(float(MAX_ELEVATION * ELEVATION_STEP) / CELL_SIZE)
+
+func elevation_at(c: Vector2i) -> int:
+	return elevation[c.y * GRID_COLS + c.x]
+
+# How far a cell's ground, and a unit standing on it, is drawn above the flat field.
+func lift_of(c: Vector2i) -> float:
+	return float(elevation_at(c) * ELEVATION_STEP)
+
+# Lift of the ground under a grid-local point of the flat field (e.g. a unit's center).
+func lift_at(p: Vector2) -> float:
+	var c := Vector2i(((p + _grid_size() / 2.0) / CELL_SIZE).floor())
+	return lift_of(c.clamp(Vector2i.ZERO, Vector2i(GRID_COLS - 1, GRID_ROWS - 1)))
+
+# Loads saved elevation (row-major). Data of the wrong size leaves the field flat.
+func set_elevation(data: Array) -> void:
+	if data.size() == elevation.size():
+		elevation.assign(data)
+	_elevation_changed()
+
+# Random rolling terrain: a few round hills, 2 high in the middle and 1 around it.
+func generate_elevation() -> void:
+	elevation.fill(0)
+	for i in randi_range(HILL_COUNT.x, HILL_COUNT.y):
+		var center := Vector2(randf() * GRID_COLS, randf() * GRID_ROWS)
+		var radius := randf_range(HILL_RADIUS.x, HILL_RADIUS.y)
+		for y in GRID_ROWS:
+			for x in GRID_COLS:
+				var d := (Vector2(x, y) + Vector2(0.5, 0.5)).distance_to(center)
+				if d < radius:
+					var k := y * GRID_COLS + x
+					elevation[k] = maxi(elevation[k], ceili(MAX_ELEVATION * (1.0 - d / radius)))
+	_elevation_changed()
+
+func _elevation_changed() -> void:
+	_enforce_slopes()
+	for c in units:
+		units[c].lift = lift_of(c)
+	for c in enemies:
+		enemies[c].lift = lift_of(c)
+	_redraw_ground()
+	_overlay.queue_redraw()
+
+func _redraw_ground() -> void:
+	queue_redraw()
+	for lip in _lips:
+		lip.queue_redraw()
+
+# Clamps to 0..MAX_ELEVATION, then lowers cells until each is within 1 level of all 8
+# neighbors. Only ever lowering, so it always settles.
+func _enforce_slopes() -> void:
+	for k in elevation.size():
+		elevation[k] = clampi(elevation[k], 0, MAX_ELEVATION)
+	var changed := true
+	while changed:
+		changed = false
+		for y in GRID_ROWS:
+			for x in GRID_COLS:
+				var lowest := MAX_ELEVATION
+				for dy in range(-1, 2):
+					for dx in range(-1, 2):
+						var n := Vector2i(x + dx, y + dy)
+						if (dx != 0 or dy != 0) and _in_bounds(n):
+							lowest = mini(lowest, elevation_at(n))
+				var k := y * GRID_COLS + x
+				if elevation[k] > lowest + 1:
+					elevation[k] = lowest + 1
+					changed = true
 
 # Player units may only be placed on the left half of the field.
 func is_player_side(c: Vector2i) -> bool:
@@ -112,6 +232,7 @@ func place_unit(c: Vector2i, card_id: String, enemy := false) -> void:
 	if enemy:
 		unit.material = ENEMIES.palette_material()
 	unit.position = _cell_pos(c)
+	unit.lift = lift_of(c)
 	_unit_layer.add_child(unit)
 	(enemies if enemy else units)[c] = unit
 
@@ -125,6 +246,7 @@ func take_unit(c: Vector2i) -> Unit:
 func put_unit(unit: Unit, c: Vector2i) -> void:
 	unit.cell = c
 	unit.position = _cell_pos(c)
+	unit.lift = lift_of(c)
 	units[c] = unit
 
 func load_units(data: Array, enemy := false) -> void:
@@ -188,24 +310,143 @@ func _grass_for(c: Vector2i) -> Texture2D:
 	return GRASS_TEXS[hash(c) % GRASS_TEXS.size()]
 
 func _draw() -> void:
-	var cell := Vector2(CELL_SIZE, CELL_SIZE)
+	# Row by row, top to bottom: raised ground overlaps the row above it, and a lower row's
+	# ground stops short of the row above's cliff face, leaving it visible.
+	for y in GRID_ROWS:
+		for x in GRID_COLS:
+			var c := Vector2i(x, y)
+			_draw_cliff(c)
+			_draw_surface(self, Transform2D.IDENTITY, c, CELL_SIZE)
+		# After the whole row's ground: edge strips reach into the neighbors' cells.
+		for x in GRID_COLS:
+			_draw_ridges(self, Transform2D.IDENTITY, Vector2i(x, y), CELL_SIZE)
+	if highlight_cell != NO_CELL:
+		_draw_highlight(self, CELL_SIZE)
+
+# A lip: the top strip of each cell in `row` that stands over the lower cell above it,
+# drawn exactly as the ground below it so it only shows where it covers a unit.
+func _draw_lip(lip: Node2D, row: int) -> void:
+	var xf := Transform2D(0.0, -lip.position)  # draw in grid coordinates
+	lip.draw_set_transform_matrix(xf)
 	for x in GRID_COLS:
-		for y in GRID_ROWS:
-			var rect := Rect2(_cell_pos(Vector2i(x, y)), cell)
-			draw_texture_rect(_grass_for(Vector2i(x, y)), rect, false)
-			if show_lines and is_player_side(Vector2i(x, y)):
-				draw_rect(rect, GRID_LINE, false, 1.0)
+		var c := Vector2i(x, row)
+		if _lip_height(c) > 0.0:
+			_draw_surface(lip, xf, c, _lip_height(c))
+	for x in GRID_COLS:
+		var c := Vector2i(x, row)
+		if _lip_height(c) > 0.0:
+			_draw_ridges(lip, xf, c, _lip_height(c))
+	if highlight_cell.y == row and _lip_height(highlight_cell) > 0.0:
+		_draw_highlight(lip, _lip_height(highlight_cell))
+
+# Part of a cell's ground that lies over the cell above's: how much higher it stands than
+# that cell, but never more than the whole surface. None if the cell above is as high, so
+# a unit standing there isn't covered.
+func _lip_height(c: Vector2i) -> float:
+	return clampf(lift_of(c) - lift_of(c + Vector2i.UP), 0.0, CELL_SIZE)
+
+func _draw_overlay() -> void:
 	if show_enemy_side:
 		_draw_enemy_side_box()
-	if highlight_cell != NO_CELL:
-		var rect := Rect2(_cell_pos(highlight_cell), cell)
-		draw_rect(rect, HIGHLIGHT_FILL)
-		draw_rect(rect, HIGHLIGHT_LINE, false, 2.0)
 
-# Dotted red outline around the right half, where units can't be placed.
+# Earth face below a raised cell's ground, down to the flat field, with a dark line at
+# the foot of each level.
+func _draw_cliff(c: Vector2i) -> void:
+	var levels := elevation_at(c)
+	if levels == 0:
+		return
+	var surface := _surface_rect(c)
+	draw_rect(Rect2(surface.position.x, surface.end.y, CELL_SIZE, levels * ELEVATION_STEP), CLIFF_COLOR)
+	for i in levels:
+		var y := surface.end.y + (i + 1) * ELEVATION_STEP - 1
+		draw_rect(Rect2(surface.position.x, y, CELL_SIZE, 1), CLIFF_SHADE)
+
+# A cell's ground onto ci: grass and grid lines, cut to its top `height` px. Its edge
+# strips are drawn separately (_draw_ridges), once the neighbors' ground is down.
+func _draw_surface(ci: CanvasItem, xf: Transform2D, c: Vector2i, height: float) -> void:
+	var rect := _surface_rect(c)
+	var clip := Rect2(rect.position, Vector2(CELL_SIZE, height))
+	var tex := _grass_for(c)
+	var src := Rect2(0.0, 0.0, tex.get_width(), tex.get_height() * height / CELL_SIZE)
+	ci.draw_texture_rect_region(tex, clip, src)
+	if show_lines and is_player_side(c):
+		_outline_clipped(ci, rect, clip, GRID_LINE, 1.0)
+
+# The drop highlight onto ci, cut to the top `height` px of its cell's ground.
+func _draw_highlight(ci: CanvasItem, height: float) -> void:
+	var rect := _surface_rect(highlight_cell)
+	var clip := Rect2(rect.position, Vector2(CELL_SIZE, height))
+	_fill_clipped(ci, rect, clip, HIGHLIGHT_FILL)
+	_outline_clipped(ci, rect, clip, HIGHLIGHT_LINE, 2.0)
+
+# Edge strips (RIDGE_TEXS) just outside the far (top), left and right sides of a cell's
+# ground that sit above the neighbor's. The near (bottom) side already shows as the cliff
+# face. Beyond the field counts as flat, so raised ground at the border gets edges too. Side
+# strips are cut to the top `height` px of the ground (see _draw_surface); the far strip lies
+# above the ground, so it's always whole.
+# xf: ci's transform to grid coordinates (the strips set their own and restore it).
+func _draw_ridges(ci: CanvasItem, xf: Transform2D, c: Vector2i, height: float) -> void:
+	var level := elevation_at(c)
+	if level == 0:
+		return
+	var surface := _surface_rect(c)
+	var top_left := surface.position
+	if _level_or_flat(c + Vector2i.UP) < level:
+		# Transposed: the strip's width runs down the screen, its length to the right.
+		var t := Transform2D(Vector2(0.0, 1.0), Vector2(1.0, 0.0), top_left)
+		_draw_ridge(ci, xf * t, _ridge_for(c, 0), INF)
+	if _level_or_flat(c + Vector2i.LEFT) < level:
+		var t := Transform2D(Vector2(1.0, 0.0), Vector2(0.0, 1.0), top_left)
+		_draw_ridge(ci, xf * t, _ridge_for(c, 1), height)
+	if _level_or_flat(c + Vector2i.RIGHT) < level:
+		var t := Transform2D(Vector2(-1.0, 0.0), Vector2(0.0, 1.0), Vector2(surface.end.x, top_left.y))
+		_draw_ridge(ci, xf * t, _ridge_for(c, 2), height)
+	ci.draw_set_transform_matrix(xf)
+
+# One edge strip in its own frame (inner side on x = 0, outer side toward -x, running
+# CELL_SIZE down y), at 1:1 across and stretched along. max_y cuts it short, in that frame.
+static func _draw_ridge(ci: CanvasItem, t: Transform2D, tex: Texture2D, max_y: float) -> void:
+	var size := Vector2(tex.get_width(), minf(CELL_SIZE, max_y))
+	var src := Rect2(0.0, 0.0, size.x, tex.get_height() * size.y / CELL_SIZE)
+	ci.draw_set_transform_matrix(t)
+	ci.draw_texture_rect_region(tex, Rect2(Vector2(-size.x, 0.0), size), src)
+
+# Fixed per cell and side (0 far, 1 left, 2 right), like the grass.
+func _ridge_for(c: Vector2i, side: int) -> Texture2D:
+	return RIDGE_TEXS[hash(Vector3i(c.x, c.y, side)) % RIDGE_TEXS.size()]
+
+static func _fill_clipped(ci: CanvasItem, rect: Rect2, clip: Rect2, color: Color) -> void:
+	var r := rect.intersection(clip)
+	if r.has_area():
+		ci.draw_rect(r, color)
+
+# Outline of rect, open at the bottom if clip cuts it short (clip shares rect's top).
+static func _outline_clipped(ci: CanvasItem, rect: Rect2, clip: Rect2, color: Color, width: float) -> void:
+	var bottom := minf(rect.end.y, clip.end.y)
+	var points := PackedVector2Array([
+		Vector2(rect.position.x, bottom), rect.position,
+		Vector2(rect.end.x, rect.position.y), Vector2(rect.end.x, bottom),
+	])
+	if bottom >= rect.end.y:
+		points.append(points[0])
+	ci.draw_polyline(points, color, width)
+
+func _level_or_flat(c: Vector2i) -> int:
+	return elevation_at(c) if _in_bounds(c) else 0
+
+# Dotted red outline around the right half, where units can't be placed. The top edge
+# follows the raised ground of the top row, stepping where its height changes.
 func _draw_enemy_side_box() -> void:
-	var top_left := _cell_pos(Vector2i(GRID_COLS / 2, 0))
-	var bottom_right := _grid_size() / 2.0
-	var corners := [top_left, Vector2(bottom_right.x, top_left.y), bottom_right, Vector2(top_left.x, bottom_right.y)]
-	for i in corners.size():
-		draw_dashed_line(corners[i], corners[(i + 1) % corners.size()], ENEMY_SIDE_LINE, 1.0, ENEMY_SIDE_DASH)
+	var left := _cell_pos(Vector2i(GRID_COLS / 2, 0)).x
+	var right := _grid_size().x / 2.0
+	var bottom := _grid_size().y / 2.0
+	var points: Array[Vector2] = [Vector2(left, bottom)]
+	for x in range(GRID_COLS / 2, GRID_COLS):
+		var top := _surface_rect(Vector2i(x, 0))
+		points.append(top.position)
+		points.append(Vector2(top.end.x, top.position.y))
+	points.append(Vector2(right, bottom))
+	points.append(points[0])
+	for i in points.size() - 1:
+		if points[i] != points[i + 1]:
+			_overlay.draw_dashed_line(points[i], points[i + 1], ENEMY_SIDE_LINE, 1.0, ENEMY_SIDE_DASH)

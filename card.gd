@@ -59,7 +59,7 @@ var strip_sprite_screen_size := 0.0:
 			queue_redraw()
 # Alternative to strip_sprite_screen_size: on-screen px per sprite px while the chrome is hidden
 # (> 0 enables). The frame keeps its own size and proportions, and the center of its top
-# square sits on the cursor, matching how a placed Unit sits in its cell.
+# square sits Unit.RISE sprite px above the cursor, matching how a placed Unit sits in its cell.
 var strip_sprite_screen_scale := 0.0:
 	set(value):
 		if strip_sprite_screen_scale != value:
@@ -271,7 +271,7 @@ func _draw() -> void:
 			if strip_sprite_screen_scale > 0.0:
 				var px := strip_sprite_screen_scale / (global_scale.x * _k())
 				strip_size = Vector2(_sprite_frame_size) * px
-				strip_anchor = Vector2(strip_size.x, strip_size.x) / 2.0
+				strip_anchor = Vector2(strip_size.x, strip_size.x) / 2.0 + Vector2(0.0, Unit.RISE * px)
 			elif strip_sprite_screen_size > 0.0:
 				var s := strip_sprite_screen_size / (global_scale.x * _k())
 				strip_size = Vector2(s, s)

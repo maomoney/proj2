@@ -23,6 +23,8 @@ const MIRRORED_ROWS := [ROW_IDLE_RIGHT, ROW_ATTACK_RIGHT, ROW_MOVE_RIGHT, ROW_DE
 # Cycle length (in frames) used for timing, e.g. attacks, when a sheet has one frame per row.
 const FALLBACK_CYCLE_FRAMES := 6
 const DEATH_FADE_T := 0.5
+# Every unit is drawn this many px above its cell (on top of any lift from elevation).
+const RISE := 8.0
 # Health bar shown during combat, centered this far above the unit's center.
 const HEALTH_BAR_SIZE := Vector2(14.0, 2.0)
 const HEALTH_BAR_RISE := 20.0
@@ -34,6 +36,15 @@ var cell_size := 32.0
 # Cell the unit was placed on; unchanged while it moves around in combat.
 var cell := Vector2i.ZERO
 var enemy := false
+# Height of the ground the unit stands on: it's drawn this many px above its position.
+# Visual only; position (and so combat, y-sorting and picking) stays on the flat field.
+var lift := 0.0:
+	set(value):
+		if lift != value:
+			lift = value
+			queue_redraw()
+			if _health_bar != null:
+				_health_bar.position.y = -(lift + RISE)
 # Shows the health bar (set by Battle during combat; hidden once the unit dies).
 var show_health := false:
 	set(value):
@@ -87,6 +98,7 @@ var _health_bar: Node2D = null
 func _ready() -> void:
 	_health_bar = Node2D.new()
 	_health_bar.z_index = 1
+	_health_bar.position.y = -(lift + RISE)
 	_health_bar.draw.connect(_draw_health_bar)
 	add_child(_health_bar)
 	_load_data()
@@ -207,8 +219,7 @@ func _process(delta: float) -> void:
 	queue_redraw()
 
 # Drawn 1:1 (no resizing). The center of the frame's top square, e.g. (32, 32) in a
-# 64x80 frame, sits on the cell's center: a 64x80 frame overhangs 16 px left, right and
-# top, and 32 px below.
+# 64x80 frame, sits RISE (+ lift) px above the cell's center.
 func _draw() -> void:
 	if _tex == null:
 		return
@@ -216,7 +227,7 @@ func _draw() -> void:
 	var src := Rect2(frame * _frame_size.x, _row * _frame_size.y, _frame_size.x, _frame_size.y)
 	var size := Vector2(_frame_size)
 	var anchor := Vector2(size.x / 2.0, size.x / 2.0)
-	var pos := Vector2(cell_size, cell_size) / 2.0 - anchor
+	var pos := Vector2(cell_size, cell_size) / 2.0 - anchor - Vector2(0.0, lift + RISE)
 	if flip_h:
 		draw_set_transform(Vector2(cell_size, 0.0), 0.0, Vector2(-1.0, 1.0))
 	draw_texture_rect_region(_tex, Rect2(pos, size), src)

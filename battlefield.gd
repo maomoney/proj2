@@ -30,8 +30,14 @@ func _ready() -> void:
 	_hand.drop_handler = _on_card_dropped
 	_hand.hand_cards.assign(GameState.hand_cards)
 	_hand.spawn()
+	# Terrain and enemies are generated once per battle (each turn); a saved battle keeps them.
+	var cells := BattleGrid.GRID_COLS * BattleGrid.GRID_ROWS
+	if GameState.battle_enemies.is_empty() or GameState.battle_elevation.size() != cells:
+		_grid.generate_elevation()
+		GameState.battle_elevation = _grid.elevation.duplicate()
+	else:
+		_grid.set_elevation(GameState.battle_elevation)
 	_grid.load_units(GameState.battle_units)
-	# Enemies spawn once per battle; a saved battle keeps its enemies where they were.
 	if GameState.battle_enemies.is_empty():
 		_grid.spawn_enemies(ENEMIES.get_enemies(GameState.turn))
 		GameState.battle_enemies = _grid.units_to_state(true)
@@ -78,6 +84,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		if unit == null:
 			return
 		_dragged_unit = unit
+		unit.lift = 0.0  # drawn right at the cursor while dragged; put_unit restores it on drop
 		# Held by its cell center, where a stripped card centers its sprite, so the unit and
 		# the fading card line up.
 		_drag_grab = Vector2(BattleGrid.CELL_SIZE, BattleGrid.CELL_SIZE) / 2.0
@@ -193,5 +200,6 @@ func _on_battle_finished(victory: bool, player_left: int, enemy_left: int) -> vo
 func _on_return_to_shop_pressed() -> void:
 	GameState.turn += 1
 	GameState.battle_enemies.clear()
+	GameState.battle_elevation.clear()
 	GameState.input_blocked = false
 	get_tree().change_scene_to_file("res://shop.tscn")

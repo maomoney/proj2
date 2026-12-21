@@ -19,6 +19,9 @@ var tiles: Array = []
 var battle_units: Array = []
 # Enemy units on the battlefield, same shape; spawned on entering, cleared on returning to the shop.
 var battle_enemies: Array = []
+# Battlefield terrain height per cell (0-2), row-major (index y * cols + x). Generated with
+# the enemies, so it's fresh each turn; empty means not generated yet.
+var battle_elevation: Array[int] = []
 # Explored grid cells: [{"x": int, "y": int}]; empty means a fresh map (center revealed).
 var explored: Array = []
 const SAVE_PATH := "user://save.json"
@@ -35,6 +38,7 @@ func save_game(p_cards: Array, p_hand_cards: Array[String], p_gold: int, p_scien
 		"explored":         explored,
 		"battle_units":     battle_units,
 		"battle_enemies":   battle_enemies,
+		"battle_elevation": battle_elevation,
 		"turn":             turn,
 	}
 	for card in p_cards:
@@ -59,6 +63,9 @@ func load_game() -> Dictionary:
 	battle_enemies = []
 	for u in raw.get("battle_enemies", []):
 		battle_enemies.append({"x": int(u["x"]), "y": int(u["y"]), "card_id": str(u["card_id"])})
+	battle_elevation.clear()
+	for e in raw.get("battle_elevation", []):
+		battle_elevation.append(int(e))
 	battle_units = []
 	for u in raw.get("battle_units", []):
 		battle_units.append({"x": int(u["x"]), "y": int(u["y"]), "card_id": str(u["card_id"])})

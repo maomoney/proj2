@@ -23,6 +23,8 @@ const BLOCKED_REPATH_T := 0.1   # sooner refresh after bumping into a unit
 const TARGET_SWITCH_MARGIN := 6.0
 const END_DELAY := 1.0          # let the last death animation play before reporting
 const EPS := 0.01
+# px/s a unit rises or drops to the height of the ground under it (one level in 1/6 s).
+const CLIMB_SPEED := 48.0
 const DIRS: Array[Vector2i] = [Vector2i.RIGHT, Vector2i.LEFT, Vector2i.DOWN, Vector2i.UP]
 
 class Fighter:
@@ -37,6 +39,7 @@ class Fighter:
 		return unit.center()
 
 var _fighters: Array[Fighter] = []  # living units only
+var _grid: BattleGrid = null
 var _origin := Vector2.ZERO  # grid-local position of nav node (0, 0): the grid's top-left
 # Usable node range: nodes whose body would fit fully inside the field.
 var _nav_min := Vector2i.ZERO
@@ -44,6 +47,7 @@ var _nav_max := Vector2i.ZERO
 var _done := false
 
 func start(grid: BattleGrid, players: Array, enemies: Array) -> void:
+	_grid = grid
 	var rect := grid.local_rect()
 	_origin = rect.position
 	var lo := Vector2(COLLISION_RADIUS, COLLISION_RADIUS)
@@ -72,6 +76,9 @@ func _add(u: Unit, enemy: bool) -> void:
 	_fighters.append(f)
 
 func _process(delta: float) -> void:
+	# Elevation is cosmetic: units walk the flat field and are just drawn at the ground's height.
+	for f in _fighters:
+		f.unit.lift = move_toward(f.unit.lift, _grid.lift_at(f.center()), CLIMB_SPEED * delta)
 	if _done:
 		return
 	for f in _fighters.duplicate():
