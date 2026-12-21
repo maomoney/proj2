@@ -4,6 +4,8 @@ class_name BattleGrid
 # Fixed battlefield: every cell is open ground (no exploration).
 const GRID_COLS := 20
 const GRID_ROWS := 10
+# Columns on each side: the left half is the player's, the right half the enemies'.
+const HALF_COLS := GRID_COLS >> 1
 const CELL_SIZE := 32
 const GRID_OFFSET := Vector2(30, -15)  # shift from screen center
 const GRID_LINE := Color(1, 1, 1, 0.5)
@@ -244,7 +246,7 @@ func _enforce_slopes() -> void:
 
 # Player units may only be placed on the left half of the field.
 func is_player_side(c: Vector2i) -> bool:
-	return c.x < GRID_COLS / 2
+	return c.x < HALF_COLS
 
 # True if a player or enemy unit occupies the cell.
 func has_unit(c: Vector2i) -> bool:
@@ -311,7 +313,7 @@ func units_to_state(enemy := false) -> Array:
 # Stops early if the right half fills up.
 func spawn_enemies(counts: Dictionary) -> void:
 	var free: Array[Vector2i] = []
-	for x in range(GRID_COLS / 2, GRID_COLS):
+	for x in range(HALF_COLS, GRID_COLS):
 		for y in GRID_ROWS:
 			if not has_unit(Vector2i(x, y)):
 				free.append(Vector2i(x, y))
@@ -363,7 +365,7 @@ func _draw() -> void:
 		for x in GRID_COLS:
 			var c := Vector2i(x, y)
 			_draw_cliff(self, c)
-			_draw_surface(self, Transform2D.IDENTITY, c, CELL_SIZE)
+			_draw_surface(self, c, CELL_SIZE)
 		# After the whole row's ground: edge strips reach into the neighbors' cells.
 		for x in GRID_COLS:
 			_draw_ridges(self, Transform2D.IDENTITY, Vector2i(x, y), CELL_SIZE)
@@ -386,7 +388,7 @@ func _draw_lip(lip: Node2D, row: int) -> void:
 		var c := Vector2i(x, row)
 		if _has_lip(c):
 			_draw_cliff(lip, c, _cliff_shown(c))
-			_draw_surface(lip, xf, c, CELL_SIZE)
+			_draw_surface(lip, c, CELL_SIZE)
 	for x in GRID_COLS:
 		var c := Vector2i(x, row)
 		if _has_lip(c):
@@ -437,7 +439,7 @@ func _draw_cliff(ci: CanvasItem, c: Vector2i, max_h := INF) -> void:
 
 # A cell's ground onto ci: grass and grid lines, cut to its top `height` px. Its edge
 # strips are drawn separately (_draw_ridges), once the neighbors' ground is down.
-func _draw_surface(ci: CanvasItem, xf: Transform2D, c: Vector2i, height: float) -> void:
+func _draw_surface(ci: CanvasItem, c: Vector2i, height: float) -> void:
 	var rect := _surface_rect(c)
 	var clip := Rect2(rect.position, Vector2(CELL_SIZE, height))
 	var tex := _grass_for(c)
@@ -517,11 +519,11 @@ func _level_or_flat(c: Vector2i) -> int:
 # Dotted red outline around the right half, where units can't be placed. The top edge
 # follows the raised ground of the top row, stepping where its height changes.
 func _draw_enemy_side_box() -> void:
-	var left := _cell_pos(Vector2i(GRID_COLS / 2, 0)).x
+	var left := _cell_pos(Vector2i(HALF_COLS, 0)).x
 	var right := _grid_size().x / 2.0
 	var bottom := _grid_size().y / 2.0
 	var points: Array[Vector2] = [Vector2(left, bottom)]
-	for x in range(GRID_COLS / 2, GRID_COLS):
+	for x in range(HALF_COLS, GRID_COLS):
 		var top := _surface_rect(Vector2i(x, 0))
 		points.append(top.position)
 		points.append(Vector2(top.end.x, top.position.y))

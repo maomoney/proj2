@@ -210,9 +210,9 @@ func _goal_cells(f: Fighter, target: Fighter) -> Dictionary:
 				goals[c] = true
 	return goals
 
-# Shortest 4-directional cell path from start to any goal, start included; empty if none.
+# Shortest 4-directional cell path from from_cell to any goal, from_cell included; empty if none.
 # Among equally short paths, prefers ones that keep going in `heading` (fewer turns).
-func _bfs(start: Vector2i, goals: Dictionary, blocked: Dictionary, heading: Vector2i) -> Array[Vector2i]:
+func _bfs(from_cell: Vector2i, goals: Dictionary, blocked: Dictionary, heading: Vector2i) -> Array[Vector2i]:
 	var out: Array[Vector2i] = []
 	if goals.is_empty():
 		return out
@@ -220,17 +220,17 @@ func _bfs(start: Vector2i, goals: Dictionary, blocked: Dictionary, heading: Vect
 	for d in DIRS:
 		if d != heading:
 			dirs.append(d)
-	var prev := {start: start}
-	var queue: Array[Vector2i] = [start]
+	var prev := {from_cell: from_cell}
+	var queue: Array[Vector2i] = [from_cell]
 	var head := 0
 	while head < queue.size():
 		var n := queue[head]
 		head += 1
 		if goals.has(n):
-			while n != start:
+			while n != from_cell:
 				out.push_front(n)
 				n = prev[n]
-			out.push_front(start)
+			out.push_front(from_cell)
 			return out
 		for d in dirs:
 			var m := n + d

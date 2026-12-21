@@ -6,7 +6,7 @@ class_name UnitPanel
 # and their names. Lives on a CanvasLayer, so it doesn't follow the battlefield's zoom or
 # pan. Hidden while `units` is empty.
 
-const PANEL_SIZE := Vector2(80, 200)
+const PANEL_SIZE := Vector2(100, 200)
 const MARGIN_LEFT := 10.0
 const BG_COLOR := Color("d2b48c")  # tan
 const BORDER_COLOR := Color.BLACK
@@ -22,6 +22,7 @@ const LINE_H := 12.0
 const ICON_SIZE := Vector2(8, 8)
 const ICON_X := 10.0
 const VALUE_X := 22.0
+const HP_ICON_GAP := 2.0       # between the hp icon and the hp value in the list
 const ELEVATION_ICON_COLOR := BattleGrid.CLIFF_COLOR
 const STAT_ICONS: Dictionary = preload("res://card.gd").STAT_ICONS
 const ENEMIES := preload("res://enemies.gd")
@@ -141,10 +142,19 @@ func _draw_list() -> void:
 		if is_instance_valid(u):
 			var data: Dictionary = CardData.UNITS.get(u.card_id, {})
 			_line(str(data.get("name", u.card_id)), y)
-			draw_string(FONT, Vector2(0.0, y), _hp_str(u), HORIZONTAL_ALIGNMENT_RIGHT, size.x - LIST_X, FONT_SIZE, TEXT_COLOR)
+			_draw_hp_right(u, y)
 		y += LINE_H
 	if shown < units.size():
 		_line("+%d more" % (units.size() - shown), y)
+
+# Hp icon then "hp/max", right-aligned to the list's right margin.
+func _draw_hp_right(u: Unit, baseline: float) -> void:
+	var s := _hp_str(u)
+	var right := size.x - LIST_X
+	var w := FONT.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, FONT_SIZE).x
+	draw_string(FONT, Vector2(right - w, baseline), s, HORIZONTAL_ALIGNMENT_LEFT, -1, FONT_SIZE, TEXT_COLOR)
+	var icon_pos := Vector2(roundf(right - w - HP_ICON_GAP - ICON_SIZE.x), baseline - ICON_SIZE.y)
+	draw_texture_rect(STAT_ICONS["hp"], Rect2(icon_pos, ICON_SIZE), false)
 
 # Current hp (rounded up, so a unit that's still alive never shows 0) / max hp.
 static func _hp_str(u: Unit) -> String:
