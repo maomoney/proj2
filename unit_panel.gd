@@ -1,9 +1,10 @@
 extends Control
 class_name UnitPanel
 
-# Stats of one unit, pinned to the left edge of the screen: name, idle sprite, combat stats
-# and the elevation of the cell it stands on. Lives on a CanvasLayer, so it doesn't follow
-# the battlefield's zoom or pan. Hidden while `unit` is null.
+# Selected units, pinned to the left edge of the screen. For one unit: its name, idle
+# sprite, combat stats and the elevation of the cell it stands on. For several: how many,
+# and their names. Lives on a CanvasLayer, so it doesn't follow the battlefield's zoom or
+# pan. Hidden while `units` is empty.
 
 const PANEL_SIZE := Vector2(80, 200)
 const MARGIN_LEFT := 10.0
@@ -15,6 +16,8 @@ const FONT_SIZE := 16
 const NAME_Y := 13.0            # baseline of the unit's name
 const SPRITE_TOP := 16.0        # top of the sprite frame (drawn 1:1, centered across)
 const STATS_Y := 100.0          # top of the first stat line
+const LIST_Y := 28.0            # baseline of the first name in the multi-unit list
+const LIST_X := 8.0
 const LINE_H := 12.0
 const ICON_SIZE := Vector2(8, 8)
 const ICON_X := 10.0
@@ -25,14 +28,18 @@ const ENEMIES := preload("res://enemies.gd")
 
 # Provides the elevation under the unit.
 var grid: BattleGrid = null
-var unit: Unit = null:
+var units: Array[Unit] = []:
 	set(value):
-		if unit == value:
+		if units == value:
 			return
-		unit = value
-		visible = unit != null
+		units = value.duplicate()
+		visible = not units.is_empty()
 		_load_sprite()
 		queue_redraw()
+# The unit whose stats are shown: the only one selected, else null.
+var unit: Unit:
+	get:
+		return units[0] if units.size() == 1 else null
 
 var _sprite := Control.new()  # own node so enemies' palette swap applies to the sprite only
 var _tex: Texture2D = null
@@ -48,7 +55,7 @@ func _ready() -> void:
 	offset_right = MARGIN_LEFT + PANEL_SIZE.x
 	offset_top = -PANEL_SIZE.y / 2.0
 	offset_bottom = PANEL_SIZE.y / 2.0
-	visible = unit != null
+	visible = not units.is_empty()
 	_sprite.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_sprite.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_sprite.draw.connect(_draw_sprite)
@@ -79,10 +86,14 @@ func _load_sprite() -> void:
 
 # Redrawn every frame while shown: hp and elevation change during combat.
 func _process(delta: float) -> void:
-	if unit == null:
+	if units.is_empty():
 		return
-	if not is_instance_valid(unit):
-		unit = null
+	if not units.all(is_instance_valid):
+		var valid: Array[Unit] = []
+		for u in units:
+			if is_instance_valid(u):
+				valid.append(u)
+		units = valid
 		return
 	_accum += delta
 	var advance := int(_accum * Unit.SPRITE_FPS)
@@ -95,14 +106,16 @@ func _process(delta: float) -> void:
 func _draw() -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), BG_COLOR)
 	draw_rect(Rect2(Vector2(0.5, 0.5), size - Vector2.ONE), BORDER_COLOR, false, 1.0)
+	if units.size() > 1:
+		_draw_list()
+		return
 	if unit == null or not is_instance_valid(unit):
 		return
 	var data: Dictionary = CardData.UNITS.get(unit.card_id, {})
 	var name_str := str(data.get("name", unit.card_id)).to_upper()
 	draw_string(FONT, Vector2(0.0, NAME_Y), name_str, HORIZONTAL_ALIGNMENT_CENTER, size.x, FONT_SIZE, TEXT_COLOR)
-	var hp_str := "%d/%d" % [ceili(maxf(unit.hp, 0.0)), roundi(unit.max_hp)]
 	var lines := [
-		[STAT_ICONS["hp"], hp_str],
+		[STAT_ICONS["hp"], _hp_str(unit)],
 		[STAT_ICONS["atk"], str(unit.atk)],
 		[STAT_ICONS["def"], str(unit.def)],
 		[STAT_ICONS["range"], str(unit.attack_range)],
@@ -116,6 +129,29 @@ func _draw() -> void:
 	if grid != null:
 		_draw_elevation_icon(Vector2(ICON_X, y))
 		_value(str(grid.elevation_under(unit.center())), y)
+
+# "N units selected", then each one's name and hp; "+N more" if they don't all fit.
+func _draw_list() -> void:
+	draw_string(FONT, Vector2(0.0, NAME_Y), "%d units selected" % units.size(), HORIZONTAL_ALIGNMENT_CENTER, size.x, FONT_SIZE, TEXT_COLOR)
+	var fit := int((size.y - 6.0 - LIST_Y) / LINE_H) + 1  # lines that fit above the bottom edge
+	var shown := units.size() if units.size() <= fit else fit - 1
+	var y := LIST_Y
+	for i in shown:
+		var u := units[i]
+		if is_instance_valid(u):
+			var data: Dictionary = CardData.UNITS.get(u.card_id, {})
+			_line(str(data.get("name", u.card_id)), y)
+			draw_string(FONT, Vector2(0.0, y), _hp_str(u), HORIZONTAL_ALIGNMENT_RIGHT, size.x - LIST_X, FONT_SIZE, TEXT_COLOR)
+		y += LINE_H
+	if shown < units.size():
+		_line("+%d more" % (units.size() - shown), y)
+
+# Current hp (rounded up, so a unit that's still alive never shows 0) / max hp.
+static func _hp_str(u: Unit) -> String:
+	return "%d/%d" % [ceili(maxf(u.hp, 0.0)), roundi(u.max_hp)]
+
+func _line(s: String, baseline: float) -> void:
+	draw_string(FONT, Vector2(LIST_X, baseline), s, HORIZONTAL_ALIGNMENT_LEFT, size.x - LIST_X, FONT_SIZE, TEXT_COLOR)
 
 func _value(s: String, line_top: float) -> void:
 	draw_string(FONT, Vector2(VALUE_X, line_top + ICON_SIZE.y), s, HORIZONTAL_ALIGNMENT_LEFT, -1, FONT_SIZE, TEXT_COLOR)

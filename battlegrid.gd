@@ -61,18 +61,18 @@ var _lips: Array[Node2D] = []
 var _overlay := Node2D.new()
 var _pan := Vector2.ZERO
 var _panning := false
-# Cell drawn as the drop target, or NO_CELL for none.
-var highlight_cell := NO_CELL:
+# Cells drawn as drop targets (a dragged card or units).
+var highlight_cells: Array[Vector2i] = []:
 	set(value):
-		if highlight_cell != value:
-			highlight_cell = value
+		if highlight_cells != value:
+			highlight_cells = value
 			_redraw_ground()
 
-# Cell of the selected unit, drawn outlined, or NO_CELL for none.
-var selected_cell := NO_CELL:
+# Cells of the selected units, drawn outlined.
+var selected_cells: Array[Vector2i] = []:
 	set(value):
-		if selected_cell != value:
-			selected_cell = value
+		if selected_cells != value:
+			selected_cells = value
 			_redraw_ground()
 
 # Cell of the hovered unit, drawn faintly outlined, or NO_CELL for none.
@@ -367,12 +367,12 @@ func _draw() -> void:
 		# After the whole row's ground: edge strips reach into the neighbors' cells.
 		for x in GRID_COLS:
 			_draw_ridges(self, Transform2D.IDENTITY, Vector2i(x, y), CELL_SIZE)
-	if highlight_cell != NO_CELL:
-		_draw_highlight(self, CELL_SIZE)
+	for c in highlight_cells:
+		_draw_highlight(self, c, CELL_SIZE)
 	if hover_cell != NO_CELL:
 		_draw_outline(self, hover_cell, CELL_SIZE, HOVER_LINE)
-	if selected_cell != NO_CELL:
-		_draw_outline(self, selected_cell, CELL_SIZE, SELECTED_LINE)
+	for c in selected_cells:
+		_draw_outline(self, c, CELL_SIZE, SELECTED_LINE)
 
 # A lip: the ground of each cell in `row` that stands higher than the cell above it, drawn
 # exactly as the ground below it so it only shows where it covers a unit. All of that
@@ -391,12 +391,14 @@ func _draw_lip(lip: Node2D, row: int) -> void:
 		var c := Vector2i(x, row)
 		if _has_lip(c):
 			_draw_ridges(lip, xf, c, CELL_SIZE)
-	if highlight_cell.y == row and _has_lip(highlight_cell):
-		_draw_highlight(lip, CELL_SIZE)
+	for c in highlight_cells:
+		if c.y == row and _has_lip(c):
+			_draw_highlight(lip, c, CELL_SIZE)
 	if hover_cell.y == row and _has_lip(hover_cell):
 		_draw_outline(lip, hover_cell, CELL_SIZE, HOVER_LINE)
-	if selected_cell.y == row and _has_lip(selected_cell):
-		_draw_outline(lip, selected_cell, CELL_SIZE, SELECTED_LINE)
+	for c in selected_cells:
+		if c.y == row and _has_lip(c):
+			_draw_outline(lip, c, CELL_SIZE, SELECTED_LINE)
 
 # Whether a cell stands higher than the cell above it, so its ground hides part of units
 # standing there. Not if that cell is as high: its units stand at or above this ground.
@@ -444,9 +446,9 @@ func _draw_surface(ci: CanvasItem, xf: Transform2D, c: Vector2i, height: float) 
 	if show_lines and is_player_side(c):
 		_outline_clipped(ci, rect, clip, GRID_LINE, 1.0)
 
-# The drop highlight onto ci, cut to the top `height` px of its cell's ground.
-func _draw_highlight(ci: CanvasItem, height: float) -> void:
-	var rect := _surface_rect(highlight_cell)
+# A drop highlight on cell c onto ci, cut to the top `height` px of its ground.
+func _draw_highlight(ci: CanvasItem, c: Vector2i, height: float) -> void:
+	var rect := _surface_rect(c)
 	var clip := Rect2(rect.position, Vector2(CELL_SIZE, height))
 	_fill_clipped(ci, rect, clip, HIGHLIGHT_FILL)
 	_outline_clipped(ci, rect, clip, HIGHLIGHT_LINE, 2.0)

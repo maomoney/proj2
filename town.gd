@@ -150,10 +150,10 @@ func _update_explore_tooltip(c: Vector2i) -> void:
 	_explore_tooltip.position = pos
 	_explore_tooltip.size = size
 
-# Double click on an explorable cell spends gold to reveal it.
+# A click on an explorable cell spends gold to reveal it.
 func _unhandled_input(event: InputEvent) -> void:
 	var mb := event as InputEventMouseButton
-	if mb == null or not mb.pressed or not mb.double_click or mb.button_index != MOUSE_BUTTON_LEFT:
+	if mb == null or not mb.pressed or mb.button_index != MOUSE_BUTTON_LEFT:
 		return
 	if is_instance_valid(_hand._hand_card_dragging):
 		return

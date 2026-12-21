@@ -15,6 +15,8 @@ var card_id: String = "":
 			queue_redraw()
 var dragging := false
 var drag_offset := Vector2.ZERO
+# Shop cards: a left click emits `purchased` instead of starting a drag.
+var click_to_purchase := false
 var _hovered := false
 
 # Sprite animation state
@@ -487,7 +489,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		var local := to_local(event.position)
 		var in_card := Rect2(Vector2.ZERO, scaled_size()).has_point(local)
 		if event.pressed and in_card:
-			if event.double_click:
+			if click_to_purchase:
 				purchased.emit()
 				get_viewport().set_input_as_handled()
 				return

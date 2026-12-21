@@ -27,7 +27,6 @@ var card_count := 8
 var cards: Array[Node2D] = []
 var _hand: HandManager
 var _leaving := false
-var _shop_card_dragging: Node2D = null
 var _shop_card_hovered: Node2D = null
 var techs_researched: Array[String] = []
 var _shop_hover_preview: Node2D = null
@@ -39,7 +38,6 @@ var _gold_tween: Tween
 var _science_tween: Tween
 var refresh_cost := REFRESH_COST_INITIAL
 var _top_layer: CanvasLayer
-var _drop_zone: ColorRect
 var _sell_drop_zone: ColorRect
 
 func _ready() -> void:
@@ -48,15 +46,6 @@ func _ready() -> void:
 	add_child(_top_layer)
 
 	var vp := get_viewport_rect().size
-	_drop_zone = ColorRect.new()
-	_drop_zone.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_drop_zone.color = Color(0.1, 0.4, 0.9, 0.25)
-	_drop_zone.size = Vector2(vp.x, vp.y / 2.0)
-	_drop_zone.position = Vector2(0.0, vp.y / 2.0)
-	_drop_zone.z_index = -1
-	add_child(_drop_zone)
-	_drop_zone.hide()
-
 	_sell_drop_zone = ColorRect.new()
 	_sell_drop_zone.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_sell_drop_zone.color = Color(0.9, 0.2, 0.1, 0.25)
@@ -70,10 +59,7 @@ func _ready() -> void:
 	_hand.setup(self, _top_layer, _sell_drop_zone)
 	_hand.sell_requested.connect(_sell_hand_card)
 	_hand.card_drag_started.connect(func() -> void: $UI/TitleRow/RefreshButton.disabled = true)
-	_hand.card_drag_ended.connect(func() -> void:
-		if _shop_card_dragging == null:
-			$UI/TitleRow/RefreshButton.disabled = false
-	)
+	_hand.card_drag_ended.connect(func() -> void: $UI/TitleRow/RefreshButton.disabled = false)
 
 	# Load from GameState (set by town or save/load)
 	gold              = GameState.gold
@@ -164,12 +150,13 @@ func _spawn_cards(count: int = card_count) -> void:
 		add_child(card)
 		card.set_meta("shop_index", i)
 		card.position = _shop_card_position(i, count)
+		card.click_to_purchase = true
 		card.purchased.connect(_on_card_purchased.bind(card))
 		_connect_shop_hover(card)
 		cards.append(card)
 		_add_cost_label(card)
 
-# Cost labels are separate nodes pinned to the shop slot, so they don't follow drags or hover.
+# Cost labels are separate nodes pinned to the shop slot, so they don't follow hover.
 func _add_cost_label(card: Node2D) -> void:
 	var data: Dictionary = CardData.get_all().get(card.card_id, {})
 
@@ -237,7 +224,7 @@ func _preview_position(mouse: Vector2) -> Vector2:
 
 func _process(_delta: float) -> void:
 	_hand.process_drag()
-	var want_preview: bool = _shop_card_hovered != null and not _shop_card_hovered.dragging and _hand._hand_card_dragging == null
+	var want_preview: bool = _shop_card_hovered != null and _hand._hand_card_dragging == null
 	if want_preview:
 		if not is_instance_valid(_shop_hover_preview):
 			var preview := Node2D.new()
@@ -261,37 +248,7 @@ func _shop_card_position(index: int, count: int = -1) -> Vector2:
 	return Vector2(int(start_x + index * CARD_SPACING), 50)
 
 func _connect_shop_hover(card: Node2D) -> void:
-	var card_h: float = card.card_size.y
-	card.drag_started.connect(func() -> void:
-		_shop_card_dragging = card
-		_shop_card_hovered = null
-		_hand.lift_card(card)
-		_hand.suppress_preview = true
-		$UI/TitleRow/RefreshButton.disabled = true
-		get_tree().create_timer(0.3).timeout.connect(func() -> void:
-			if is_instance_valid(card) and card.dragging:
-				_drop_zone.show()
-		)
-	)
-	card.drag_ended.connect(func() -> void:
-		_shop_card_dragging = null
-		_hand.suppress_preview = false
-		_hand.drop_card(card)
-		_drop_zone.hide()
-		if _hand._hand_card_dragging == null:
-			$UI/TitleRow/RefreshButton.disabled = false
-		var drop_y: float = card.global_position.y + card_h / 2.0
-		if drop_y >= get_viewport_rect().size.y / 2.0:
-			card.purchased.emit()
-		else:
-			var origin := _shop_card_position(card.get_meta("shop_index") as int)
-			var tw := create_tween().set_parallel(true)
-			tw.tween_property(card, "scale",    Vector2.ONE, SHOP_TWEEN_T)
-			tw.tween_property(card, "position", origin,      SHOP_TWEEN_T)
-	)
 	card.mouse_entered.connect(func() -> void:
-		if _shop_card_dragging != null and _shop_card_dragging != card:
-			return
 		_shop_card_hovered = card
 		var base := _shop_card_position(card.get_meta("shop_index") as int)
 		var tw := create_tween().set_parallel(true)
@@ -301,7 +258,6 @@ func _connect_shop_hover(card: Node2D) -> void:
 	card.mouse_exited.connect(func() -> void:
 		if _shop_card_hovered == card:
 			_shop_card_hovered = null
-		_hand.drop_card(card)
 		var base := _shop_card_position(card.get_meta("shop_index") as int)
 		var tw := create_tween().set_parallel(true)
 		tw.tween_property(card, "modulate:a", 1.0, SHOP_TWEEN_T)
@@ -398,14 +354,11 @@ func _on_card_purchased(card: Node2D) -> void:
 	var is_tech := CardData.get_type(card.card_id) == "Tech"
 	var currency := science if is_tech else gold
 	if currency < cost:
-		_hand.drop_card(card)
-		var origin := _shop_card_position(card.get_meta("shop_index") as int)
+		# Can't afford it: flash red, keeping the hover fade.
+		var a: float = card.modulate.a
 		var tw := create_tween()
-		tw.tween_property(card, "modulate", Color.RED,   SHOP_TWEEN_T)
-		tw.tween_property(card, "modulate", Color.WHITE, SHOP_TWEEN_T * 2)
-		tw.set_parallel(true)
-		tw.tween_property(card, "scale",    Vector2.ONE, SHOP_TWEEN_T * 2)
-		tw.tween_property(card, "position", origin,      SHOP_TWEEN_T * 2)
+		tw.tween_property(card, "modulate", Color(1.0, 0.0, 0.0, a), SHOP_TWEEN_T)
+		tw.tween_property(card, "modulate", Color(1.0, 1.0, 1.0, a), SHOP_TWEEN_T * 2)
 		return
 	if is_tech:
 		_change_science(-cost)
@@ -414,6 +367,8 @@ func _on_card_purchased(card: Node2D) -> void:
 		_change_gold(-cost)
 		_hand.add_card(card.card_id)
 	FloatText.spawn(_top_layer, _card_screen_center(card), -cost, is_tech)
+	if _shop_card_hovered == card:
+		_shop_card_hovered = null
 	_free_cost_label(card)
 	cards.erase(card)
 	card.queue_free()
