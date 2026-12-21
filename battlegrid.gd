@@ -353,6 +353,10 @@ func _draw_lip(lip: Node2D, row: int) -> void:
 func _lip_height(c: Vector2i) -> float:
 	return clampf(lift_of(c) - lift_of(c + Vector2i.UP), 0.0, CELL_SIZE)
 
+# Adds a short-lived node (e.g. a DamageText) above the units, positioned in grid coordinates.
+func add_effect(n: Node2D) -> void:
+	_overlay.add_child(n)
+
 func _draw_overlay() -> void:
 	if show_enemy_side:
 		_draw_enemy_side_box()

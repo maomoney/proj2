@@ -21,6 +21,10 @@ const BLOCKED_REPATH_T := 0.1   # sooner refresh after bumping into a unit
 # A unit keeps its current target unless another is closer by more than this, so it doesn't
 # flip-flop between two nearly equidistant opponents.
 const TARGET_SWITCH_MARGIN := 6.0
+# Two units targeting each other within this distance would mirror each other's moves and
+# could keep swapping places forever, so one of them (the player's) holds still while the
+# other closes in.
+const YIELD_DIST := 4.0 * NAV_STEP
 const END_DELAY := 1.0          # let the last death animation play before reporting
 const EPS := 0.01
 # px/s a unit rises or drops to the height of the ground under it (one level in 1/6 s).
@@ -55,6 +59,12 @@ func start(grid: BattleGrid, players: Array, enemies: Array) -> void:
 	var lo := Vector2(COLLISION_RADIUS, COLLISION_RADIUS)
 	_nav_min = Vector2i((lo / NAV_STEP).ceil())
 	_nav_max = Vector2i(((rect.size - lo) / NAV_STEP).floor())
+	# Cell centers mostly fall between nav nodes (CELL_SIZE isn't a multiple of NAV_STEP), and
+	# a unit standing off the lattice in both axes may have no free node within reach of it,
+	# so nothing could path to it. Snap everyone onto the lattice (at most NAV_STEP / 2 per
+	# axis); from then on units only move along it.
+	for u in players + enemies:
+		u.set_center(_node_center(_node_at(u.center())))
 	for u in players:
 		_add(u, false)
 	for u in enemies:
@@ -98,6 +108,10 @@ func _step(f: Fighter, delta: float) -> void:
 		f.path.clear()
 		f.unit.play(Unit.Anim.ATTACK, _dir_of(to))
 		return
+	if _yields(f):
+		f.path.clear()
+		f.unit.play(Unit.Anim.IDLE, _dir_of(to))
+		return
 	f.repath_in -= delta
 	# Paths are only replaced on a node (or after a bump / with no path): re-planning mid-edge
 	# could flip between equally short routes and walk the unit back and forth forever.
@@ -107,6 +121,13 @@ func _step(f: Fighter, delta: float) -> void:
 		f.unit.play(Unit.Anim.IDLE, f.unit.dir)  # no route right now; retry on next repath
 		return
 	_move(f, SPEED_PX * f.unit.speed * delta)
+
+# f waits for its target to come to it (see YIELD_DIST): only a player unit, only while its
+# target is after it, close, and actually on its way (so a stuck target can't stall both).
+func _yields(f: Fighter) -> bool:
+	var t := f.target
+	return not f.enemy and t.target == f and not t.path.is_empty() \
+		and f.center().distance_to(t.center()) <= YIELD_DIST
 
 # Max center-to-center distance at which f can hit: its attack radius plus the target's body.
 func _reach(f: Fighter) -> float:
@@ -296,10 +317,12 @@ func _on_cycle_finished(f: Fighter) -> void:
 	var t := f.target
 	if t == null or not t.unit.alive or f.center().distance_to(t.center()) > _reach(f) + EPS:
 		return
-	var dmg := float(maxi(1, f.unit.atk - t.unit.def))
+	var base := float(maxi(1, f.unit.atk - t.unit.def))
+	var bonus := 0.0
 	if _grid.elevation_under(f.center()) > _grid.elevation_under(t.center()):
-		dmg *= HIGH_GROUND_BONUS
-	t.unit.hp -= dmg
+		bonus = base * (HIGH_GROUND_BONUS - 1.0)
+	t.unit.hp -= base + bonus
+	_grid.add_effect(DamageText.create(t.unit.damage_text_pos(), base, bonus, f.unit.health_color()))  # attacker's side color
 	if t.unit.hp <= 0:
 		_kill(t)
 

@@ -28,6 +28,7 @@ const RISE := 8.0
 # Health bar shown during combat, centered this far above the unit's center.
 const HEALTH_BAR_SIZE := Vector2(14.0, 2.0)
 const HEALTH_BAR_RISE := 20.0
+const DAMAGE_TEXT_GAP := 3.0  # px between the health bar and a damage number's baseline
 const HEALTH_BAR_BG := Color(0.0, 0.0, 0.0, 0.7)
 const HEALTH_BAR_PLAYER := Color(0.2, 0.85, 0.3)
 const HEALTH_BAR_ENEMY := Color(0.9, 0.25, 0.25)
@@ -117,7 +118,15 @@ func _draw_health_bar() -> void:
 	_health_bar.draw_rect(Rect2(pos - Vector2.ONE, size + Vector2(2.0, 2.0)), HEALTH_BAR_BG)
 	var frac := clampf(float(hp) / float(max_hp), 0.0, 1.0) if max_hp > 0 else 0.0
 	var fill := Rect2(pos, Vector2(roundf(size.x * frac), size.y))
-	_health_bar.draw_rect(fill, HEALTH_BAR_ENEMY if enemy else HEALTH_BAR_PLAYER)
+	_health_bar.draw_rect(fill, health_color())
+
+# The health bar's fill color, by side (also used for the damage numbers this unit deals).
+func health_color() -> Color:
+	return HEALTH_BAR_ENEMY if enemy else HEALTH_BAR_PLAYER
+
+# Grid-local point just above the health bar, where floating damage numbers start.
+func damage_text_pos() -> Vector2:
+	return center() - Vector2(0.0, lift + RISE + HEALTH_BAR_RISE + DAMAGE_TEXT_GAP)
 
 # Grid-local center of the unit (the center of the cell it's drawn around).
 func center() -> Vector2:
