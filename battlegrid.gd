@@ -21,9 +21,12 @@ const ZOOM_INITIAL := 2.0 / 3.0
 # discrete step, so it's converted to zoom via this exponent instead of ZOOM_STEP.
 const ZOOM_SCROLL_SENSITIVITY := 0.02
 const GRASS_TEXS: Array[Texture2D] = [
-	preload("res://assets/map/grass1.png"),
-	preload("res://assets/map/grass2.png"),
-	preload("res://assets/map/grass3.png"),
+	preload("res://assets/map/grass32p1.png"),
+	preload("res://assets/map/grass32p2.png"),
+	preload("res://assets/map/grass32p3.png"),
+	preload("res://assets/map/grass32p4.png"),
+	preload("res://assets/map/grass32p5.png"),
+	preload("res://assets/map/grass32p6.png"),
 ]
 
 var units: Dictionary = {}  # Vector2i -> Unit (player)
@@ -39,6 +42,13 @@ var highlight_cell := NO_CELL:
 			queue_redraw()
 
 # Grid lines on the player side (where units can be placed), shown while dragging.
+# Dotted red outline of the enemy half (placement phase only).
+var show_enemy_side := true:
+	set(value):
+		if show_enemy_side != value:
+			show_enemy_side = value
+			queue_redraw()
+
 var show_lines := false:
 	set(value):
 		if show_lines != value:
@@ -57,6 +67,10 @@ func _ready() -> void:
 
 func _grid_size() -> Vector2:
 	return Vector2(GRID_COLS, GRID_ROWS) * CELL_SIZE
+
+# The field in grid-local coordinates (the node origin is its center).
+func local_rect() -> Rect2:
+	return Rect2(-_grid_size() / 2.0, _grid_size())
 
 # The node origin is the grid's center, so zoom scales around the middle.
 func _base_position() -> Vector2:
@@ -93,7 +107,8 @@ func place_unit(c: Vector2i, card_id: String, enemy := false) -> void:
 	unit.cell_size = CELL_SIZE
 	unit.cell = c
 	unit.card_id = card_id
-	unit.flip_h = enemy  # enemies face left, toward the player side
+	unit.enemy = enemy
+	unit.facing_left = enemy  # enemies face left, toward the player side
 	if enemy:
 		unit.material = ENEMIES.palette_material()
 	unit.position = _cell_pos(c)
@@ -180,7 +195,8 @@ func _draw() -> void:
 			draw_texture_rect(_grass_for(Vector2i(x, y)), rect, false)
 			if show_lines and is_player_side(Vector2i(x, y)):
 				draw_rect(rect, GRID_LINE, false, 1.0)
-	_draw_enemy_side_box()
+	if show_enemy_side:
+		_draw_enemy_side_box()
 	if highlight_cell != NO_CELL:
 		var rect := Rect2(_cell_pos(highlight_cell), cell)
 		draw_rect(rect, HIGHLIGHT_FILL)

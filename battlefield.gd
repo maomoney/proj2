@@ -13,6 +13,8 @@ var _dragged_unit: Unit = null
 var _drag_grab := Vector2.ZERO
 # Card shown in place of the dragged unit while it is over the hand.
 var _drag_card: Node2D = null
+# Running combat, or null during placement.
+var _battle: Battle = null
 
 func _ready() -> void:
 	_top_layer = CanvasLayer.new()
@@ -38,6 +40,8 @@ func _ready() -> void:
 
 func _process(_delta: float) -> void:
 	_hand.process_drag()
+	if _battle != null:
+		return
 	if _dragged_unit != null:
 		_dragged_unit.position = _grid.to_local(get_global_mouse_position()) - _drag_grab
 		var over_hand := _over_hand()
@@ -63,7 +67,7 @@ func _process(_delta: float) -> void:
 # Left-drag a placed player unit to move it to another cell or back into the hand.
 # Unhandled input, so the Done button and hand cards take clicks first.
 func _unhandled_input(event: InputEvent) -> void:
-	if GameState.input_blocked:
+	if GameState.input_blocked or _battle != null:
 		return
 	var mb := event as InputEventMouseButton
 	if mb == null or mb.button_index != MOUSE_BUTTON_LEFT:
@@ -131,6 +135,8 @@ func _over_hand() -> bool:
 # Hand drop handler: a unit card released over an empty cell is placed there.
 func _on_card_dropped(card: Node2D) -> bool:
 	_grid.highlight_cell = BattleGrid.NO_CELL
+	if _battle != null:
+		return false
 	var c := _drop_cell(card)
 	if c == BattleGrid.NO_CELL:
 		return false
@@ -156,8 +162,36 @@ func quick_save() -> void:
 	GameState.hand_cards.assign(_hand.hand_cards)
 	GameState.save_game([], _hand.hand_cards, GameState.gold, GameState.science, "battlefield")
 
+# Done ends placement and starts combat.
 func _on_done_button_pressed() -> void:
+	if _battle != null:
+		return
+	$UI/DoneButton.disabled = true
 	GameState.hand_cards.assign(_hand.hand_cards)
+	# Slide the hand away: nothing can be placed during combat.
+	_hand.set_filter(func(_id: String) -> bool: return false)
+	_grid.show_lines = false
+	_grid.show_enemy_side = false
+	_grid.highlight_cell = BattleGrid.NO_CELL
+	_battle = Battle.new()
+	add_child(_battle)
+	_battle.finished.connect(_on_battle_finished)
+	_battle.start(_grid, _grid.units.values(), _grid.enemies.values())
+
+func _on_battle_finished(victory: bool, player_left: int, enemy_left: int) -> void:
+	var box := "UI/SummaryModal/MarginContainer/VBox/"
+	(get_node(box + "ResultLabel") as Label).text = "Victory" if victory else "Defeat"
+	(get_node(box + "UnitsLabel") as Label).text = "Units remaining: %d" % player_left
+	(get_node(box + "EnemiesLabel") as Label).text = "Enemy units remaining: %d" % enemy_left
+	$UI/SummaryBlocker.show()
+	$UI/SummaryModal.show()
+	GameState.input_blocked = true
+
+# Next turn: every placed player unit, fallen or not, comes back on its cell
+# (GameState.battle_units still holds the pre-combat placement). Enemies don't carry over:
+# clearing them makes the next battle spawn a fresh set from get_enemies(turn).
+func _on_return_to_shop_pressed() -> void:
 	GameState.turn += 1
 	GameState.battle_enemies.clear()
+	GameState.input_blocked = false
 	get_tree().change_scene_to_file("res://shop.tscn")

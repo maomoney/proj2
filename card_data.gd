@@ -8,13 +8,13 @@ const UNITS: Dictionary = {
 		"icon_png": 	preload("res://assets/icons/Icons_RPG.png"),  # optional png override
 		"icon":    	 	Vector2i(10, 0),
 		"upkeep": 		{"food": 2, "iron": 1 },
-		"atk":			1,
-		"hp":			10,
+		"atk":			2,
+		"hp":			20,
 		"def":          0,
 		"speed": 		1,
-		"sprite": 		"assets/units/templates.png",
+		"sprite": 		"assets/units/clubman.png",
 		"spriteRes": 	"64,80",
-		"spriteFPS": 	"12",
+		"spriteFPS": 	"8",
 		"spriteRow": 	"1"
 	},
 	"bowman": {

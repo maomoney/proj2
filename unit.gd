@@ -1,16 +1,54 @@
 extends Node2D
 class_name Unit
 
+signal cycle_finished   # a looping animation (idle/move/attack) completed one cycle
+signal death_finished   # the death animation reached its last frame
+
+enum Anim { IDLE, ATTACK, MOVE, DEATH }
+enum Dir { RIGHT, LEFT, UP, DOWN }
+
 # Battlefield animation speed; the card's "spriteFPS" only applies to its card preview.
 const SPRITE_FPS := 4.0
+const ANIM_FPS := { Anim.IDLE: SPRITE_FPS, Anim.ATTACK: 8.0, Anim.MOVE: 8.0, Anim.DEATH: 8.0 }
+# Spritesheet rows. Right-facing rows are mirrored for left; up/down rows never are.
+const ROW_IDLE_RIGHT := 0
+const ROW_ATTACK_RIGHT := 1
+const ROW_ATTACK_DOWN := 2
+const ROW_ATTACK_UP := 3
+const ROW_MOVE_RIGHT := 4
+const ROW_MOVE_DOWN := 5
+const ROW_MOVE_UP := 6
+const ROW_DEATH_RIGHT := 7
+const MIRRORED_ROWS := [ROW_IDLE_RIGHT, ROW_ATTACK_RIGHT, ROW_MOVE_RIGHT, ROW_DEATH_RIGHT]
+# Cycle length (in frames) used for timing, e.g. attacks, when a sheet has one frame per row.
+const FALLBACK_CYCLE_FRAMES := 6
+const DEATH_FADE_T := 0.5
+# Health bar shown during combat, centered this far above the unit's center.
+const HEALTH_BAR_SIZE := Vector2(14.0, 2.0)
+const HEALTH_BAR_RISE := 20.0
+const HEALTH_BAR_BG := Color(0.0, 0.0, 0.0, 0.7)
+const HEALTH_BAR_PLAYER := Color(0.2, 0.85, 0.3)
+const HEALTH_BAR_ENEMY := Color(0.9, 0.25, 0.25)
 
 var cell_size := 32.0
+# Cell the unit was placed on; unchanged while it moves around in combat.
 var cell := Vector2i.ZERO
-# Mirror the sprite horizontally (around the cell center) so it faces left.
+var enemy := false
+# Shows the health bar (set by Battle during combat; hidden once the unit dies).
+var show_health := false:
+	set(value):
+		show_health = value
+		_refresh_health_bar()
+# Mirror the sprite horizontally (around the cell center). Set from facing and the current row.
 var flip_h := false:
 	set(value):
 		flip_h = value
 		queue_redraw()
+# Last horizontal facing; idle and death (and left/right attack/move) mirror to match it.
+var facing_left := false:
+	set(value):
+		facing_left = value
+		_update_row()
 var card_id: String = "":
 	set(value):
 		card_id = value
@@ -19,32 +57,79 @@ var card_id: String = "":
 
 # Combat stats, read from the unit's card data.
 var atk := 0
-var hp := 0
+var hp := 0:
+	set(value):
+		hp = value
+		_refresh_health_bar()
+var max_hp := 0
 var def := 0
 var speed := 0
+# How far the unit's attack reaches from its center: its "range" stat, else Battle.ATTACK_RADIUS.
+var attack_radius := Battle.ATTACK_RADIUS
+var alive := true:
+	set(value):
+		alive = value
+		_refresh_health_bar()
+
+var anim := Anim.IDLE
+var dir := Dir.RIGHT
 
 var _tex: Texture2D = null
 var _frame_size := CardData.DEFAULT_SPRITE_RES
 var _frames := 1
 var _frame := 0
+var _row := ROW_IDLE_RIGHT
 var _accum := 0.0
+# Child drawn above every unit (z_index 1) so bars aren't covered by units lower on screen.
+# Not affected by the enemy palette material (CanvasItems don't inherit it by default).
+var _health_bar: Node2D = null
 
 func _ready() -> void:
+	_health_bar = Node2D.new()
+	_health_bar.z_index = 1
+	_health_bar.draw.connect(_draw_health_bar)
+	add_child(_health_bar)
 	_load_data()
+	_refresh_health_bar()
+
+func _refresh_health_bar() -> void:
+	if _health_bar == null:
+		return
+	_health_bar.visible = show_health and alive
+	_health_bar.queue_redraw()
+
+func _draw_health_bar() -> void:
+	var size := HEALTH_BAR_SIZE
+	var pos := (Vector2(cell_size, cell_size) / 2.0 - Vector2(size.x / 2.0, HEALTH_BAR_RISE + size.y / 2.0)).round()
+	_health_bar.draw_rect(Rect2(pos - Vector2.ONE, size + Vector2(2.0, 2.0)), HEALTH_BAR_BG)
+	var frac := clampf(float(hp) / float(max_hp), 0.0, 1.0) if max_hp > 0 else 0.0
+	var fill := Rect2(pos, Vector2(roundf(size.x * frac), size.y))
+	_health_bar.draw_rect(fill, HEALTH_BAR_ENEMY if enemy else HEALTH_BAR_PLAYER)
+
+# Grid-local center of the unit (the center of the cell it's drawn around).
+func center() -> Vector2:
+	return position + Vector2(cell_size, cell_size) / 2.0
+
+func set_center(c: Vector2) -> void:
+	position = c - Vector2(cell_size, cell_size) / 2.0
 
 func _load_data() -> void:
 	_tex = null
 	_frames = 1
 	_frame = 0
 	_accum = 0.0
+	anim = Anim.IDLE
+	alive = true
 	set_process(false)
 	if card_id.is_empty():
 		return
 	var data: Dictionary = CardData.UNITS.get(card_id, {})
 	atk   = int(data.get("atk", 0))
 	hp    = int(data.get("hp", 0))
+	max_hp = hp
 	def   = int(data.get("def", 0))
 	speed = int(data.get("speed", 0))
+	attack_radius = float(data.get("range", Battle.ATTACK_RADIUS))
 	var path: String = data.get("sprite", "")
 	if path.is_empty():
 		return
@@ -55,17 +140,71 @@ func _load_data() -> void:
 	_frame_size = CardData.sprite_res(data)
 	_frames = maxi(1, tex.get_width() / _frame_size.x)
 	# Random start (frame and time into it) so units of the same type don't idle in lockstep.
-	_frame = randi() % _frames
+	_frame = randi() % _cycle_len()
 	_accum = randf() / SPRITE_FPS
-	set_process(_frames > 1)
+	_update_row()
+	set_process(true)
+
+# Switches animation and direction. A new animation starts from its first frame;
+# a direction change alone keeps the frame. Once dying, the unit stays dying.
+func play(a: Anim, d: Dir) -> void:
+	if anim == Anim.DEATH:
+		return
+	if d == Dir.LEFT:
+		facing_left = true
+	elif d == Dir.RIGHT:
+		facing_left = false
+	if a == anim and d == dir:
+		return
+	if a != anim:
+		_frame = 0
+		_accum = 0.0
+	anim = a
+	dir = d
+	_update_row()
+
+func _row_for(a: Anim, d: Dir) -> int:
+	match a:
+		Anim.ATTACK:
+			return ROW_ATTACK_UP if d == Dir.UP else (ROW_ATTACK_DOWN if d == Dir.DOWN else ROW_ATTACK_RIGHT)
+		Anim.MOVE:
+			return ROW_MOVE_UP if d == Dir.UP else (ROW_MOVE_DOWN if d == Dir.DOWN else ROW_MOVE_RIGHT)
+		Anim.DEATH:
+			return ROW_DEATH_RIGHT
+	return ROW_IDLE_RIGHT
+
+func _update_row() -> void:
+	var row := _row_for(anim, dir)
+	# Sheets without that row (e.g. single-row sheets) fall back to the idle row.
+	if _tex == null or (row + 1) * _frame_size.y > _tex.get_height():
+		row = ROW_IDLE_RIGHT
+	_row = row
+	flip_h = facing_left and row in MIRRORED_ROWS
+
+func _cycle_len() -> int:
+	return _frames if _frames > 1 else FALLBACK_CYCLE_FRAMES
 
 func _process(delta: float) -> void:
+	var fps: float = ANIM_FPS[anim]
 	_accum += delta
-	var advance := int(_accum * SPRITE_FPS)
-	if advance > 0:
-		_accum -= float(advance) / SPRITE_FPS
-		_frame = (_frame + advance) % _frames
-		queue_redraw()
+	var advance := int(_accum * fps)
+	if advance <= 0:
+		return
+	_accum -= float(advance) / fps
+	var cycle := _cycle_len()
+	if anim == Anim.DEATH:
+		if _frame >= cycle - 1:
+			return
+		_frame = mini(_frame + advance, cycle - 1)
+		if _frame == cycle - 1:
+			death_finished.emit()
+			create_tween().tween_property(self, "modulate:a", 0.0, DEATH_FADE_T)
+	else:
+		_frame += advance
+		while _frame >= cycle:
+			_frame -= cycle
+			cycle_finished.emit()
+	queue_redraw()
 
 # Drawn 1:1 (no resizing). The center of the frame's top square, e.g. (32, 32) in a
 # 64x80 frame, sits on the cell's center: a 64x80 frame overhangs 16 px left, right and
@@ -73,7 +212,8 @@ func _process(delta: float) -> void:
 func _draw() -> void:
 	if _tex == null:
 		return
-	var src := Rect2(_frame * _frame_size.x, 0, _frame_size.x, _frame_size.y)
+	var frame := mini(_frame, _frames - 1)
+	var src := Rect2(frame * _frame_size.x, _row * _frame_size.y, _frame_size.x, _frame_size.y)
 	var size := Vector2(_frame_size)
 	var anchor := Vector2(size.x / 2.0, size.x / 2.0)
 	var pos := Vector2(cell_size, cell_size) / 2.0 - anchor
