@@ -33,7 +33,8 @@ const UNITS: Dictionary = {
 		"sprite": 		"assets/units/templates_archer.png",
 		"spriteRes": 	"64,80",
 		"spriteFPS": 	"8",
-		"spriteRow": 	"1"
+		"spriteRow": 	"1",
+		"projectile": 	"assets/units/arrow.png"
 	},
 	# "chariot": {
 	# 	"name":        "Chariot",
