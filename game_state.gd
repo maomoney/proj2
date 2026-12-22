@@ -22,6 +22,10 @@ var battle_enemies: Array = []
 # Battlefield terrain height per cell (0-2), row-major (index y * cols + x). Generated with
 # the enemies, so it's fresh each turn; empty means not generated yet.
 var battle_elevation: Array[int] = []
+# Battlefield tree cells: [{"x": int, "y": int}]; generated with the elevation.
+var battle_trees: Array = []
+# Battlefield water cells (rivers), same shape; generated with the elevation.
+var battle_water: Array = []
 # Explored grid cells: [{"x": int, "y": int}]; empty means a fresh map (center revealed).
 var explored: Array = []
 const SAVE_PATH := "user://save.json"
@@ -39,6 +43,8 @@ func save_game(p_cards: Array, p_hand_cards: Array[String], p_gold: int, p_scien
 		"battle_units":     battle_units,
 		"battle_enemies":   battle_enemies,
 		"battle_elevation": battle_elevation,
+		"battle_trees":     battle_trees,
+		"battle_water":     battle_water,
 		"turn":             turn,
 	}
 	for card in p_cards:
@@ -66,9 +72,16 @@ func load_game() -> Dictionary:
 	battle_elevation.clear()
 	for e in raw.get("battle_elevation", []):
 		battle_elevation.append(int(e))
+	battle_trees = []
+	for t in raw.get("battle_trees", []):
+		battle_trees.append({"x": int(t["x"]), "y": int(t["y"])})
+	battle_water = []
+	for w in raw.get("battle_water", []):
+		battle_water.append({"x": int(w["x"]), "y": int(w["y"])})
 	battle_units = []
 	for u in raw.get("battle_units", []):
-		battle_units.append({"x": int(u["x"]), "y": int(u["y"]), "card_id": str(u["card_id"])})
+		battle_units.append({"x": int(u["x"]), "y": int(u["y"]), "card_id": str(u["card_id"]),
+				"hold": float(u.get("hold", 0.0))})
 	explored = []
 	for e in raw.get("explored", []):
 		explored.append({"x": int(e["x"]), "y": int(e["y"])})

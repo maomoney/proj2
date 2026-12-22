@@ -31,8 +31,23 @@ const RIDGE_TEXS: Array[Texture2D] = [
 ]
 
 # Random terrain: this many hills (min, max), each this many cells across in radius (min, max).
-const HILL_COUNT := Vector2i(7, 10)
+const HILL_COUNT := Vector2i(3, 8)
 const HILL_RADIUS := Vector2(1.5, 4.5)
+# Random trees: this many clusters (min, max) of this many cells each (min, max). Forest
+# slows units walking through it and shields units standing in it (see Battle).
+const TREE_TEX := preload("res://assets/map/tree.png")
+const TREE_CLUSTERS := Vector2i(8, 12)
+const TREE_CLUSTER_SIZE := Vector2i(1, 5)
+const TREE_SORT_NUDGE := 0.01  # see set_trees
+# Rivers: this many (min, max), each a short winding stream of up to RIVER_MAX_LENGTH cells
+# of flat (elevation 0) ground, starting at the map edge. Water is impassable: nothing can stand on it or cross it. A
+# river ends before any cell that would cut the dry ground in two, so every dry cell can
+# still reach every other.
+const WATER_TEX := preload("res://assets/map/water.png")
+const RIVER_COUNT := Vector2i(2, 4)
+const RIVER_MAX_LENGTH := 7
+const RIVER_STRAIGHTNESS := 0.6  # chance a river keeps its direction at each cell (if it can)
+const DIRS4: Array[Vector2i] = [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]
 const ENEMIES := preload("res://enemies.gd")
 const ZOOM_MIN := 1.0 / 3.0
 const ZOOM_MAX := 2.0
@@ -55,6 +70,8 @@ var units: Dictionary = {}  # Vector2i -> Unit (player)
 var enemies: Dictionary = {}  # Vector2i -> Unit (enemy)
 # Elevation per cell, row-major (index y * GRID_COLS + x).
 var elevation: Array[int] = []
+var trees: Dictionary = {}  # Vector2i -> Node2D: the tree on each tree cell (in _unit_layer)
+var water: Dictionary = {}  # Vector2i -> true for each water cell
 var _unit_layer := Node2D.new()
 # One per row (but the top one), in _unit_layer: redraws the ground of each cell standing
 # higher than the cell above it, y-sorted so it covers units in the row above.
@@ -215,6 +232,8 @@ func _elevation_changed() -> void:
 		units[c].lift = lift_of(c)
 	for c in enemies:
 		enemies[c].lift = lift_of(c)
+	for c in trees:
+		trees[c].queue_redraw()
 	_redraw_ground()
 	_overlay.queue_redraw()
 
@@ -251,6 +270,201 @@ func is_player_side(c: Vector2i) -> bool:
 # True if a player or enemy unit occupies the cell.
 func has_unit(c: Vector2i) -> bool:
 	return units.has(c) or enemies.has(c)
+
+func has_tree(c: Vector2i) -> bool:
+	return trees.has(c)
+
+func has_water(c: Vector2i) -> bool:
+	return water.has(c)
+
+# An in-bounds dry cell with no unit (forest or not).
+func is_free(c: Vector2i) -> bool:
+	return in_bounds(c) and not has_unit(c) and not has_water(c)
+
+# Random rivers (see RIVER_COUNT). Call after the elevation is set, before the trees.
+func generate_water() -> void:
+	var cells := {}
+	for i in randi_range(RIVER_COUNT.x, RIVER_COUNT.y):
+		for c in _river_path(cells):
+			if not _stays_connected(cells, c):
+				break  # stop here rather than leave a piece cut off from the edge
+			cells[c] = true
+	set_water(cells.keys())
+
+# A random walk of up to RIVER_MAX_LENGTH flat cells (4-directional, no cell twice, none on
+# or next to `taken`, so rivers don't merge into longer ones) from a random flat cell on the
+# map edge, heading inward and tending to keep its direction. Empty if there's no free flat
+# edge cell.
+func _river_path(taken: Dictionary) -> Array[Vector2i]:
+	var out: Array[Vector2i] = []
+	var edge: Array[Vector2i] = []
+	for y in GRID_ROWS:
+		for x in GRID_COLS:
+			var c := Vector2i(x, y)
+			if _inward(c).size() > 0 and elevation_at(c) == 0 and not _near(taken, c):
+				edge.append(c)
+	if edge.is_empty():
+		return out
+	var cur: Vector2i = edge.pick_random()
+	out.append(cur)
+	var dir: Vector2i = _inward(cur).pick_random()
+	while out.size() < RIVER_MAX_LENGTH:
+		var options: Array[Vector2i] = []
+		for d in DIRS4:
+			var n := cur + d
+			if in_bounds(n) and elevation_at(n) == 0 and not _near(taken, n) and not out.has(n):
+				options.append(d)
+		if options.is_empty():
+			break
+		if not (options.has(dir) and randf() < RIVER_STRAIGHTNESS):
+			dir = options.pick_random()
+		cur += dir
+		out.append(cur)
+	return out
+
+# The directions pointing into the map from c: those whose opposite neighbor is off the map
+# (empty unless c is on the edge; two at a corner).
+static func _inward(c: Vector2i) -> Array[Vector2i]:
+	var out: Array[Vector2i] = []
+	for d in DIRS4:
+		var back := c - d
+		if back.x < 0 or back.y < 0 or back.x >= GRID_COLS or back.y >= GRID_ROWS:
+			out.append(d)
+	return out
+
+# Whether c is one of `cells` or a 4-neighbor of one.
+static func _near(cells: Dictionary, c: Vector2i) -> bool:
+	if cells.has(c):
+		return true
+	for d in DIRS4:
+		if cells.has(c + d):
+			return true
+	return false
+
+# Whether the cells outside `blocked` stay 4-connected with `extra` blocked too.
+func _stays_connected(blocked: Dictionary, extra: Vector2i) -> bool:
+	var open := GRID_COLS * GRID_ROWS - blocked.size() - 1
+	var start := NO_CELL
+	for y in GRID_ROWS:
+		for x in GRID_COLS:
+			var c := Vector2i(x, y)
+			if c != extra and not blocked.has(c):
+				start = c
+				break
+		if start != NO_CELL:
+			break
+	if start == NO_CELL:
+		return true
+	var seen := {start: true}
+	var queue: Array[Vector2i] = [start]
+	while not queue.is_empty():
+		var c: Vector2i = queue.pop_back()
+		for d in DIRS4:
+			var n: Vector2i = c + d
+			if in_bounds(n) and n != extra and not blocked.has(n) and not seen.has(n):
+				seen[n] = true
+				queue.append(n)
+	return seen.size() == open
+
+func set_water(cells: Array) -> void:
+	water.clear()
+	for c in cells:
+		water[c] = true
+	_redraw_ground()
+
+func water_to_state() -> Array:
+	var out: Array = []
+	for c in water:
+		out.append({"x": c.x, "y": c.y})
+	return out
+
+func load_water(data: Array) -> void:
+	var cells: Array[Vector2i] = []
+	for w in data:
+		var c := Vector2i(int(w["x"]), int(w["y"]))
+		if in_bounds(c):
+			cells.append(c)
+	set_water(cells)
+
+# Moves units standing in water to the nearest free cell on their side (closest first, by
+# straight-line distance). Units with nowhere to go stay put. True if any moved.
+func move_units_out_of_water(enemy := false) -> bool:
+	var source: Dictionary = enemies if enemy else units
+	var moved := false
+	for c: Vector2i in source.keys():
+		if not has_water(c):
+			continue
+		var best := NO_CELL
+		var best_d := 0
+		for y in GRID_ROWS:
+			for x in GRID_COLS:
+				var n := Vector2i(x, y)
+				if is_free(n) and is_player_side(n) != enemy:
+					var d := (n - c).length_squared()
+					if best == NO_CELL or d < best_d:
+						best = n
+						best_d = d
+		if best == NO_CELL:
+			continue
+		var unit: Unit = source[c]
+		source.erase(c)
+		unit.cell = best
+		unit.position = _cell_pos(best)
+		unit.lift = lift_of(best)
+		source[best] = unit
+		moved = true
+	return moved
+
+# Random clusters of trees, each grown cell by cell from a random start, on dry ground.
+func generate_trees() -> void:
+	var cells := {}
+	for i in randi_range(TREE_CLUSTERS.x, TREE_CLUSTERS.y):
+		var start := Vector2i(randi() % GRID_COLS, randi() % GRID_ROWS)
+		if cells.has(start) or has_water(start):
+			continue
+		cells[start] = true
+		var cluster: Array[Vector2i] = [start]
+		var want := randi_range(TREE_CLUSTER_SIZE.x, TREE_CLUSTER_SIZE.y)
+		var tries := 0
+		while cluster.size() < want and tries < want * 10:
+			tries += 1
+			var c: Vector2i = cluster.pick_random() + DIRS4.pick_random()
+			if in_bounds(c) and not cells.has(c) and not has_water(c):
+				cells[c] = true
+				cluster.append(c)
+	set_trees(cells.keys())
+
+# Replaces the trees with one on each of these cells.
+func set_trees(cells: Array) -> void:
+	for c in trees:
+		trees[c].queue_free()
+	trees.clear()
+	for c in cells:
+		var tree := Node2D.new()
+		# Same position as a unit on that cell, so the y-sort layers them alike, but a hair
+		# higher so a unit standing in the forest is drawn in front of its trees.
+		tree.position = _cell_pos(c) - Vector2(0.0, TREE_SORT_NUDGE)
+		tree.draw.connect(_draw_tree.bind(tree, c))
+		_unit_layer.add_child(tree)
+		trees[c] = tree
+
+func trees_to_state() -> Array:
+	var out: Array = []
+	for c in trees:
+		out.append({"x": c.x, "y": c.y})
+	return out
+
+func load_trees(data: Array) -> void:
+	var cells: Array[Vector2i] = []
+	for t in data:
+		var c := Vector2i(int(t["x"]), int(t["y"]))
+		if in_bounds(c):
+			cells.append(c)
+	set_trees(cells)
+
+# The tree on its cell's (raised) ground.
+func _draw_tree(tree: Node2D, c: Vector2i) -> void:
+	tree.draw_texture(TREE_TEX, Vector2(0.0, TREE_SORT_NUDGE - lift_of(c)))
 
 func place_unit(c: Vector2i, card_id: String, enemy := false) -> void:
 	var unit := Unit.new()
@@ -300,13 +514,16 @@ func put_unit(unit: Unit, c: Vector2i) -> void:
 
 func load_units(data: Array, enemy := false) -> void:
 	for u in data:
-		place_unit(Vector2i(u["x"], u["y"]), u["card_id"], enemy)
+		var c := Vector2i(u["x"], u["y"])
+		place_unit(c, u["card_id"], enemy)
+		(enemies if enemy else units)[c].hold_position_seconds = float(u.get("hold", 0.0))
 
 func units_to_state(enemy := false) -> Array:
 	var source: Dictionary = enemies if enemy else units
 	var out: Array = []
 	for c in source:
-		out.append({"x": c.x, "y": c.y, "card_id": source[c].card_id})
+		var u: Unit = source[c]
+		out.append({"x": c.x, "y": c.y, "card_id": u.card_id, "hold": u.hold_position_seconds})
 	return out
 
 # Places enemies on random free cells of the right half. counts: card_id -> number.
@@ -315,7 +532,7 @@ func spawn_enemies(counts: Dictionary) -> void:
 	var free: Array[Vector2i] = []
 	for x in range(HALF_COLS, GRID_COLS):
 		for y in GRID_ROWS:
-			if not has_unit(Vector2i(x, y)):
+			if is_free(Vector2i(x, y)):
 				free.append(Vector2i(x, y))
 	free.shuffle()
 	for card_id in counts:
@@ -442,10 +659,10 @@ func _draw_cliff(ci: CanvasItem, c: Vector2i, max_h := INF) -> void:
 func _draw_surface(ci: CanvasItem, c: Vector2i, height: float) -> void:
 	var rect := _surface_rect(c)
 	var clip := Rect2(rect.position, Vector2(CELL_SIZE, height))
-	var tex := _grass_for(c)
+	var tex := WATER_TEX if has_water(c) else _grass_for(c)
 	var src := Rect2(0.0, 0.0, tex.get_width(), tex.get_height() * height / CELL_SIZE)
 	ci.draw_texture_rect_region(tex, clip, src)
-	if show_lines and is_player_side(c):
+	if show_lines and is_player_side(c) and not has_water(c):
 		_outline_clipped(ci, rect, clip, GRID_LINE, 1.0)
 
 # A drop highlight on cell c onto ci, cut to the top `height` px of its ground.

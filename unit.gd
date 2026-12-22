@@ -33,6 +33,19 @@ const DAMAGE_TEXT_GAP := 3.0  # px between the health bar and a damage number's 
 const HEALTH_BAR_BG := Color(0.0, 0.0, 0.0, 0.7)
 const HEALTH_BAR_PLAYER := Color(0.2, 0.85, 0.3)
 const HEALTH_BAR_ENEMY := Color(0.9, 0.25, 0.25)
+# Hold position: an hourglass and the seconds left ("4") over the unit while it's set to
+# hold (or still holding), drawn at a fixed on-screen size whatever the grid's zoom; in
+# combat also a white bar under the health bar counting the hold down.
+const HOURGLASS := preload("res://assets/icons/hourglass.png")
+const HOURGLASS_GAP := 1.0  # grid px between the hourglass's bottom and the health bar's top
+const HOLD_FONT := preload("res://assets/desc_font.tres")
+const HOLD_FONT_SIZE := 16
+const HOLD_TEXT_GAP := 1.0  # screen px between the hourglass and its seconds
+const HOLD_OUTLINE_SIZE := 4
+const HOLD_OUTLINE_COLOR := Color.BLACK
+const HOLD_TEXT_COLOR := Color.WHITE
+const HOLD_BAR_H := 1.0
+const HOLD_BAR_COLOR := Color.WHITE
 # Hit flash: the sprite turns white, then fades back over FLASH_T seconds.
 const FLASH_T := 0.2
 const FLASH_SHADER := """
@@ -91,6 +104,17 @@ var def := 0
 var speed := 0
 # How many cells away (diagonals counting as 1) the unit can hit: its "range" stat, else melee.
 var attack_range := MELEE_RANGE
+# Set before combat: seconds the unit stays put once combat starts (it still attacks
+# anything that comes within range). 0: moves right away.
+var hold_position_seconds := 0.0:
+	set(value):
+		hold_position_seconds = maxf(value, 0.0)
+		hold_left = hold_position_seconds
+# Seconds of holding left; counted down by Battle.
+var hold_left := 0.0:
+	set(value):
+		hold_left = maxf(value, 0.0)
+		_refresh_health_bar()
 var alive := true:
 	set(value):
 		alive = value
@@ -98,6 +122,8 @@ var alive := true:
 
 var anim := Anim.IDLE
 var dir := Dir.RIGHT
+# Walk animation speed multiplier, matching the walking speed (e.g. slowed in forest).
+var move_anim_scale := 1.0
 
 var _tex: Texture2D = null
 var _frame_size := CardData.DEFAULT_SPRITE_RES
@@ -108,6 +134,8 @@ var _accum := 0.0
 # Child drawn above every unit (z_index 1) so bars aren't covered by units lower on screen.
 # Not affected by the enemy palette material (CanvasItems don't inherit it by default).
 var _health_bar: Node2D = null
+# Child of the health bar node: the hourglass and seconds, counter-scaled against the zoom.
+var _hold_marker: Node2D = null
 # Child that redraws the sprite as a white silhouette over it, shown only while flashing.
 # Its own material, so enemies' palette swap underneath is untouched.
 var _flash: Node2D = null
@@ -119,6 +147,9 @@ func _ready() -> void:
 	_health_bar.position.y = -(lift + RISE)
 	_health_bar.draw.connect(_draw_health_bar)
 	add_child(_health_bar)
+	_hold_marker = Node2D.new()
+	_hold_marker.draw.connect(_draw_hold_marker)
+	_health_bar.add_child(_hold_marker)
 	_flash = Node2D.new()
 	_flash.material = _get_flash_material()
 	_flash.visible = false
@@ -130,16 +161,53 @@ func _ready() -> void:
 func _refresh_health_bar() -> void:
 	if _health_bar == null:
 		return
-	_health_bar.visible = show_health and alive
+	_health_bar.visible = alive and (show_health or hold_left > 0.0)
 	_health_bar.queue_redraw()
+	_hold_marker.visible = hold_left > 0.0
+	if _hold_marker.visible:
+		# Bottom center: just above the bars in combat; before combat, where they will be.
+		var bar_top := roundf(cell_size / 2.0 - HEALTH_BAR_RISE - HEALTH_BAR_SIZE.y / 2.0) - 1.0
+		var y := bar_top - HOURGLASS_GAP if show_health else bar_top + HEALTH_BAR_SIZE.y + 2.0
+		_hold_marker.position = Vector2(cell_size / 2.0, y)
+		_update_hold_marker_scale()
+		_hold_marker.queue_redraw()
 
+# Undo the grid's zoom so the marker is drawn 1:1 on screen.
+func _update_hold_marker_scale() -> void:
+	var s := _health_bar.get_global_transform().get_scale()
+	if s.x != 0.0 and s.y != 0.0:
+		_hold_marker.scale = Vector2.ONE / s
+
+# Hourglass, then the whole seconds left (rounded up), centered on the marker's origin, which
+# is the shared bottom of the icon and the text's baseline.
+func _draw_hold_marker() -> void:
+	var text := str(ceili(hold_left))
+	var icon := Vector2(HOURGLASS.get_size())
+	var text_w := HOLD_FONT.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, HOLD_FONT_SIZE).x
+	var x := -roundf((icon.x + HOLD_TEXT_GAP + text_w) / 2.0)
+	_hold_marker.draw_texture(HOURGLASS, Vector2(x, -icon.y))
+	var text_pos := Vector2(x + icon.x + HOLD_TEXT_GAP, 0.0)
+	_hold_marker.draw_string_outline(HOLD_FONT, text_pos, text, HORIZONTAL_ALIGNMENT_LEFT, -1, HOLD_FONT_SIZE, HOLD_OUTLINE_SIZE, HOLD_OUTLINE_COLOR)
+	_hold_marker.draw_string(HOLD_FONT, text_pos, text, HORIZONTAL_ALIGNMENT_LEFT, -1, HOLD_FONT_SIZE, HOLD_TEXT_COLOR)
+
+# Health bar and, while holding, the hold countdown bar under it (in combat only; the
+# hourglass marker is a child node).
 func _draw_health_bar() -> void:
 	var size := HEALTH_BAR_SIZE
 	var pos := (Vector2(cell_size, cell_size) / 2.0 - Vector2(size.x / 2.0, HEALTH_BAR_RISE + size.y / 2.0)).round()
-	_health_bar.draw_rect(Rect2(pos - Vector2.ONE, size + Vector2(2.0, 2.0)), HEALTH_BAR_BG)
+	var holding := hold_left > 0.0
+	if not show_health:
+		return
+	# Holding: the background grows to fit a 1px gap and the countdown bar under the fill.
+	var bg_h := size.y + 2.0 + (1.0 + HOLD_BAR_H if holding else 0.0)
+	_health_bar.draw_rect(Rect2(pos - Vector2.ONE, Vector2(size.x + 2.0, bg_h)), HEALTH_BAR_BG)
 	var frac := clampf(float(hp) / float(max_hp), 0.0, 1.0) if max_hp > 0 else 0.0
 	var fill := Rect2(pos, Vector2(roundf(size.x * frac), size.y))
 	_health_bar.draw_rect(fill, health_color())
+	if holding and hold_position_seconds > 0.0:
+		var hold_frac := clampf(hold_left / hold_position_seconds, 0.0, 1.0)
+		var bar := Rect2(pos + Vector2(0.0, size.y + 1.0), Vector2(ceilf(size.x * hold_frac), HOLD_BAR_H))
+		_health_bar.draw_rect(bar, HOLD_BAR_COLOR)
 
 # The health bar's fill color, by side (also used for the damage numbers this unit deals).
 func health_color() -> Color:
@@ -252,7 +320,9 @@ func _cycle_len() -> int:
 	return _frames if _frames > 1 else FALLBACK_CYCLE_FRAMES
 
 func _process(delta: float) -> void:
-	var fps: float = ANIM_FPS[anim]
+	if _hold_marker.visible:
+		_update_hold_marker_scale()  # follows zoom changes
+	var fps: float = ANIM_FPS[anim] * (move_anim_scale if anim == Anim.MOVE else 1.0)
 	_accum += delta
 	var advance := int(_accum * fps)
 	if advance <= 0:

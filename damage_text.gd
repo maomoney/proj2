@@ -1,8 +1,9 @@
 extends Node2D
 class_name DamageText
 
-# Floating damage number: rises and fades out, then frees itself. Bonus damage (e.g. high
-# ground) shows after the base amount in parens: "2 (+0.6)".
+# Floating damage number: rises and fades out, then frees itself. Shows the total dealt,
+# then how much terrain added (high ground) or took off (forest) in parens: "3 (+1)",
+# "1 (-1)".
 # Drawn at a fixed on-screen size whatever the grid's zoom, so the pixel font stays crisp.
 
 const FONT := preload("res://assets/desc_font.tres")
@@ -18,12 +19,18 @@ var _text := ""
 var _color := Color.WHITE
 var _t := 0.0
 
-# pos: grid-local point the text is centered above. bonus: 0 for none.
-static func create(pos: Vector2, base: float, bonus: float, color: Color) -> DamageText:
+# pos: grid-local point the text is centered above. modifier: total minus the base damage,
+# 0 for none.
+static func create(pos: Vector2, total: float, modifier: float, color: Color) -> DamageText:
 	var d := DamageText.new()
 	d._color = color
 	d.position = pos + Vector2(randf_range(-JITTER, JITTER), 0.0)
-	d._text = _fmt(base) + (" (+%s)" % _fmt(bonus) if bonus > 0.0 else "")
+	d._text = _fmt(total)
+	var m := snappedf(modifier, 0.1)
+	if m > 0.0:
+		d._text += " (+%s)" % _fmt(m)
+	elif m < 0.0:
+		d._text += " (-%s)" % _fmt(-m)
 	return d
 
 # Whole numbers without a decimal point, others to one decimal.

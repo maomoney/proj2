@@ -55,3 +55,26 @@ feature:
 - can click-drag multi-selected units:
   - can move back to hand (re-create multiple cards)
   - can move to different area of map (preserve relative positions)
+
+
+feature:
+- hold position: prior to start of combat, can configure units to wait X seconds before moving
+- add slider in unit stats panel to set hold_position_seconds - use hourglass icon: assets/icons/hourglass.png
+  - can also configure via multi-select
+- add hourglass icon over units where hold_position_seconds != 0
+- units holding position will not move but will attack if enemy comes within range
+- add white bar for countdown when combat starts
+
+feature:
+- generate random clusters of trees as part of battlegrid: assets/map/tree.png
+- trees are obstacles - units cannot move through trees
+  - pathing algorithm accounts for trees
+- on enter battlefield - if unit occupies same cell as a tree, move to nearest empty cell
+
+feature:
+- generate rivers using assets/map/water.png
+- water tiles are impassable - units cannot move through water
+  - pathing algorithm accounts for water
+- on enter battlefield - if unit occupies same cell as water, move to nearest non-water cell
+- water only appears on elevation 0 cells
+- ensure no islands - all non-water cells must be pathable

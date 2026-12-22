@@ -29,24 +29,28 @@ const UNITS: Dictionary = {
 		"hp":			10,
 		"def":          0,
 		"range":		3,  # cells
-		"speed": 		1
-	},
-	"chariot": {
-		"name":        "Chariot",
-		"description": "Ancient cavalry unit",
-		"cost":        5,
-		"icon_png": 	preload("res://assets/icons/Icons_RPG.png"),  # optional png override
-		"icon":    	 	Vector2i(10, 0),
-		"upkeep": 		{"food": 1, "horse": 1},
-		"atk":			2,
-		"hp":			20,
-		"def":          1,
-		"speed": 		2,
-		"sprite": 		"assets/units/chariot.png",
+		"speed": 		1,
+		"sprite": 		"assets/units/templates_archer.png",
 		"spriteRes": 	"64,80",
-		"spriteFPS": 	"12",
+		"spriteFPS": 	"8",
 		"spriteRow": 	"1"
 	},
+	# "chariot": {
+	# 	"name":        "Chariot",
+	# 	"description": "Ancient cavalry unit",
+	# 	"cost":        5,
+	# 	"icon_png": 	preload("res://assets/icons/Icons_RPG.png"),  # optional png override
+	# 	"icon":    	 	Vector2i(10, 0),
+	# 	"upkeep": 		{"food": 1, "horse": 1},
+	# 	"atk":			2,
+	# 	"hp":			20,
+	# 	"def":          1,
+	# 	"speed": 		2,
+	# 	"sprite": 		"assets/units/chariot.png",
+	# 	"spriteRes": 	"64,80",
+	# 	"spriteFPS": 	"12",
+	# 	"spriteRow": 	"1"
+	# },
 }
 
 const BUILDINGS: Dictionary = {

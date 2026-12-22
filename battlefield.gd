@@ -63,6 +63,7 @@ func _ready() -> void:
 	_hand.spawn()
 	_panel = UnitPanel.new()
 	_panel.grid = _grid
+	_panel.hold_changed.connect(_on_hold_changed)
 	$UI.add_child(_panel)
 	$UI.move_child(_panel, $UI/SummaryBlocker.get_index())  # under the battle summary
 	_box = Control.new()
@@ -71,14 +72,24 @@ func _ready() -> void:
 	_box.draw.connect(_draw_box)
 	$UI.add_child(_box)
 	$UI.move_child(_box, $UI/SummaryBlocker.get_index())
-	# Terrain and enemies are generated once per battle (each turn); a saved battle keeps them.
+	# Terrain (elevation, rivers and trees) and enemies are generated once per battle (each
+	# turn); a saved battle keeps them.
 	var cells := BattleGrid.GRID_COLS * BattleGrid.GRID_ROWS
 	if GameState.battle_enemies.is_empty() or GameState.battle_elevation.size() != cells:
 		_grid.generate_elevation()
+		_grid.generate_water()
+		_grid.generate_trees()
 		GameState.battle_elevation = _grid.elevation.duplicate()
+		GameState.battle_water = _grid.water_to_state()
+		GameState.battle_trees = _grid.trees_to_state()
 	else:
 		_grid.set_elevation(GameState.battle_elevation)
+		_grid.load_water(GameState.battle_water)
+		_grid.load_trees(GameState.battle_trees)
 	_grid.load_units(GameState.battle_units)
+	# Last turn's placement may stand where a river runs this turn.
+	if _grid.move_units_out_of_water():
+		GameState.battle_units = _grid.units_to_state()
 	if GameState.battle_enemies.is_empty():
 		_grid.spawn_enemies(ENEMIES.get_enemies(GameState.turn))
 		GameState.battle_enemies = _grid.units_to_state(true)
@@ -208,6 +219,12 @@ func _update_panel() -> void:
 		_panel.units = none
 	else:
 		_panel.units = _selection
+	# Hold position is set before combat, for player units only.
+	_panel.hold_editable = _battle == null and _selection.all(func(u: Unit) -> bool: return not u.enemy)
+
+# The panel's slider changed the selection's hold time: keep it with the placement.
+func _on_hold_changed() -> void:
+	GameState.battle_units = _grid.units_to_state()
 
 static func _no_cells() -> Array[Vector2i]:
 	var out: Array[Vector2i] = []
@@ -300,7 +317,8 @@ func _draw_count(badge: Node2D, n: int) -> void:
 	badge.draw_string(COUNT_FONT, Vector2(r.position.x, baseline), s, HORIZONTAL_ALIGNMENT_CENTER, r.size.x, COUNT_FONT_SIZE, COUNT_TEXT)
 
 # Released over the hand: each unit back to a card. Where every unit lands on a free player
-# cell: they move there. Anywhere else: back to the cells they came from.
+# cell: they move there. Anywhere else: back to the cells they came from. Units put down on
+# the field end up selected (the whole group, for a multi-drag).
 func _drop_units() -> void:
 	var units := _dragged
 	_dragged = []
@@ -321,6 +339,7 @@ func _drop_units() -> void:
 			u.z_index = 0
 			u.visible = true
 			_grid.put_unit(u, cells[i] if not cells.is_empty() else u.cell)
+		_selection = units
 	_grid.highlight_cells = _no_cells()
 	_grid.show_lines = false
 	GameState.battle_units = _grid.units_to_state()
@@ -337,7 +356,7 @@ func _drop_cells(units: Array[Unit]) -> Array[Vector2i]:
 		return out
 	for u in units:
 		var c := anchor + u.cell - lead.cell
-		if not _grid.in_bounds(c) or _grid.has_unit(c) or not _grid.is_player_side(c):
+		if not _grid.is_free(c) or not _grid.is_player_side(c):
 			out.clear()
 			return out
 		out.append(c)
@@ -348,7 +367,7 @@ func _over_hand() -> bool:
 	var zone_top := minf(_hand.hand_top_y(), get_viewport_rect().size.y - HAND_RETURN_ZONE)
 	return get_viewport().get_mouse_position().y >= zone_top
 
-# Hand drop handler: a unit card released over an empty cell is placed there.
+# Hand drop handler: a unit card released over an empty cell is placed there, and selected.
 func _on_card_dropped(card: Node2D) -> bool:
 	_grid.highlight_cells = _no_cells()
 	if _battle != null:
@@ -357,6 +376,7 @@ func _on_card_dropped(card: Node2D) -> bool:
 	if c == BattleGrid.NO_CELL:
 		return false
 	_grid.place_unit(c, card.card_id)
+	_selection = [_grid.units[c]]
 	_hand.remove_card(card)
 	GameState.battle_units = _grid.units_to_state()
 	return true
@@ -370,7 +390,7 @@ func _drop_cell(card: Node2D) -> Vector2i:
 	else:
 		point = card.to_global(card.drag_offset)
 	var c := _grid.cell_at(point)
-	if c == BattleGrid.NO_CELL or _grid.has_unit(c) or not _grid.is_player_side(c):
+	if c == BattleGrid.NO_CELL or not _grid.is_free(c) or not _grid.is_player_side(c):
 		return BattleGrid.NO_CELL
 	return c
 
@@ -410,5 +430,7 @@ func _on_return_to_shop_pressed() -> void:
 	GameState.turn += 1
 	GameState.battle_enemies.clear()
 	GameState.battle_elevation.clear()
+	GameState.battle_trees.clear()
+	GameState.battle_water.clear()
 	GameState.input_blocked = false
 	get_tree().change_scene_to_file("res://shop.tscn")
