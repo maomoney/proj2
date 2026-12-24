@@ -27,7 +27,7 @@ const ICON_X := 10.0
 const VALUE_X := 22.0
 const HP_ICON_GAP := 2.0       # between an icon and its value in the list
 const LIST_ITEM_GAP := 4.0     # between the hold time and the hp in the list
-const ELEVATION_ICON_COLOR := BattleGrid.CLIFF_COLOR
+const ELEVATION_ICON_COLOR := Grid.CLIFF_COLOR
 # Hold position slider: hourglass, track, then the value ("3"), along the panel's bottom.
 const HOLD_MAX := 15.0
 const HOLD_STEP := 1.0

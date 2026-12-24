@@ -19,13 +19,6 @@ var tiles: Array = []
 var battle_units: Array = []
 # Enemy units on the battlefield, same shape; spawned on entering, cleared on returning to the shop.
 var battle_enemies: Array = []
-# Battlefield terrain height per cell (0-2), row-major (index y * cols + x). Generated with
-# the enemies, so it's fresh each turn; empty means not generated yet.
-var battle_elevation: Array[int] = []
-# Battlefield tree cells: [{"x": int, "y": int}]; generated with the elevation.
-var battle_trees: Array = []
-# Battlefield water cells (rivers), same shape; generated with the elevation.
-var battle_water: Array = []
 # Town terrain height per cell, row-major (index y * cols + x); generated once per game,
 # empty means not generated yet.
 var town_elevation: Array[int] = []
@@ -51,9 +44,6 @@ func save_game(p_cards: Array, p_hand_cards: Array[String], p_gold: int, p_scien
 		"town_water":       town_water,
 		"battle_units":     battle_units,
 		"battle_enemies":   battle_enemies,
-		"battle_elevation": battle_elevation,
-		"battle_trees":     battle_trees,
-		"battle_water":     battle_water,
 		"turn":             turn,
 	}
 	for card in p_cards:
@@ -78,15 +68,6 @@ func load_game() -> Dictionary:
 	battle_enemies = []
 	for u in raw.get("battle_enemies", []):
 		battle_enemies.append({"x": int(u["x"]), "y": int(u["y"]), "card_id": str(u["card_id"])})
-	battle_elevation.clear()
-	for e in raw.get("battle_elevation", []):
-		battle_elevation.append(int(e))
-	battle_trees = []
-	for t in raw.get("battle_trees", []):
-		battle_trees.append({"x": int(t["x"]), "y": int(t["y"])})
-	battle_water = []
-	for w in raw.get("battle_water", []):
-		battle_water.append({"x": int(w["x"]), "y": int(w["y"])})
 	battle_units = []
 	for u in raw.get("battle_units", []):
 		battle_units.append({"x": int(u["x"]), "y": int(u["y"]), "card_id": str(u["card_id"]),

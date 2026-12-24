@@ -1,82 +1,66 @@
 extends Node2D
 class_name BattleGrid
 
-# Fixed battlefield: every cell is open ground (no exploration).
-const GRID_COLS := 20
-const GRID_ROWS := 10
-# Columns on each side: the left half is the player's, the right half the enemies'.
-const HALF_COLS := GRID_COLS >> 1
-const CELL_SIZE := 32
-const GRID_OFFSET := Vector2(30, -15)  # shift from screen center
+# The battlefield: the town map (Grid) as it stands, with a finer grid laid over it for the
+# units. Each map cell (Grid.CELL_SIZE px) is SUBDIV x SUBDIV battle cells (CELL_SIZE px);
+# the ground, trees and buildings are drawn per map cell, with the map's own art, in the
+# same places as in the town, while units stand on, walk and fight across battle cells.
+#
+# Explored map cells are the player's side; explorable ones (unexplored, next to explored
+# ground) are where enemies spawn, outlined in dotted red. Other map cells are neither drawn
+# nor usable. Nothing can stand on or cross water; forest slows units walking through it and
+# shields units standing in it (see Battle). Units can stand on and cross buildings, which
+# turn see-through (BUILDING_UNDER_UNIT_ALPHA) while any unit is on their map cell.
+
+const SUBDIV := 2
+@warning_ignore("integer_division")
+const CELL_SIZE := Grid.CELL_SIZE / SUBDIV
+const GRID_COLS := Grid.GRID_COLS * SUBDIV
+const GRID_ROWS := Grid.GRID_ROWS * SUBDIV
+# Same placement on screen as the town map, so the two line up.
+const GRID_OFFSET := Grid.GRID_OFFSET
 const GRID_LINE := Color(1, 1, 1, 0.5)
 const HIGHLIGHT_FILL := Color(0.2, 0.9, 0.3, 0.3)
 const HIGHLIGHT_LINE := Color(0.2, 0.9, 0.3, 1.0)
 const SELECTED_LINE := Color.WHITE
 const HOVER_LINE := Color(1.0, 1.0, 1.0, 0.35)
 const ENEMY_SIDE_LINE := Color(0.9, 0.2, 0.2, 1.0)
+const ENEMY_SIDE_FILL := Color(0.9, 0.2, 0.2, 0.3)
 const ENEMY_SIDE_DASH := 4.0
 const NO_CELL := Vector2i(-1, -1)
-# Terrain height: each cell is 0..MAX_ELEVATION, within 1 of all 8 neighbors, and drawn
-# ELEVATION_STEP px higher per level, with a cliff face showing below its south edge.
-const MAX_ELEVATION := 3
-const ELEVATION_STEP := 12
-const CLIFF_COLOR := Color("8f563b")
-const CLIFF_SHADE := Color("663931")
-# Edge strips along the far, left and right sides of raised ground, where it drops to a lower
-# neighbor, just outside the ground (inner side on its edge). Each is drawn as a left edge
-# (inner side at x = 0, CELL_SIZE tall), stretched along the cell's side; mirrored for right
-# edges and transposed (outer side up) for far edges.
-const RIDGE_TEXS: Array[Texture2D] = [
-	preload("res://assets/map/cliffedge.png")
-]
-
-# Random terrain: this many hills (min, max), each this many cells across in radius (min, max).
-const HILL_COUNT := Vector2i(3, 8)
-const HILL_RADIUS := Vector2(1.5, 4.5)
-# Random trees: this many clusters (min, max) of this many cells each (min, max). Forest
-# slows units walking through it and shields units standing in it (see Battle).
-const TREE_TEX := preload("res://assets/map/tree.png")
-const TREE_CLUSTERS := Vector2i(8, 12)
-const TREE_CLUSTER_SIZE := Vector2i(1, 5)
-const TREE_SORT_NUDGE := 0.01  # see set_trees
-# Rivers: this many (min, max), each a short winding stream of up to RIVER_MAX_LENGTH cells
-# of flat (elevation 0) ground, starting at the map edge. Water is impassable: nothing can stand on it or cross it. A
-# river ends before any cell that would cut the dry ground in two, so every dry cell can
-# still reach every other.
-const WATER_TEX := preload("res://assets/map/water.png")
-const RIVER_COUNT := Vector2i(2, 4)
-const RIVER_MAX_LENGTH := 7
-const RIVER_STRAIGHTNESS := 0.6  # chance a river keeps its direction at each cell (if it can)
+# Terrain height (see Grid): ground, and units standing on it, are drawn ELEVATION_STEP px
+# higher per level.
+const MAX_ELEVATION := Grid.MAX_ELEVATION
+const ELEVATION_STEP := Grid.ELEVATION_STEP
+# See set_map: trees and buildings sort a hair above units on the same row.
+const SORT_NUDGE := 0.01
+# A building's opacity while a unit stands (or walks, or is dragged) on its map cell.
+const BUILDING_UNDER_UNIT_ALPHA := 0.5
 const DIRS4: Array[Vector2i] = [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]
 const ENEMIES := preload("res://enemies.gd")
 const ZOOM_MIN := 1.0 / 3.0
 const ZOOM_MAX := 2.0
 const ZOOM_STEP := 1.1
-const ZOOM_INITIAL := 2.0 / 3.0
+const ZOOM_INITIAL := Grid.ZOOM_INITIAL
 # Trackpad two-finger scroll reports many small deltas per gesture rather than one
 # discrete step, so it's converted to zoom via this exponent instead of ZOOM_STEP.
 const ZOOM_SCROLL_SENSITIVITY := 0.02
-const GRASS_TEXS: Array[Texture2D] = [
-	preload("res://assets/map/grass32p1.png"),
-	preload("res://assets/map/grass32p2.png"),
-	preload("res://assets/map/grass32p3.png"),
-	preload("res://assets/map/grass32p4.png"),
-	preload("res://assets/map/grass32p5.png"),
-	preload("res://assets/map/grass32p6.png"),
-]
 
 
 var units: Dictionary = {}  # Vector2i -> Unit (player)
 var enemies: Dictionary = {}  # Vector2i -> Unit (enemy)
-# Elevation per cell, row-major (index y * GRID_COLS + x).
-var elevation: Array[int] = []
-var trees: Dictionary = {}  # Vector2i -> Node2D: the tree on each tree cell (in _unit_layer)
-var water: Dictionary = {}  # Vector2i -> true for each water cell
+# The map, per map cell (see map_cell_of). Elevation is row-major (y * Grid.GRID_COLS + x).
+var _elevation: Array[int] = []
+var _water: Dictionary = {}  # map cell -> true
+var _trees: Dictionary = {}  # map cell -> Node2D: its tree (in _unit_layer)
+var _buildings: Dictionary = {}  # map cell -> Tile (in _unit_layer)
+var _player_land: Dictionary = {}  # map cell -> true: explored
+var _enemy_land: Dictionary = {}  # map cell -> true: explorable
 var _unit_layer := Node2D.new()
-# One per row (but the top one), in _unit_layer: redraws the ground of each cell standing
-# higher than the cell above it, y-sorted so it covers units in the row above.
+# One per map row (but the top one), in _unit_layer: redraws the ground of each map cell
+# standing higher than the cell above it, y-sorted so it covers what stands in the row above.
 var _lips: Array[Node2D] = []
-# Drawn above the units: the enemy-side box (raised ground would otherwise hide parts of it).
+# Drawn above the units: the enemy-side outline (raised ground would otherwise hide parts of it).
 var _overlay := Node2D.new()
 var _pan := Vector2.ZERO
 var _panning := false
@@ -101,14 +85,15 @@ var hover_cell := NO_CELL:
 			hover_cell = value
 			_redraw_ground()
 
-# Grid lines on the player side (where units can be placed), shown while dragging.
-# Dotted red outline of the enemy half (placement phase only).
+# Dotted red outline and red tint of the enemy side (placement phase only).
 var show_enemy_side := true:
 	set(value):
 		if show_enemy_side != value:
 			show_enemy_side = value
+			_redraw_ground()
 			_overlay.queue_redraw()
 
+# Grid lines on the player side (where units can be placed), shown while dragging.
 var show_lines := false:
 	set(value):
 		if show_lines != value:
@@ -116,7 +101,7 @@ var show_lines := false:
 			_redraw_ground()
 
 func _init() -> void:
-	elevation.resize(GRID_COLS * GRID_ROWS)  # all 0 (flat)
+	_elevation.resize(Grid.GRID_COLS * Grid.GRID_ROWS)  # all 0 (flat)
 
 func _ready() -> void:
 	# Units overhang neighboring cells, so lower rows draw on top. They live in their own
@@ -124,11 +109,11 @@ func _ready() -> void:
 	# which would hide units above the center under the grid's ground drawing.
 	_unit_layer.y_sort_enabled = true
 	add_child(_unit_layer)
-	for row in range(1, GRID_ROWS):
+	for row in range(1, Grid.GRID_ROWS):
 		var lip := Node2D.new()
-		# Sorts after units whose center is in the row above, before those in this row
-		# (a unit's position is its cell's top-left, half a cell above its center).
-		lip.position.y = _cell_pos(Vector2i(0, row)).y - CELL_SIZE / 2.0
+		# Sorts after units whose center is in the battle row above this map row, before
+		# those in it (a unit's position is its cell's top-left, half a cell above its center).
+		lip.position.y = _cell_pos(Vector2i(0, row * SUBDIV)).y - CELL_SIZE / 2.0
 		lip.draw.connect(_draw_lip.bind(lip, row))
 		_unit_layer.add_child(lip)
 		_lips.append(lip)
@@ -140,10 +125,6 @@ func _ready() -> void:
 
 func _grid_size() -> Vector2:
 	return Vector2(GRID_COLS, GRID_ROWS) * CELL_SIZE
-
-# The field in grid-local coordinates (the node origin is its center).
-func local_rect() -> Rect2:
-	return Rect2(-_grid_size() / 2.0, _grid_size())
 
 # The node origin is the grid's center, so zoom scales around the middle.
 func _base_position() -> Vector2:
@@ -175,19 +156,50 @@ func cell_at(global_pos: Vector2) -> Vector2i:
 	var local := (global_pos - global_position) / scale.x + _grid_size() / 2.0
 	var c := Vector2i((local / CELL_SIZE).floor())
 	# Raised ground reaches up over the rows above it, and is drawn on top of them, so a
-	# cell further down wins where it covers the point; the lowest row is drawn last.
+	# (drawn) cell further down wins where it covers the point; the lowest row is drawn last.
 	for dy in range(_max_lift_rows(), 0, -1):
 		var below := c + Vector2i(0, dy)
-		if in_bounds(below) and local.y >= below.y * CELL_SIZE - lift_of(below):
+		if is_drawn(below) and local.y >= below.y * CELL_SIZE - lift_of(below):
 			return below
-	return c if in_bounds(c) else NO_CELL
+	return c if is_drawn(c) else NO_CELL
 
 # How many rows up the highest ground can reach over.
 func _max_lift_rows() -> int:
 	return ceili(float(MAX_ELEVATION * ELEVATION_STEP) / CELL_SIZE)
 
+# The map cell (Grid cell) a battle cell is part of. c must be in bounds.
+@warning_ignore("integer_division")
+static func map_cell_of(c: Vector2i) -> Vector2i:
+	return c / SUBDIV
+
+static func _map_in_bounds(m: Vector2i) -> bool:
+	return m.x >= 0 and m.y >= 0 and m.x < Grid.GRID_COLS and m.y < Grid.GRID_ROWS
+
+# The flat field's top-left of a map cell.
+func _map_pos(m: Vector2i) -> Vector2:
+	return _cell_pos(m * SUBDIV)
+
+# A map cell's ground as drawn: its flat square raised by its elevation.
+func _map_rect(m: Vector2i) -> Rect2:
+	var size := Vector2(Grid.CELL_SIZE, Grid.CELL_SIZE)
+	return Rect2(_map_pos(m) - Vector2(0.0, _map_lift(m)), size)
+
+func _map_elevation(m: Vector2i) -> int:
+	return _elevation[m.y * Grid.GRID_COLS + m.x]
+
+func _map_lift(m: Vector2i) -> float:
+	return float(_map_elevation(m) * ELEVATION_STEP)
+
+# Elevation of a map cell, with beyond the map counting as flat.
+func _level_or_flat(m: Vector2i) -> int:
+	return _map_elevation(m) if _map_in_bounds(m) else 0
+
+# Whether a map cell is part of the battlefield: explored or explorable.
+func _map_drawn(m: Vector2i) -> bool:
+	return _player_land.has(m) or _enemy_land.has(m)
+
 func elevation_at(c: Vector2i) -> int:
-	return elevation[c.y * GRID_COLS + c.x]
+	return _map_elevation(map_cell_of(c))
 
 # How far a cell's ground, and a unit standing on it, is drawn above the flat field.
 func lift_of(c: Vector2i) -> float:
@@ -206,265 +218,141 @@ func _cell_under(p: Vector2) -> Vector2i:
 	var c := Vector2i(((p + _grid_size() / 2.0) / CELL_SIZE).floor())
 	return c.clamp(Vector2i.ZERO, Vector2i(GRID_COLS - 1, GRID_ROWS - 1))
 
-# Loads saved elevation (row-major). Data of the wrong size leaves the field flat.
-func set_elevation(data: Array) -> void:
-	if data.size() == elevation.size():
-		elevation.assign(data)
-	_elevation_changed()
-
-# Random rolling terrain: a few round hills, 2 high in the middle and 1 around it.
-func generate_elevation() -> void:
-	elevation.fill(0)
-	for i in randi_range(HILL_COUNT.x, HILL_COUNT.y):
-		var center := Vector2(randf() * GRID_COLS, randf() * GRID_ROWS)
-		var radius := randf_range(HILL_RADIUS.x, HILL_RADIUS.y)
-		for y in GRID_ROWS:
-			for x in GRID_COLS:
-				var d := (Vector2(x, y) + Vector2(0.5, 0.5)).distance_to(center)
-				if d < radius:
-					var k := y * GRID_COLS + x
-					elevation[k] = maxi(elevation[k], ceili(MAX_ELEVATION * (1.0 - d / radius)))
-	_elevation_changed()
-
-func _elevation_changed() -> void:
-	_enforce_slopes()
+# Lays out the town map (see GameState): elevation (row-major, per map cell; flat if the
+# size is wrong), water and tree cells ([{"x", "y"}]), buildings ([{"x", "y", "card_id"}])
+# and explored cells (empty: the start region, as on a fresh map).
+func set_map(elevation: Array, water: Array, trees: Array, buildings: Array, explored: Array) -> void:
+	_elevation.fill(0)
+	if elevation.size() == _elevation.size():
+		_elevation.assign(elevation)
+	_player_land.clear()
+	for e in explored:
+		_player_land[Vector2i(int(e["x"]), int(e["y"]))] = true
+	if _player_land.is_empty():
+		for m in Grid.start_cells():
+			_player_land[m] = true
+	_enemy_land.clear()
+	for m in _player_land:
+		for d in DIRS4:
+			var n: Vector2i = m + d
+			if _map_in_bounds(n) and not _player_land.has(n):
+				_enemy_land[n] = true
+	_water.clear()
+	for w in water:
+		_water[Vector2i(int(w["x"]), int(w["y"]))] = true
+	for m in _trees:
+		_trees[m].queue_free()
+	_trees.clear()
+	for t in trees:
+		var m := Vector2i(int(t["x"]), int(t["y"]))
+		if not _map_drawn(m):
+			continue
+		var tree := Node2D.new()
+		# Same position as a unit on the map cell's top battle row, so the y-sort layers
+		# them alike, but a hair higher so a unit standing in the forest is drawn in front.
+		tree.position = _map_pos(m) - Vector2(0.0, SORT_NUDGE)
+		tree.draw.connect(_draw_tree.bind(tree, m))
+		_unit_layer.add_child(tree)
+		_trees[m] = tree
+	for m in _buildings:
+		_buildings[m].queue_free()
+	_buildings.clear()
+	for b in buildings:
+		var m := Vector2i(int(b["x"]), int(b["y"]))
+		if not _map_drawn(m):
+			continue
+		var tile := Tile.new()
+		tile.tile_size = Grid.CELL_SIZE
+		tile.cell = m
+		tile.card_id = str(b["card_id"])
+		tile.position = _map_pos(m) - Vector2(0.0, SORT_NUDGE)  # as a tree, see above
+		tile.lift = _map_lift(m)
+		_unit_layer.add_child(tile)
+		_buildings[m] = tile
 	for c in units:
 		units[c].lift = lift_of(c)
 	for c in enemies:
 		enemies[c].lift = lift_of(c)
-	for c in trees:
-		trees[c].queue_redraw()
 	_redraw_ground()
 	_overlay.queue_redraw()
+
+# Buildings with a unit on their map cell turn see-through. Goes by where units are drawn
+# (their centers), so it follows them as they walk in combat and while being dragged.
+func _process(_delta: float) -> void:
+	if _buildings.is_empty():
+		return
+	var occupied := {}  # map cell -> true
+	for n in _unit_layer.get_children():
+		var u := n as Unit
+		if u != null and u.alive and u.visible:
+			occupied[map_cell_of(_cell_under(u.center()))] = true
+	for m in _buildings:
+		_buildings[m].modulate.a = BUILDING_UNDER_UNIT_ALPHA if occupied.has(m) else 1.0
 
 func _redraw_ground() -> void:
 	queue_redraw()
 	for lip in _lips:
 		lip.queue_redraw()
 
-# Clamps to 0..MAX_ELEVATION, then lowers cells until each is within 1 level of all 8
-# neighbors. Only ever lowering, so it always settles.
-func _enforce_slopes() -> void:
-	for k in elevation.size():
-		elevation[k] = clampi(elevation[k], 0, MAX_ELEVATION)
-	var changed := true
-	while changed:
-		changed = false
-		for y in GRID_ROWS:
-			for x in GRID_COLS:
-				var lowest := MAX_ELEVATION
-				for dy in range(-1, 2):
-					for dx in range(-1, 2):
-						var n := Vector2i(x + dx, y + dy)
-						if (dx != 0 or dy != 0) and in_bounds(n):
-							lowest = mini(lowest, elevation_at(n))
-				var k := y * GRID_COLS + x
-				if elevation[k] > lowest + 1:
-					elevation[k] = lowest + 1
-					changed = true
+# Whether a cell is on the battlefield (its map cell is explored or explorable).
+func is_drawn(c: Vector2i) -> bool:
+	return in_bounds(c) and _map_drawn(map_cell_of(c))
 
-# Player units may only be placed on the left half of the field.
+# Player units may only be placed on explored ground.
 func is_player_side(c: Vector2i) -> bool:
-	return c.x < HALF_COLS
+	return in_bounds(c) and _player_land.has(map_cell_of(c))
+
+# Enemies spawn on explorable ground.
+func is_enemy_side(c: Vector2i) -> bool:
+	return in_bounds(c) and _enemy_land.has(map_cell_of(c))
 
 # True if a player or enemy unit occupies the cell.
 func has_unit(c: Vector2i) -> bool:
 	return units.has(c) or enemies.has(c)
 
 func has_tree(c: Vector2i) -> bool:
-	return trees.has(c)
+	return in_bounds(c) and _trees.has(map_cell_of(c))
 
 func has_water(c: Vector2i) -> bool:
-	return water.has(c)
+	return in_bounds(c) and _water.has(map_cell_of(c))
 
-# An in-bounds dry cell with no unit (forest or not).
+# A battlefield cell units can stand on and walk through (forest, building or not): no water.
+func is_passable(c: Vector2i) -> bool:
+	return is_drawn(c) and not has_water(c)
+
+# A passable cell with no unit.
 func is_free(c: Vector2i) -> bool:
-	return in_bounds(c) and not has_unit(c) and not has_water(c)
+	return is_passable(c) and not has_unit(c)
 
-# Random rivers (see RIVER_COUNT). Call after the elevation is set, before the trees.
-func generate_water() -> void:
-	var cells := {}
-	for i in randi_range(RIVER_COUNT.x, RIVER_COUNT.y):
-		for c in _river_path(cells):
-			if not _stays_connected(cells, c):
-				break  # stop here rather than leave a piece cut off from the edge
-			cells[c] = true
-	set_water(cells.keys())
-
-# A random walk of up to RIVER_MAX_LENGTH flat cells (4-directional, no cell twice, none on
-# or next to `taken`, so rivers don't merge into longer ones) from a random flat cell on the
-# map edge, heading inward and tending to keep its direction. Empty if there's no free flat
-# edge cell.
-func _river_path(taken: Dictionary) -> Array[Vector2i]:
-	var out: Array[Vector2i] = []
-	var edge: Array[Vector2i] = []
-	for y in GRID_ROWS:
-		for x in GRID_COLS:
-			var c := Vector2i(x, y)
-			if _inward(c).size() > 0 and elevation_at(c) == 0 and not _near(taken, c):
-				edge.append(c)
-	if edge.is_empty():
-		return out
-	var cur: Vector2i = edge.pick_random()
-	out.append(cur)
-	var dir: Vector2i = _inward(cur).pick_random()
-	while out.size() < RIVER_MAX_LENGTH:
-		var options: Array[Vector2i] = []
-		for d in DIRS4:
-			var n := cur + d
-			if in_bounds(n) and elevation_at(n) == 0 and not _near(taken, n) and not out.has(n):
-				options.append(d)
-		if options.is_empty():
-			break
-		if not (options.has(dir) and randf() < RIVER_STRAIGHTNESS):
-			dir = options.pick_random()
-		cur += dir
-		out.append(cur)
-	return out
-
-# The directions pointing into the map from c: those whose opposite neighbor is off the map
-# (empty unless c is on the edge; two at a corner).
-static func _inward(c: Vector2i) -> Array[Vector2i]:
-	var out: Array[Vector2i] = []
-	for d in DIRS4:
-		var back := c - d
-		if back.x < 0 or back.y < 0 or back.x >= GRID_COLS or back.y >= GRID_ROWS:
-			out.append(d)
-	return out
-
-# Whether c is one of `cells` or a 4-neighbor of one.
-static func _near(cells: Dictionary, c: Vector2i) -> bool:
-	if cells.has(c):
-		return true
-	for d in DIRS4:
-		if cells.has(c + d):
-			return true
-	return false
-
-# Whether the cells outside `blocked` stay 4-connected with `extra` blocked too.
-func _stays_connected(blocked: Dictionary, extra: Vector2i) -> bool:
-	var open := GRID_COLS * GRID_ROWS - blocked.size() - 1
-	var start := NO_CELL
-	for y in GRID_ROWS:
-		for x in GRID_COLS:
-			var c := Vector2i(x, y)
-			if c != extra and not blocked.has(c):
-				start = c
-				break
-		if start != NO_CELL:
-			break
-	if start == NO_CELL:
-		return true
-	var seen := {start: true}
-	var queue: Array[Vector2i] = [start]
-	while not queue.is_empty():
-		var c: Vector2i = queue.pop_back()
-		for d in DIRS4:
-			var n: Vector2i = c + d
-			if in_bounds(n) and n != extra and not blocked.has(n) and not seen.has(n):
-				seen[n] = true
-				queue.append(n)
-	return seen.size() == open
-
-func set_water(cells: Array) -> void:
-	water.clear()
-	for c in cells:
-		water[c] = true
-	_redraw_ground()
-
-func water_to_state() -> Array:
-	var out: Array = []
-	for c in water:
-		out.append({"x": c.x, "y": c.y})
-	return out
-
-func load_water(data: Array) -> void:
-	var cells: Array[Vector2i] = []
-	for w in data:
-		var c := Vector2i(int(w["x"]), int(w["y"]))
-		if in_bounds(c):
-			cells.append(c)
-	set_water(cells)
-
-# Moves units standing in water to the nearest free cell on their side (closest first, by
-# straight-line distance). Units with nowhere to go stay put. True if any moved.
-func move_units_out_of_water(enemy := false) -> bool:
-	var source: Dictionary = enemies if enemy else units
+# Moves player units that aren't on a passable player-side cell (the town may have changed
+# since they were placed) to the nearest free one (closest first, by straight-line distance).
+# Units with nowhere to go stay put. True if any moved.
+func move_units_to_player_side() -> bool:
 	var moved := false
-	for c: Vector2i in source.keys():
-		if not has_water(c):
+	for c: Vector2i in units.keys():
+		if is_passable(c) and is_player_side(c):
 			continue
 		var best := NO_CELL
 		var best_d := 0
 		for y in GRID_ROWS:
 			for x in GRID_COLS:
 				var n := Vector2i(x, y)
-				if is_free(n) and is_player_side(n) != enemy:
+				if is_free(n) and is_player_side(n):
 					var d := (n - c).length_squared()
 					if best == NO_CELL or d < best_d:
 						best = n
 						best_d = d
 		if best == NO_CELL:
 			continue
-		var unit: Unit = source[c]
-		source.erase(c)
-		unit.cell = best
-		unit.position = _cell_pos(best)
-		unit.lift = lift_of(best)
-		source[best] = unit
+		var unit: Unit = units[c]
+		units.erase(c)
+		put_unit(unit, best)
 		moved = true
 	return moved
 
-# Random clusters of trees, each grown cell by cell from a random start, on dry ground.
-func generate_trees() -> void:
-	var cells := {}
-	for i in randi_range(TREE_CLUSTERS.x, TREE_CLUSTERS.y):
-		var start := Vector2i(randi() % GRID_COLS, randi() % GRID_ROWS)
-		if cells.has(start) or has_water(start):
-			continue
-		cells[start] = true
-		var cluster: Array[Vector2i] = [start]
-		var want := randi_range(TREE_CLUSTER_SIZE.x, TREE_CLUSTER_SIZE.y)
-		var tries := 0
-		while cluster.size() < want and tries < want * 10:
-			tries += 1
-			var c: Vector2i = cluster.pick_random() + DIRS4.pick_random()
-			if in_bounds(c) and not cells.has(c) and not has_water(c):
-				cells[c] = true
-				cluster.append(c)
-	set_trees(cells.keys())
-
-# Replaces the trees with one on each of these cells.
-func set_trees(cells: Array) -> void:
-	for c in trees:
-		trees[c].queue_free()
-	trees.clear()
-	for c in cells:
-		var tree := Node2D.new()
-		# Same position as a unit on that cell, so the y-sort layers them alike, but a hair
-		# higher so a unit standing in the forest is drawn in front of its trees.
-		tree.position = _cell_pos(c) - Vector2(0.0, TREE_SORT_NUDGE)
-		tree.draw.connect(_draw_tree.bind(tree, c))
-		_unit_layer.add_child(tree)
-		trees[c] = tree
-
-func trees_to_state() -> Array:
-	var out: Array = []
-	for c in trees:
-		out.append({"x": c.x, "y": c.y})
-	return out
-
-func load_trees(data: Array) -> void:
-	var cells: Array[Vector2i] = []
-	for t in data:
-		var c := Vector2i(int(t["x"]), int(t["y"]))
-		if in_bounds(c):
-			cells.append(c)
-	set_trees(cells)
-
-# The tree on its cell's (raised) ground.
-func _draw_tree(tree: Node2D, c: Vector2i) -> void:
-	tree.draw_texture(TREE_TEX, Vector2(0.0, TREE_SORT_NUDGE - lift_of(c)))
+# The tree on its map cell's (raised) ground.
+func _draw_tree(tree: Node2D, m: Vector2i) -> void:
+	tree.draw_texture(Grid.TREE_TEX, Vector2(0.0, SORT_NUDGE - _map_lift(m)))
 
 func place_unit(c: Vector2i, card_id: String, enemy := false) -> void:
 	var unit := Unit.new()
@@ -485,7 +373,7 @@ func place_unit(c: Vector2i, card_id: String, enemy := false) -> void:
 # don't count. The lowest on screen (drawn on top) wins.
 func unit_at(global_pos: Vector2) -> Unit:
 	var p := to_local(global_pos)
-	var ground_row := cell_at(global_pos).y  # -1 (NO_CELL) above the field: covers nothing
+	var ground_row := cell_at(global_pos).y  # -1 (NO_CELL) off the field: covers nothing
 	var best: Unit = null
 	for n in _unit_layer.get_children():
 		var u := n as Unit
@@ -526,19 +414,20 @@ func units_to_state(enemy := false) -> Array:
 		out.append({"x": c.x, "y": c.y, "card_id": u.card_id, "hold": u.hold_position_seconds})
 	return out
 
-# Places enemies on random free cells of the right half. counts: card_id -> number.
-# Stops early if the right half fills up.
+# Places enemies on random free cells of the enemy side. counts: card_id -> number.
+# Stops early if the enemy side fills up.
 func spawn_enemies(counts: Dictionary) -> void:
 	var free: Array[Vector2i] = []
-	for x in range(HALF_COLS, GRID_COLS):
-		for y in GRID_ROWS:
-			if is_free(Vector2i(x, y)):
-				free.append(Vector2i(x, y))
+	for y in GRID_ROWS:
+		for x in GRID_COLS:
+			var c := Vector2i(x, y)
+			if is_free(c) and is_enemy_side(c):
+				free.append(c)
 	free.shuffle()
 	for card_id in counts:
 		for i in int(counts[card_id]):
 			if free.is_empty():
-				push_warning("Battlefield full: not all enemies spawned")
+				push_warning("Enemy side full: not all enemies spawned")
 				return
 			place_unit(free.pop_back(), card_id, true)
 
@@ -571,66 +460,73 @@ func _zoom_at(screen_pos: Vector2, factor: float) -> void:
 	position = screen_pos + (position - screen_pos) * ratio
 	_pan = position - _base_position()
 
-# Random-looking but fixed per cell, so the ground doesn't reshuffle on redraw.
-func _grass_for(c: Vector2i) -> Texture2D:
-	return GRASS_TEXS[hash(c) % GRASS_TEXS.size()]
-
 func _draw() -> void:
-	# Row by row, top to bottom: raised ground overlaps the row above it, and a lower row's
-	# ground stops short of the row above's cliff face, leaving it visible.
-	for y in GRID_ROWS:
-		for x in GRID_COLS:
-			var c := Vector2i(x, y)
-			_draw_cliff(self, c)
-			_draw_surface(self, c, CELL_SIZE)
+	# Map row by map row, top to bottom: raised ground overlaps the row above it, and a lower
+	# row's ground stops short of the row above's cliff face, leaving it visible.
+	for y in Grid.GRID_ROWS:
+		for x in Grid.GRID_COLS:
+			var m := Vector2i(x, y)
+			if _map_drawn(m):
+				_draw_cliff(self, m)
+				_draw_surface(self, m)
 		# After the whole row's ground: edge strips reach into the neighbors' cells.
-		for x in GRID_COLS:
-			_draw_ridges(self, Transform2D.IDENTITY, Vector2i(x, y), CELL_SIZE)
+		for x in Grid.GRID_COLS:
+			var m := Vector2i(x, y)
+			if _map_drawn(m):
+				_draw_ridges(self, Transform2D.IDENTITY, m)
+	_draw_edges()
 	for c in highlight_cells:
-		_draw_highlight(self, c, CELL_SIZE)
+		_draw_highlight(self, c)
 	if hover_cell != NO_CELL:
-		_draw_outline(self, hover_cell, CELL_SIZE, HOVER_LINE)
+		_draw_outline(self, hover_cell, HOVER_LINE)
 	for c in selected_cells:
-		_draw_outline(self, c, CELL_SIZE, SELECTED_LINE)
+		_draw_outline(self, c, SELECTED_LINE)
 
-# A lip: the ground of each cell in `row` that stands higher than the cell above it, drawn
-# exactly as the ground below it so it only shows where it covers a unit. All of that
-# ground is in front of the row above, and a unit's sprite reaches well below its own
-# ground (its feet, and further while stepping down a row in combat), so the whole cell
-# is redrawn, not just the part reaching up over the row above.
+# A lip: the ground of each map cell in map row `row` that stands higher than the cell above
+# it, drawn exactly as the ground below it so it only shows where it covers a unit, tree or
+# building. All of that ground is in front of the row above, and a unit's sprite reaches
+# well below its own ground (its feet, and further while stepping down a row in combat), so
+# the whole map cell is redrawn, not just the part reaching up over the row above.
 func _draw_lip(lip: Node2D, row: int) -> void:
 	var xf := Transform2D(0.0, -lip.position)  # draw in grid coordinates
 	lip.draw_set_transform_matrix(xf)
-	for x in GRID_COLS:
-		var c := Vector2i(x, row)
-		if _has_lip(c):
-			_draw_cliff(lip, c, _cliff_shown(c))
-			_draw_surface(lip, c, CELL_SIZE)
-	for x in GRID_COLS:
-		var c := Vector2i(x, row)
-		if _has_lip(c):
-			_draw_ridges(lip, xf, c, CELL_SIZE)
+	for x in Grid.GRID_COLS:
+		var m := Vector2i(x, row)
+		if _has_lip(m):
+			_draw_cliff(lip, m, _cliff_shown(m))
+			_draw_surface(lip, m)
+	for x in Grid.GRID_COLS:
+		var m := Vector2i(x, row)
+		if _has_lip(m):
+			_draw_ridges(lip, xf, m)
 	for c in highlight_cells:
-		if c.y == row and _has_lip(c):
-			_draw_highlight(lip, c, CELL_SIZE)
-	if hover_cell.y == row and _has_lip(hover_cell):
-		_draw_outline(lip, hover_cell, CELL_SIZE, HOVER_LINE)
+		if _in_lip(c, row):
+			_draw_highlight(lip, c)
+	if _in_lip(hover_cell, row):
+		_draw_outline(lip, hover_cell, HOVER_LINE)
 	for c in selected_cells:
-		if c.y == row and _has_lip(c):
-			_draw_outline(lip, c, CELL_SIZE, SELECTED_LINE)
+		if _in_lip(c, row):
+			_draw_outline(lip, c, SELECTED_LINE)
 
-# Whether a cell stands higher than the cell above it, so its ground hides part of units
-# standing there. Not if that cell is as high: its units stand at or above this ground.
-func _has_lip(c: Vector2i) -> bool:
-	return c.y > 0 and lift_of(c) > lift_of(c + Vector2i.UP)
+# Whether a drawn map cell stands higher than the cell above it, so its ground hides part of
+# what stands there. Not if that cell is as high: what stands there is at or above this ground.
+func _has_lip(m: Vector2i) -> bool:
+	return m.y > 0 and _map_drawn(m) and _map_lift(m) > _map_lift(m + Vector2i.UP)
 
-# How much of a cell's cliff face shows: the cell below's ground covers the rest (and isn't
-# redrawn over a lip unless it's higher still, so a lip mustn't draw that part).
-func _cliff_shown(c: Vector2i) -> float:
-	var below := c + Vector2i.DOWN
-	if not in_bounds(below):
+# Whether battle cell c is part of a lip of map row `row`.
+func _in_lip(c: Vector2i, row: int) -> bool:
+	if not in_bounds(c):
+		return false
+	var m := map_cell_of(c)
+	return m.y == row and _has_lip(m)
+
+# How much of a map cell's cliff face shows: the cell below's ground covers the rest (and
+# isn't redrawn over a lip unless it's higher still, so a lip mustn't draw that part).
+func _cliff_shown(m: Vector2i) -> float:
+	var below := m + Vector2i.DOWN
+	if not _map_in_bounds(below):
 		return INF
-	return maxf(0.0, lift_of(c) - lift_of(below))
+	return maxf(0.0, _map_lift(m) - _map_lift(below))
 
 # Adds a short-lived node (e.g. a DamageText) above the units, positioned in grid coordinates.
 func add_effect(n: Node2D) -> void:
@@ -638,114 +534,127 @@ func add_effect(n: Node2D) -> void:
 
 func _draw_overlay() -> void:
 	if show_enemy_side:
-		_draw_enemy_side_box()
+		_draw_enemy_side_outline()
 
-# Earth face below a raised cell's ground, down to the flat field, with a dark line at
+# Earth face below a raised map cell's ground, down to the flat field, with a dark line at
 # the foot of each level; onto ci, cut to its top `max_h` px.
-func _draw_cliff(ci: CanvasItem, c: Vector2i, max_h := INF) -> void:
-	var levels := elevation_at(c)
+func _draw_cliff(ci: CanvasItem, m: Vector2i, max_h := INF) -> void:
+	var levels := _map_elevation(m)
 	var h := minf(levels * ELEVATION_STEP, max_h)
 	if h <= 0.0:
 		return
-	var surface := _surface_rect(c)
-	ci.draw_rect(Rect2(surface.position.x, surface.end.y, CELL_SIZE, h), CLIFF_COLOR)
+	var surface := _map_rect(m)
+	var w := surface.size.x
+	ci.draw_rect(Rect2(surface.position.x, surface.end.y, w, h), Grid.CLIFF_COLOR)
 	for i in levels:
 		var y := (i + 1) * ELEVATION_STEP - 1
 		if y + 1 <= h:
-			ci.draw_rect(Rect2(surface.position.x, surface.end.y + y, CELL_SIZE, 1), CLIFF_SHADE)
+			ci.draw_rect(Rect2(surface.position.x, surface.end.y + y, w, 1), Grid.CLIFF_SHADE)
 
-# A cell's ground onto ci: grass and grid lines, cut to its top `height` px. Its edge
-# strips are drawn separately (_draw_ridges), once the neighbors' ground is down.
-func _draw_surface(ci: CanvasItem, c: Vector2i, height: float) -> void:
+# A map cell's ground onto ci: as in the town (Grid.ground_texture), tinted red on the enemy
+# side (while show_enemy_side; under the units, unlike its outline), and grid lines on its
+# battle cells where units can be placed. Its edge strips are drawn separately
+# (_draw_ridges), once the neighbors' ground is down.
+func _draw_surface(ci: CanvasItem, m: Vector2i) -> void:
+	ci.draw_texture_rect(Grid.ground_texture(m, _water), _map_rect(m), false)
+	if show_enemy_side and _enemy_land.has(m):
+		ci.draw_rect(_map_rect(m), ENEMY_SIDE_FILL)
+	if show_lines and _player_land.has(m) and not _water.has(m):
+		for dy in SUBDIV:
+			for dx in SUBDIV:
+				ci.draw_rect(_surface_rect(m * SUBDIV + Vector2i(dx, dy)), GRID_LINE, false, 1.0)
+
+# A drop highlight on battle cell c onto ci.
+func _draw_highlight(ci: CanvasItem, c: Vector2i) -> void:
 	var rect := _surface_rect(c)
-	var clip := Rect2(rect.position, Vector2(CELL_SIZE, height))
-	var tex := WATER_TEX if has_water(c) else _grass_for(c)
-	var src := Rect2(0.0, 0.0, tex.get_width(), tex.get_height() * height / CELL_SIZE)
-	ci.draw_texture_rect_region(tex, clip, src)
-	if show_lines and is_player_side(c) and not has_water(c):
-		_outline_clipped(ci, rect, clip, GRID_LINE, 1.0)
+	ci.draw_rect(rect, HIGHLIGHT_FILL)
+	ci.draw_rect(rect, HIGHLIGHT_LINE, false, 2.0)
 
-# A drop highlight on cell c onto ci, cut to the top `height` px of its ground.
-func _draw_highlight(ci: CanvasItem, c: Vector2i, height: float) -> void:
-	var rect := _surface_rect(c)
-	var clip := Rect2(rect.position, Vector2(CELL_SIZE, height))
-	_fill_clipped(ci, rect, clip, HIGHLIGHT_FILL)
-	_outline_clipped(ci, rect, clip, HIGHLIGHT_LINE, 2.0)
+# A 1px outline of battle cell c's ground onto ci (selected / hovered unit).
+func _draw_outline(ci: CanvasItem, c: Vector2i, color: Color) -> void:
+	ci.draw_rect(_surface_rect(c), color, false, 1.0)
 
-# A 1px outline of cell c's ground onto ci (selected / hovered unit), cut to its top
-# `height` px.
-func _draw_outline(ci: CanvasItem, c: Vector2i, height: float, color: Color) -> void:
-	var rect := _surface_rect(c)
-	_outline_clipped(ci, rect, Rect2(rect.position, Vector2(CELL_SIZE, height)), color, 1.0)
-
-# Edge strips (RIDGE_TEXS) just outside the far (top), left and right sides of a cell's
-# ground that sit above the neighbor's. The near (bottom) side already shows as the cliff
-# face. Beyond the field counts as flat, so raised ground at the border gets edges too. Side
-# strips are cut to the top `height` px of the ground (see _draw_surface); the far strip lies
-# above the ground, so it's always whole.
+# Edge strips (Grid.RIDGE_TEXS) just outside the far (top), left and right sides of a map
+# cell's ground that sit above the neighbor's. The near (bottom) side already shows as the
+# cliff face. Beyond the map counts as flat, so raised ground at the border gets edges too.
 # xf: ci's transform to grid coordinates (the strips set their own and restore it).
-func _draw_ridges(ci: CanvasItem, xf: Transform2D, c: Vector2i, height: float) -> void:
-	var level := elevation_at(c)
+func _draw_ridges(ci: CanvasItem, xf: Transform2D, m: Vector2i) -> void:
+	var level := _map_elevation(m)
 	if level == 0:
 		return
-	var surface := _surface_rect(c)
+	var surface := _map_rect(m)
 	var top_left := surface.position
-	if _level_or_flat(c + Vector2i.UP) < level:
+	if _level_or_flat(m + Vector2i.UP) < level:
 		# Transposed: the strip's width runs down the screen, its length to the right.
 		var t := Transform2D(Vector2(0.0, 1.0), Vector2(1.0, 0.0), top_left)
-		_draw_ridge(ci, xf * t, _ridge_for(c, 0), INF)
-	if _level_or_flat(c + Vector2i.LEFT) < level:
+		_draw_ridge(ci, xf * t, _ridge_for(m, 0))
+	if _level_or_flat(m + Vector2i.LEFT) < level:
 		var t := Transform2D(Vector2(1.0, 0.0), Vector2(0.0, 1.0), top_left)
-		_draw_ridge(ci, xf * t, _ridge_for(c, 1), height)
-	if _level_or_flat(c + Vector2i.RIGHT) < level:
+		_draw_ridge(ci, xf * t, _ridge_for(m, 1))
+	if _level_or_flat(m + Vector2i.RIGHT) < level:
 		var t := Transform2D(Vector2(-1.0, 0.0), Vector2(0.0, 1.0), Vector2(surface.end.x, top_left.y))
-		_draw_ridge(ci, xf * t, _ridge_for(c, 2), height)
+		_draw_ridge(ci, xf * t, _ridge_for(m, 2))
 	ci.draw_set_transform_matrix(xf)
 
-# One edge strip in its own frame (inner side on x = 0, outer side toward -x, running
-# CELL_SIZE down y), at 1:1 across and stretched along. max_y cuts it short, in that frame.
-static func _draw_ridge(ci: CanvasItem, t: Transform2D, tex: Texture2D, max_y: float) -> void:
-	var size := Vector2(tex.get_width(), minf(CELL_SIZE, max_y))
-	var src := Rect2(0.0, 0.0, size.x, tex.get_height() * size.y / CELL_SIZE)
+# One edge strip in its own frame (inner side on x = 0, outer side toward -x, running a map
+# cell down y), at 1:1 across and stretched along.
+static func _draw_ridge(ci: CanvasItem, t: Transform2D, tex: Texture2D) -> void:
+	var width := tex.get_width()
 	ci.draw_set_transform_matrix(t)
-	ci.draw_texture_rect_region(tex, Rect2(Vector2(-size.x, 0.0), size), src)
+	ci.draw_texture_rect(tex, Rect2(-width, 0.0, width, Grid.CELL_SIZE), false)
 
-# Fixed per cell and side (0 far, 1 left, 2 right), like the grass.
-func _ridge_for(c: Vector2i, side: int) -> Texture2D:
-	return RIDGE_TEXS[hash(Vector3i(c.x, c.y, side)) % RIDGE_TEXS.size()]
+# Fixed per map cell and side (0 far, 1 left, 2 right), as in the town.
+static func _ridge_for(m: Vector2i, side: int) -> Texture2D:
+	return Grid.RIDGE_TEXS[hash(Vector3i(m.x, m.y, side)) % Grid.RIDGE_TEXS.size()]
 
-static func _fill_clipped(ci: CanvasItem, rect: Rect2, clip: Rect2, color: Color) -> void:
-	var r := rect.intersection(clip)
-	if r.has_area():
-		ci.draw_rect(r, color)
+# Grass lip (Grid.GRASS_EDGE_TEX) on every side of the battlefield's ground that borders
+# ground that isn't part of it (or the map edge), as around explored ground in the town.
+func _draw_edges() -> void:
+	var half := Grid.CELL_SIZE / 2.0
+	var strip := Rect2(half, -half, Grid.GRASS_EDGE_TEX.get_width(), Grid.CELL_SIZE)
+	for y in Grid.GRID_ROWS:
+		for x in Grid.GRID_COLS:
+			var m := Vector2i(x, y)
+			if not _map_drawn(m):
+				continue
+			for d in Grid.EDGE_DIRS:
+				if _map_drawn(m + d):
+					continue
+				var lift := _map_lift(m)
+				var center := _map_pos(m) + Vector2(half, half - lift)
+				if d == Vector2i.DOWN:
+					# Below ground standing above its neighbor: at the foot of the cliff face.
+					center.y += maxf(0.0, lift - _level_or_flat(m + d) * ELEVATION_STEP)
+				draw_set_transform(center, Grid.EDGE_DIRS[d][0], Grid.EDGE_DIRS[d][1])
+				draw_texture_rect(Grid.GRASS_EDGE_TEX, strip, false)
+	draw_set_transform(Vector2.ZERO)
 
-# Outline of rect, open at the bottom if clip cuts it short (clip shares rect's top).
-static func _outline_clipped(ci: CanvasItem, rect: Rect2, clip: Rect2, color: Color, width: float) -> void:
-	var bottom := minf(rect.end.y, clip.end.y)
-	var points := PackedVector2Array([
-		Vector2(rect.position.x, bottom), rect.position,
-		Vector2(rect.end.x, rect.position.y), Vector2(rect.end.x, bottom),
-	])
-	if bottom >= rect.end.y:
-		points.append(points[0])
-	ci.draw_polyline(points, color, width)
+# Dotted red outline around the enemy side: along each side of its map cells' (raised)
+# ground that doesn't border more of it, with a step where neighboring cells along the
+# outline stand at different heights.
+func _draw_enemy_side_outline() -> void:
+	for m: Vector2i in _enemy_land:
+		var r := _map_rect(m)
+		var top_right := Vector2(r.end.x, r.position.y)
+		var bottom_left := Vector2(r.position.x, r.end.y)
+		var open_up := not _enemy_land.has(m + Vector2i.UP)
+		var open_down := not _enemy_land.has(m + Vector2i.DOWN)
+		if open_up:
+			_dash(r.position, top_right)
+		if open_down:
+			_dash(bottom_left, r.end)
+		if not _enemy_land.has(m + Vector2i.LEFT):
+			_dash(r.position, bottom_left)
+		var right := m + Vector2i.RIGHT
+		if not _enemy_land.has(right):
+			_dash(top_right, r.end)
+			continue
+		var rr := _map_rect(right)
+		if open_up and not _enemy_land.has(right + Vector2i.UP):
+			_dash(top_right, rr.position)
+		if open_down and not _enemy_land.has(right + Vector2i.DOWN):
+			_dash(r.end, Vector2(rr.position.x, rr.end.y))
 
-func _level_or_flat(c: Vector2i) -> int:
-	return elevation_at(c) if in_bounds(c) else 0
-
-# Dotted red outline around the right half, where units can't be placed. The top edge
-# follows the raised ground of the top row, stepping where its height changes.
-func _draw_enemy_side_box() -> void:
-	var left := _cell_pos(Vector2i(HALF_COLS, 0)).x
-	var right := _grid_size().x / 2.0
-	var bottom := _grid_size().y / 2.0
-	var points: Array[Vector2] = [Vector2(left, bottom)]
-	for x in range(HALF_COLS, GRID_COLS):
-		var top := _surface_rect(Vector2i(x, 0))
-		points.append(top.position)
-		points.append(Vector2(top.end.x, top.position.y))
-	points.append(Vector2(right, bottom))
-	points.append(points[0])
-	for i in points.size() - 1:
-		if points[i] != points[i + 1]:
-			_overlay.draw_dashed_line(points[i], points[i + 1], ENEMY_SIDE_LINE, 1.0, ENEMY_SIDE_DASH)
+func _dash(a: Vector2, b: Vector2) -> void:
+	if a != b:
+		_overlay.draw_dashed_line(a, b, ENEMY_SIDE_LINE, 1.0, ENEMY_SIDE_DASH)

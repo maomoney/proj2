@@ -72,23 +72,14 @@ func _ready() -> void:
 	_box.draw.connect(_draw_box)
 	$UI.add_child(_box)
 	$UI.move_child(_box, $UI/SummaryBlocker.get_index())
-	# Terrain (elevation, rivers and trees) and enemies are generated once per battle (each
-	# turn); a saved battle keeps them.
-	var cells := BattleGrid.GRID_COLS * BattleGrid.GRID_ROWS
-	if GameState.battle_enemies.is_empty() or GameState.battle_elevation.size() != cells:
-		_grid.generate_elevation()
-		_grid.generate_water()
-		_grid.generate_trees()
-		GameState.battle_elevation = _grid.elevation.duplicate()
-		GameState.battle_water = _grid.water_to_state()
-		GameState.battle_trees = _grid.trees_to_state()
-	else:
-		_grid.set_elevation(GameState.battle_elevation)
-		_grid.load_water(GameState.battle_water)
-		_grid.load_trees(GameState.battle_trees)
+	# The battlefield is the town map as it stands. Enemies are spawned once per battle
+	# (each turn); a saved battle keeps them.
+	_grid.set_map(GameState.town_elevation, GameState.town_water, GameState.town_trees,
+			GameState.tiles, GameState.explored)
 	_grid.load_units(GameState.battle_units)
-	# Last turn's placement may stand where a river runs this turn.
-	if _grid.move_units_out_of_water():
+	# Placements saved before the battlefield followed the town map may stand off the player
+	# side.
+	if _grid.move_units_to_player_side():
 		GameState.battle_units = _grid.units_to_state()
 	if GameState.battle_enemies.is_empty():
 		_grid.spawn_enemies(ENEMIES.get_enemies(GameState.turn))
@@ -429,8 +420,5 @@ func _on_battle_finished(victory: bool, player_left: int, enemy_left: int) -> vo
 func _on_return_to_shop_pressed() -> void:
 	GameState.turn += 1
 	GameState.battle_enemies.clear()
-	GameState.battle_elevation.clear()
-	GameState.battle_trees.clear()
-	GameState.battle_water.clear()
 	GameState.input_blocked = false
 	get_tree().change_scene_to_file("res://shop.tscn")

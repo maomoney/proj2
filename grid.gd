@@ -39,12 +39,8 @@ const GRASS_TEXS: Array[Texture2D] = [
 	preload("res://assets/map/grass2.png"),
 	preload("res://assets/map/grass3.png"),
 ]
-const PLAINS_TEXS: Array[Texture2D] = [
-	preload("res://assets/map/plains1.png"),
-	preload("res://assets/map/plains2.png"),
-	preload("res://assets/map/plains3.png"),
-]
-# Terrain works as on the battlefield (BattleGrid), with this map's own settings and 64px art.
+# Terrain. The battlefield (BattleGrid) is laid out from this map as it stands, with the
+# same art.
 # Terrain height: each cell is 0..MAX_ELEVATION, within 1 of all 8 neighbors, and drawn
 # ELEVATION_STEP px higher per level, with a cliff face showing below its south edge.
 const MAX_ELEVATION := 2
@@ -66,7 +62,7 @@ const HILL_RADIUS := Vector2(0.5, 1)
 # Random trees: this many clusters per 100 cells, of this many cells each (min, max).
 # Nothing can be built on a tree cell.
 const TREE_TEX := preload("res://assets/map/tree64.png")
-const TREE_DENSITY := Vector2(20, 20)
+const TREE_DENSITY := Vector2(15, 15)
 const TREE_CLUSTER_SIZE := Vector2i(1, 3)
 const TREE_SORT_NUDGE := 0.01  # see set_trees
 # Rivers: this many per 100 cells, each a winding stream of flat (elevation 0) ground,
@@ -206,7 +202,7 @@ func explore(c: Vector2i) -> void:
 	_explored_changed()
 
 # The region around the center (see START_RADIUS), revealed on a fresh map.
-func _start_cells() -> Array[Vector2i]:
+static func start_cells() -> Array[Vector2i]:
 	var out: Array[Vector2i] = []
 	var center := Vector2i(GRID_COLS, GRID_ROWS) / 2
 	for dx in range(-START_RADIUS, START_RADIUS + 1):
@@ -218,7 +214,7 @@ func _start_cells() -> Array[Vector2i]:
 func load_explored(data: Array) -> void:
 	explored.clear()
 	if data.is_empty():
-		for c in _start_cells():
+		for c in start_cells():
 			explored[c] = true
 	else:
 		for e in data:
@@ -279,11 +275,11 @@ func _level_or_flat(c: Vector2i) -> int:
 	return elevation_at(c) if in_bounds(c) else 0
 
 # Random hills, rivers and trees for a new map. The start region always has some of each:
-# a raised cell (and at least START_FLAT_CELLS flat ones), and a river and a forest that each start on one of its edge cells and run
-# outward. Other rivers and trees keep off the start region, and all of them off any placed
-# tiles (from saves made before terrain existed).
+# a raised cell (and at least START_FLAT_CELLS flat ones), and a river and a forest that
+# each start on one of its edge cells and run outward. Other rivers and trees keep off the
+# start region, and all of them off any placed tiles (from saves made before terrain existed).
 func generate_terrain() -> void:
-	var start := _start_cells()
+	var start := start_cells()
 	var keep_clear := {}
 	for c in start:
 		keep_clear[c] = true
@@ -577,7 +573,6 @@ func set_trees(cells: Array) -> void:
 		_object_layer.add_child(tree)
 		trees[c] = tree
 	_update_trees()
-	_redraw_ground()  # forest ground is grass
 
 # Trees show on explored ground, faded on explorable ground, and not at all elsewhere.
 func _update_trees() -> void:
@@ -636,22 +631,16 @@ func _zoom_at(screen_pos: Vector2, factor: float) -> void:
 	_overlay.queue_redraw()
 	_pan = position - _base_position()
 
-# A cell's ground texture: water, grass under trees or next to water (any of the 8
-# neighbors), else plains. The variant is random-looking but fixed per cell, so the ground
-# doesn't reshuffle on redraw or reload.
 func _ground_for(c: Vector2i) -> Texture2D:
-	if has_water(c):
-		return WATER_TEX
-	var texs := GRASS_TEXS if has_tree(c) or _near_water8(c) else PLAINS_TEXS
-	return texs[hash(c) % texs.size()]
+	return ground_texture(c, water)
 
-# Whether any of c's 8 neighbors is water.
-func _near_water8(c: Vector2i) -> bool:
-	for dy in range(-1, 2):
-		for dx in range(-1, 2):
-			if water.has(c + Vector2i(dx, dy)):
-				return true
-	return false
+# A cell's ground texture, given the map's water cells: water or grass. The grass variant is
+# random-looking but fixed per cell, so the ground doesn't reshuffle on redraw or reload.
+# Shared with BattleGrid, which draws this map on the battlefield.
+static func ground_texture(c: Vector2i, water_cells: Dictionary) -> Texture2D:
+	if water_cells.has(c):
+		return WATER_TEX
+	return GRASS_TEXS[hash(c) % GRASS_TEXS.size()]
 
 func _draw() -> void:
 	# Row by row, top to bottom: raised ground overlaps the row above it, and a lower row's
@@ -723,7 +712,7 @@ func _draw_cliff(ci: CanvasItem, c: Vector2i, max_h := INF) -> void:
 		if y + 1 <= h:
 			ci.draw_rect(Rect2(surface.position.x, surface.end.y + y, CELL_SIZE, 1), CLIFF_SHADE)
 
-# A cell's ground onto ci: water, grass or plains (see _ground_for), and grid lines on
+# A cell's ground onto ci: water or grass (see _ground_for), and grid lines on
 # explored dry ground. Its edge strips are drawn separately (_draw_ridges), once the
 # neighbors' ground is down.
 func _draw_surface(ci: CanvasItem, c: Vector2i) -> void:

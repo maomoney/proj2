@@ -25,9 +25,6 @@ func _start_new_game() -> void:
 	GameState.town_water.clear()
 	GameState.battle_units.clear()
 	GameState.battle_enemies.clear()
-	GameState.battle_elevation.clear()
-	GameState.battle_trees.clear()
-	GameState.battle_water.clear()
 	GameState.turn = 1
 	get_tree().change_scene_to_file("res://shop.tscn")
 

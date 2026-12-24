@@ -2,9 +2,9 @@ extends Node
 class_name Battle
 
 # Real-time auto-battle on a BattleGrid. Each unit targets the closest living opponent,
-# walks toward it cell by cell (4 directions, the quickest way around water and other
-# units), and attacks once it's within range (8 directions: diagonals count). Ends when one
-# side has no units left.
+# walks toward it cell by cell (4 directions, the quickest way around impassable ground,
+# see BattleGrid.is_passable, and other units), and attacks once it's within range (8
+# directions: diagonals count). Ends when one side has no units left.
 #
 # Forest (tree cells) slows units walking through it to FOREST_SPEED, and cuts the damage
 # units standing in it take by FOREST_DAMAGE.
@@ -29,7 +29,7 @@ const TARGET_SWITCH_MARGIN := 1
 const END_DELAY := 1.0          # let the last death animation play before reporting
 const EPS := 0.01
 # px/s a unit rises or drops to the height of the ground under it (one level in 1/6 s).
-const CLIMB_SPEED := 48.0
+const CLIMB_SPEED := BattleGrid.ELEVATION_STEP * 6.0
 # Damage multiplier for a hit from higher ground than the target's (any number of levels).
 const HIGH_GROUND_BONUS := 1.5
 # Walking speed (and walk animation speed) while a unit's center is in a forest cell.
@@ -236,11 +236,11 @@ static func _dir_vec(d: Unit.Dir) -> Vector2i:
 	return Vector2i.RIGHT
 
 # First step of the shortest route to a free cell from which f could hit its target, or
-# NO_CELL if there is none. Water and units standing still are routed around; cells being
-# entered aren't, since they'll clear (or the entering unit stops there and is routed around
-# then).
+# NO_CELL if there is none. Impassable ground and units standing still are routed around;
+# cells being entered aren't, since they'll clear (or the entering unit stops there and is
+# routed around then).
 func _next_cell(f: Fighter) -> Vector2i:
-	var blocked := _grid.water.duplicate()
+	var blocked := {}
 	for o in _fighters:
 		if o != f and not o.moving:
 			blocked[o.cell] = true
@@ -255,14 +255,14 @@ func _next_cell(f: Fighter) -> Vector2i:
 		path = _route(f.cell, goals, blocked, heading)
 	return path[1] if path.size() >= 2 else BattleGrid.NO_CELL
 
-# Unoccupied dry cells (f's own aside) from which f could hit target.
+# Unoccupied passable cells (f's own aside) from which f could hit target.
 func _goal_cells(f: Fighter, target: Fighter) -> Dictionary:
 	var goals := {}
 	var r := f.unit.attack_range
 	for dx in range(-r, r + 1):
 		for dy in range(-r, r + 1):
 			var c := target.cell + Vector2i(dx, dy)
-			if _grid.in_bounds(c) and not _grid.has_water(c) and _occupant.get(c, f) == f:
+			if _grid.is_passable(c) and _occupant.get(c, f) == f:
 				goals[c] = true
 	return goals
 
@@ -302,7 +302,7 @@ func _route(from_cell: Vector2i, goals: Dictionary, blocked: Dictionary, heading
 				return out
 			for d in dirs:
 				var m := n + d
-				if blocked.has(m) or not _grid.in_bounds(m):
+				if blocked.has(m) or not _grid.is_passable(m):
 					continue
 				var c := k + _half_cost(n) + _half_cost(m)
 				if cost.has(m) and cost[m] <= c:
