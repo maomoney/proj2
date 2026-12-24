@@ -46,9 +46,11 @@ const GRASS_TEXS: Array[Texture2D] = [
 const MAX_ELEVATION := 2
 const ELEVATION_STEP := 16
 const CLIFF_COLOR := Color("8f563b")  # e.g. for elevation icons
-# The front cliff face below raised ground: one row of CLIFF_FACE_TEX (ELEVATION_STEP tall)
-# per level, CELL_SIZE + 2 * RIDGE_SIDE_OUTSET wide (see draw_cliff_face).
-const CLIFF_FACE_TEX := preload("res://assets/map/cliff-face-68x16.png")
+# The front cliff face below raised ground: one row of CLIFF_FACE_TEX per level, each
+# ELEVATION_STEP tall plus a foot (the texture's bottom px) that the next row down covers, or
+# the last one lays over the ground in front; CELL_SIZE + 2 * RIDGE_SIDE_OUTSET wide (see
+# draw_cliff_face).
+const CLIFF_FACE_TEX := preload("res://assets/map/cliff-face-68x17-export.png")
 # Edge strips along the far, left and right sides of raised ground, where it drops to a lower
 # neighbor, just inside the ground (outer side on its edge). Each is drawn as a left edge
 # (outer side at x = 0, CELL_SIZE tall), stretched along the cell's side; mirrored for right
@@ -78,8 +80,7 @@ const TREE_SORT_NUDGE := 0.01  # see set_trees
 # most RIVER_MAX_SIDE_RUN cells in a row, then carries on with the flow. Nothing can be built
 # on water. A river ends before any cell that would cut the dry ground in two.
 const WATER_TEX := preload("res://assets/map/water64.png")
-# Shore strips, drawn inside water along each side bordering dry ground at the same height (see
-# draw_shores): a sprite sheet of WATER_EDGE_WIDTH px wide frames side by side, each a right
+# Shore strips, drawn inside water along each side bordering dry ground (see draw_shores): a sprite sheet of WATER_EDGE_WIDTH px wide frames side by side, each a right
 # edge (water on its left, grass on its right) CELL_SIZE tall. The frames loop at
 # WATER_EDGE_FPS, every shore (in the town and on the battlefield) showing the same one.
 const WATER_EDGE_TEX := preload("res://assets/map/water-grass-edge.png")
@@ -678,17 +679,32 @@ func _draw() -> void:
 			var c := Vector2i(x, y)
 			if _is_drawn(c):
 				_draw_surface(self, c)
-		# Then the row's cliff faces (which reach a little past their sides, over lower
-		# neighbors' ground), cliff edges and shores.
+				_draw_fog(self, c, 0.0)
+		if y > 0:
+			_draw_row_cliffs(y - 1)
+		# Then the row's shores, and its cliff edges over them.
 		for x in GRID_COLS:
 			var c := Vector2i(x, y)
 			if _is_drawn(c):
-				_draw_cliff(self, c)
-				_draw_fog(self, c)
-				_draw_ridges(self, Transform2D.IDENTITY, c)
 				var tint := Color(1, 1, 1, 1.0 if explored.has(c) else FOG_ALPHA)
-				draw_shores(self, Transform2D.IDENTITY, c, _surface_rect(c), water, elevation, tint)
+				draw_shores(self, Transform2D.IDENTITY, c, _surface_rect(c), water, tint)
+		for x in GRID_COLS:
+			var c := Vector2i(x, y)
+			if _is_drawn(c):
+				_draw_ridges(self, Transform2D.IDENTITY, c)
+	_draw_row_cliffs(GRID_ROWS - 1)
 	_draw_edges()
+
+# The cliff faces of a row, once the ground of the row below is down: cut to the part that
+# ground leaves showing, their foot over it (see CLIFF_FACE_TEX). They reach a little past
+# their sides, over lower neighbors' ground.
+func _draw_row_cliffs(row: int) -> void:
+	for x in GRID_COLS:
+		var c := Vector2i(x, row)
+		if _is_drawn(c):
+			var shown := _cliff_shown(c)
+			_draw_cliff(self, c, shown)
+			_draw_cliff_fog(self, c, shown)
 	if highlight_cell != NO_CELL:
 		_draw_highlight(self, highlight_cell)
 
@@ -717,7 +733,7 @@ func _has_lip(c: Vector2i) -> bool:
 # redrawn over a lip unless it's higher still, so a lip mustn't draw that part).
 func _cliff_shown(c: Vector2i) -> float:
 	var below := c + Vector2i.DOWN
-	if not in_bounds(below):
+	if not in_bounds(below) or not _is_drawn(below):
 		return INF
 	return maxf(0.0, lift_of(c) - lift_of(below))
 
@@ -727,6 +743,12 @@ func _draw_ground(ci: CanvasItem, c: Vector2i, max_cliff := INF) -> void:
 	_draw_cliff(ci, c, max_cliff)
 	_draw_surface(ci, c)
 	_draw_fog(ci, c, max_cliff)
+
+# Fog over just a cell's cliff face (cut to its top `max_cliff` px), if it isn't explored yet.
+func _draw_cliff_fog(ci: CanvasItem, c: Vector2i, max_cliff := INF) -> void:
+	if not explored.has(c):
+		var surface := _surface_rect(c)
+		ci.draw_rect(Rect2(surface.position.x, surface.end.y, CELL_SIZE, minf(lift_of(c), max_cliff)), _fog)
 
 # Fog over a cell's ground and cliff face (cut to its top `max_cliff` px), if it isn't
 # explored yet.
@@ -744,9 +766,10 @@ func _draw_cliff(ci: CanvasItem, c: Vector2i, max_h := INF) -> void:
 			_level_or_flat(c + Vector2i.LEFT) < level, _level_or_flat(c + Vector2i.RIGHT) < level)
 
 # The front cliff face below raised ground (`surface`) onto ci: a row of CLIFF_FACE_TEX per
-# level, down to the flat map, cut to its top `max_h` px. It reaches RIDGE_SIDE_OUTSET px
-# past each side where the ground drops to that neighbor (under the side cliff edge), and is
-# cut flush with the others. Shared with BattleGrid.
+# level, down to the flat map, cut to its top `max_h` px, with the foot of the last row shown
+# reaching past that. It reaches RIDGE_SIDE_OUTSET px past each side where the ground drops
+# to that neighbor (under the side cliff edge), and is cut flush with the others. Shared with
+# BattleGrid.
 static func draw_cliff_face(ci: CanvasItem, surface: Rect2, levels: int, max_h: float,
 		drops_left: bool, drops_right: bool) -> void:
 	var h := minf(levels * ELEVATION_STEP, max_h)
@@ -754,11 +777,13 @@ static func draw_cliff_face(ci: CanvasItem, surface: Rect2, levels: int, max_h: 
 	var left := surface.position.x - (outset if drops_left else 0.0)
 	var right := surface.end.x + (outset if drops_right else 0.0)
 	var src_x := 0.0 if drops_left else outset
+	var tex_h := float(CLIFF_FACE_TEX.get_height())
+	var foot := tex_h - ELEVATION_STEP
 	for i in levels:
 		var y := i * ELEVATION_STEP
-		var row_h := minf(ELEVATION_STEP, h - y)
-		if row_h <= 0.0:
+		if y >= h:
 			break
+		var row_h := minf(tex_h, h + foot - y)
 		var dst := Rect2(left, surface.end.y + y, right - left, row_h)
 		ci.draw_texture_rect_region(CLIFF_FACE_TEX, dst, Rect2(src_x, 0.0, right - left, row_h))
 
@@ -870,22 +895,20 @@ func _draw_edges() -> void:
 	draw_set_transform(Vector2.ZERO)
 
 # Shore strips (WATER_EDGE_TEX) inside water cell c's ground, `rect`, along each side that
-# borders dry ground at the same height (where it's higher, its cliff is the shore), given
-# the map's water cells and elevation (row-major), showing the current frame
-# (water_edge_frame). Nothing for a dry cell. xf: ci's transform to grid coordinates (restored after). Shared with
+# borders dry ground (under any cliff edge or face of raised ground there), given the map's
+# water cells, showing the current frame (water_edge_frame). Nothing for a dry cell. xf: ci's transform to grid coordinates (restored after). Shared with
 # BattleGrid.
 static func draw_shores(ci: CanvasItem, xf: Transform2D, c: Vector2i, rect: Rect2,
-		water_cells: Dictionary, elevation: Array[int], tint := Color.WHITE) -> void:
+		water_cells: Dictionary, tint := Color.WHITE) -> void:
 	if not water_cells.has(c):
 		return
 	var map := Rect2i(0, 0, GRID_COLS, GRID_ROWS)
-	var level := elevation[c.y * GRID_COLS + c.x]
 	var half := CELL_SIZE / 2.0
 	var strip := Rect2(half - WATER_EDGE_WIDTH, -half, WATER_EDGE_WIDTH, CELL_SIZE)
 	var src := Rect2(water_edge_frame() * WATER_EDGE_WIDTH, 0, WATER_EDGE_WIDTH, CELL_SIZE)
 	for d: Vector2i in EDGE_DIRS:
 		var n := c + d
-		if not map.has_point(n) or water_cells.has(n) or elevation[n.y * GRID_COLS + n.x] != level:
+		if not map.has_point(n) or water_cells.has(n):
 			continue
 		# Same turns as the grass lip: drawn as a right edge, mirrored or turned for the others.
 		var t := Transform2D(EDGE_DIRS[d][0], EDGE_DIRS[d][1], 0.0, rect.get_center())

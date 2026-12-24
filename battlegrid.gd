@@ -512,14 +512,18 @@ func _draw() -> void:
 			var m := Vector2i(x, y)
 			if _map_drawn(m):
 				_draw_surface(self, m)
-		# Then the row's cliff faces (which reach a little past their sides, over lower
-		# neighbors' ground), cliff edges and shores.
+		if y > 0:
+			_draw_row_cliffs(y - 1)
+		# Then the row's shores, and its cliff edges over them.
 		for x in Grid.GRID_COLS:
 			var m := Vector2i(x, y)
 			if _map_drawn(m):
-				_draw_cliff(self, m)
+				Grid.draw_shores(self, Transform2D.IDENTITY, m, _map_rect(m), _water)
+		for x in Grid.GRID_COLS:
+			var m := Vector2i(x, y)
+			if _map_drawn(m):
 				_draw_ridges(self, Transform2D.IDENTITY, m)
-				Grid.draw_shores(self, Transform2D.IDENTITY, m, _map_rect(m), _water, _elevation)
+	_draw_row_cliffs(Grid.GRID_ROWS - 1)
 	_draw_edges()
 	for c in highlight_cells:
 		_draw_highlight(self, c)
@@ -527,6 +531,15 @@ func _draw() -> void:
 		_draw_outline(self, hover_cell, HOVER_LINE)
 	for c in selected_cells:
 		_draw_outline(self, c, SELECTED_LINE)
+
+# The cliff faces of a map row, once the ground of the row below is down: cut to the part
+# that ground leaves showing, their foot over it (see Grid.CLIFF_FACE_TEX). They reach a
+# little past their sides, over lower neighbors' ground.
+func _draw_row_cliffs(row: int) -> void:
+	for x in Grid.GRID_COLS:
+		var m := Vector2i(x, row)
+		if _map_drawn(m):
+			_draw_cliff(self, m, _cliff_shown(m))
 
 # A lip: the ground of each map cell in map row `row` that stands higher than the cell above
 # it, drawn exactly as the ground below it so it only shows where it covers a unit, tree or
@@ -570,7 +583,7 @@ func _in_lip(c: Vector2i, row: int) -> bool:
 # isn't redrawn over a lip unless it's higher still, so a lip mustn't draw that part).
 func _cliff_shown(m: Vector2i) -> float:
 	var below := m + Vector2i.DOWN
-	if not _map_in_bounds(below):
+	if not _map_in_bounds(below) or not _map_drawn(below):
 		return INF
 	return maxf(0.0, _map_lift(m) - _map_lift(below))
 
