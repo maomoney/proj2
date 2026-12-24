@@ -45,6 +45,7 @@ const ZOOM_INITIAL := Grid.ZOOM_INITIAL
 # Trackpad two-finger scroll reports many small deltas per gesture rather than one
 # discrete step, so it's converted to zoom via this exponent instead of ZOOM_STEP.
 const ZOOM_SCROLL_SENSITIVITY := 0.02
+const PAN_TO_TIME := 0.6  # seconds pan_to takes
 
 
 var units: Dictionary = {}  # Vector2i -> Unit (player)
@@ -64,6 +65,8 @@ var _lips: Array[Node2D] = []
 var _overlay := Node2D.new()
 var _pan := Vector2.ZERO
 var _panning := false
+var _pan_tween: Tween = null  # see pan_to
+var _shore_frame := -1  # the shore frame last drawn (see Grid.water_edge_frame)
 # Cells drawn as drop targets (a dragged card or units).
 var highlight_cells: Array[Vector2i] = []:
 	set(value):
@@ -276,9 +279,16 @@ func set_map(elevation: Array, water: Array, trees: Array, buildings: Array, exp
 	_redraw_ground()
 	_overlay.queue_redraw()
 
-# Buildings with a unit on their map cell turn see-through. Goes by where units are drawn
-# (their centers), so it follows them as they walk in combat and while being dragged.
+# Redraws when the shores move on to their next frame (see Grid.water_edge_frame; they're
+# only drawn in _draw). Buildings with a unit on their map cell turn see-through. Goes by
+# where units are drawn (their centers), so it follows them as they walk in combat and while
+# being dragged.
 func _process(_delta: float) -> void:
+	var frame := Grid.water_edge_frame()
+	if frame != _shore_frame:
+		_shore_frame = frame
+		if not _water.is_empty():
+			queue_redraw()
 	if _buildings.is_empty():
 		return
 	var occupied := {}  # map cell -> true
@@ -438,6 +448,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		var mb := event as InputEventMouseButton
 		if mb.button_index == MOUSE_BUTTON_MIDDLE or mb.button_index == MOUSE_BUTTON_RIGHT:
 			_panning = mb.pressed
+			_stop_pan_to()
 		elif mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_UP:
 			_zoom_at(mb.position, ZOOM_STEP)
 		elif mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
@@ -453,12 +464,45 @@ func _unhandled_input(event: InputEvent) -> void:
 		_zoom_at(pg.position, exp(-pg.delta.y * ZOOM_SCROLL_SENSITIVITY))
 
 func _zoom_at(screen_pos: Vector2, factor: float) -> void:
+	_stop_pan_to()
 	var new_scale := clampf(scale.x * factor, ZOOM_MIN, ZOOM_MAX)
 	var ratio := new_scale / scale.x
 	scale = Vector2(new_scale, new_scale)
 	# Keep the point under the cursor fixed.
 	position = screen_pos + (position - screen_pos) * ratio
 	_pan = position - _base_position()
+
+# Shows the view another map was left at (see Grid.get_view), at once. Both maps have the
+# same size and place on screen, so the same pan and zoom show the same ground.
+func set_view(view: Dictionary) -> void:
+	_stop_pan_to()
+	var zoom := clampf(float(view.get("zoom", scale.x)), ZOOM_MIN, ZOOM_MAX)
+	scale = Vector2(zoom, zoom)
+	_pan = view.get("pan", _pan)
+	_update_position()
+
+# Smoothly pans so that grid-local point p ends up where the grid's center sits unpanned,
+# zooming to `zoom` (the default zoom unless given) on the way. Panning or zooming by hand
+# stops it.
+func pan_to(p: Vector2, zoom := ZOOM_INITIAL) -> void:
+	_stop_pan_to()
+	var from := -_pan / scale.x  # the point now where the grid's center sits unpanned
+	var step := _pan_zoom_step.bind(from, p, scale.x, clampf(zoom, ZOOM_MIN, ZOOM_MAX))
+	_pan_tween = create_tween().set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	_pan_tween.tween_method(step, 0.0, 1.0, PAN_TO_TIME)
+
+# One frame of pan_to, t from 0 to 1: the point in view moves straight from `from` to `to`,
+# and the zoom goes from zoom_from to zoom_to at an even rate of scaling.
+func _pan_zoom_step(t: float, from: Vector2, to: Vector2, zoom_from: float, zoom_to: float) -> void:
+	var zoom := zoom_from * pow(zoom_to / zoom_from, t)
+	scale = Vector2(zoom, zoom)
+	_pan = -from.lerp(to, t) * zoom
+	_update_position()
+
+func _stop_pan_to() -> void:
+	if _pan_tween != null:
+		_pan_tween.kill()
+		_pan_tween = null
 
 func _draw() -> void:
 	# Map row by map row, top to bottom: raised ground overlaps the row above it, and a lower
@@ -467,13 +511,15 @@ func _draw() -> void:
 		for x in Grid.GRID_COLS:
 			var m := Vector2i(x, y)
 			if _map_drawn(m):
-				_draw_cliff(self, m)
 				_draw_surface(self, m)
-		# After the whole row's ground: edge strips reach into the neighbors' cells.
+		# Then the row's cliff faces (which reach a little past their sides, over lower
+		# neighbors' ground), cliff edges and shores.
 		for x in Grid.GRID_COLS:
 			var m := Vector2i(x, y)
 			if _map_drawn(m):
+				_draw_cliff(self, m)
 				_draw_ridges(self, Transform2D.IDENTITY, m)
+				Grid.draw_shores(self, Transform2D.IDENTITY, m, _map_rect(m), _water, _elevation)
 	_draw_edges()
 	for c in highlight_cells:
 		_draw_highlight(self, c)
@@ -536,29 +582,24 @@ func _draw_overlay() -> void:
 	if show_enemy_side:
 		_draw_enemy_side_outline()
 
-# Earth face below a raised map cell's ground, down to the flat field, with a dark line at
-# the foot of each level; onto ci, cut to its top `max_h` px.
+# The cliff face below a raised map cell's ground, as in the town (Grid.draw_cliff_face), cut
+# to its top `max_h` px.
 func _draw_cliff(ci: CanvasItem, m: Vector2i, max_h := INF) -> void:
-	var levels := _map_elevation(m)
-	var h := minf(levels * ELEVATION_STEP, max_h)
-	if h <= 0.0:
-		return
-	var surface := _map_rect(m)
-	var w := surface.size.x
-	ci.draw_rect(Rect2(surface.position.x, surface.end.y, w, h), Grid.CLIFF_COLOR)
-	for i in levels:
-		var y := (i + 1) * ELEVATION_STEP - 1
-		if y + 1 <= h:
-			ci.draw_rect(Rect2(surface.position.x, surface.end.y + y, w, 1), Grid.CLIFF_SHADE)
+	var level := _map_elevation(m)
+	Grid.draw_cliff_face(ci, _map_rect(m), level, max_h,
+			_level_or_flat(m + Vector2i.LEFT) < level, _level_or_flat(m + Vector2i.RIGHT) < level)
 
 # A map cell's ground onto ci: as in the town (Grid.ground_texture), tinted red on the enemy
 # side (while show_enemy_side; under the units, unlike its outline), and grid lines on its
 # battle cells where units can be placed. Its edge strips are drawn separately
 # (_draw_ridges), once the neighbors' ground is down.
 func _draw_surface(ci: CanvasItem, m: Vector2i) -> void:
-	ci.draw_texture_rect(Grid.ground_texture(m, _water), _map_rect(m), false)
+	var rect := _map_rect(m)
+	# Short of its far cliff edge, as in the town (see Grid.ridge_trimmed).
+	var ground := Grid.ridge_trimmed(rect, _map_elevation(m), _level_or_flat(m + Vector2i.UP))
+	Grid.draw_texture_part(ci, Grid.ground_texture(m, _water), rect, ground)
 	if show_enemy_side and _enemy_land.has(m):
-		ci.draw_rect(_map_rect(m), ENEMY_SIDE_FILL)
+		ci.draw_rect(ground, ENEMY_SIDE_FILL)
 	if show_lines and _player_land.has(m) and not _water.has(m):
 		for dy in SUBDIV:
 			for dx in SUBDIV:
@@ -574,7 +615,7 @@ func _draw_highlight(ci: CanvasItem, c: Vector2i) -> void:
 func _draw_outline(ci: CanvasItem, c: Vector2i, color: Color) -> void:
 	ci.draw_rect(_surface_rect(c), color, false, 1.0)
 
-# Edge strips (Grid.RIDGE_TEXS) just outside the far (top), left and right sides of a map
+# Edge strips (Grid.RIDGE_TEXS) just inside the far (top), left and right sides of a map
 # cell's ground that sit above the neighbor's. The near (bottom) side already shows as the
 # cliff face. Beyond the map counts as flat, so raised ground at the border gets edges too.
 # xf: ci's transform to grid coordinates (the strips set their own and restore it).
@@ -590,25 +631,26 @@ func _draw_ridges(ci: CanvasItem, xf: Transform2D, m: Vector2i) -> void:
 		_draw_ridge(ci, xf * t, _ridge_for(m, 0))
 	if _level_or_flat(m + Vector2i.LEFT) < level:
 		var t := Transform2D(Vector2(1.0, 0.0), Vector2(0.0, 1.0), top_left)
-		_draw_ridge(ci, xf * t, _ridge_for(m, 1))
+		_draw_ridge(ci, xf * t, _ridge_for(m, 1), Grid.RIDGE_SIDE_OUTSET)
 	if _level_or_flat(m + Vector2i.RIGHT) < level:
 		var t := Transform2D(Vector2(-1.0, 0.0), Vector2(0.0, 1.0), Vector2(surface.end.x, top_left.y))
-		_draw_ridge(ci, xf * t, _ridge_for(m, 2))
+		_draw_ridge(ci, xf * t, _ridge_for(m, 2), Grid.RIDGE_SIDE_OUTSET)
 	ci.draw_set_transform_matrix(xf)
 
-# One edge strip in its own frame (inner side on x = 0, outer side toward -x, running a map
-# cell down y), at 1:1 across and stretched along.
-static func _draw_ridge(ci: CanvasItem, t: Transform2D, tex: Texture2D) -> void:
+# One edge strip in its own frame (outer side on x = -outset, inner side toward +x, running a
+# map cell down y), at 1:1 across and stretched along.
+static func _draw_ridge(ci: CanvasItem, t: Transform2D, tex: Texture2D, outset := 0.0) -> void:
 	var width := tex.get_width()
 	ci.draw_set_transform_matrix(t)
-	ci.draw_texture_rect(tex, Rect2(-width, 0.0, width, Grid.CELL_SIZE), false)
+	ci.draw_texture_rect(tex, Rect2(-outset, 0.0, width, Grid.CELL_SIZE), false)
 
 # Fixed per map cell and side (0 far, 1 left, 2 right), as in the town.
 static func _ridge_for(m: Vector2i, side: int) -> Texture2D:
 	return Grid.RIDGE_TEXS[hash(Vector3i(m.x, m.y, side)) % Grid.RIDGE_TEXS.size()]
 
-# Grass lip (Grid.GRASS_EDGE_TEX) on every side of the battlefield's ground that borders
-# ground that isn't part of it (or the map edge), as around explored ground in the town.
+# Grass lip (Grid.GRASS_EDGE_TEX) on the sides of the battlefield's ground that border ground
+# that isn't part of it (or the map edge), as around the drawn ground in the town (and, as
+# there, not on water or where the ground drops: see Grid.grass_edge_shown).
 func _draw_edges() -> void:
 	var half := Grid.CELL_SIZE / 2.0
 	var strip := Rect2(half, -half, Grid.GRASS_EDGE_TEX.get_width(), Grid.CELL_SIZE)
@@ -620,11 +662,9 @@ func _draw_edges() -> void:
 			for d in Grid.EDGE_DIRS:
 				if _map_drawn(m + d):
 					continue
-				var lift := _map_lift(m)
-				var center := _map_pos(m) + Vector2(half, half - lift)
-				if d == Vector2i.DOWN:
-					# Below ground standing above its neighbor: at the foot of the cliff face.
-					center.y += maxf(0.0, lift - _level_or_flat(m + d) * ELEVATION_STEP)
+				if not Grid.grass_edge_shown(_map_elevation(m), _level_or_flat(m + d), _water.has(m)):
+					continue
+				var center := _map_rect(m).get_center()
 				draw_set_transform(center, Grid.EDGE_DIRS[d][0], Grid.EDGE_DIRS[d][1])
 				draw_texture_rect(Grid.GRASS_EDGE_TEX, strip, false)
 	draw_set_transform(Vector2.ZERO)

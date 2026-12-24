@@ -187,6 +187,7 @@ func _on_done_button_pressed() -> void:
 	GameState.hand_cards.assign(_hand.hand_cards)
 	# Slide non-unit cards off-screen and bring units up before switching scenes
 	await _hand.set_filter(HandManager.battle_filter).finished
+	GameState.town_view = _grid.get_view()  # the battlefield starts from this view
 	GameState.swap_scene("res://battlefield.tscn")
 
 func quick_save() -> void:

@@ -25,6 +25,9 @@ var town_elevation: Array[int] = []
 # Town tree and water cells: [{"x": int, "y": int}]; generated with the elevation.
 var town_trees: Array = []
 var town_water: Array = []
+# The town map's view (Grid.get_view) when leaving for the battlefield, which starts from it
+# before moving to the enemies; empty otherwise. Not saved.
+var town_view: Dictionary = {}
 # Explored grid cells: [{"x": int, "y": int}]; empty means a fresh map (center revealed).
 var explored: Array = []
 const SAVE_PATH := "user://save.json"

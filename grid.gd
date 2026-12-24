@@ -45,15 +45,22 @@ const GRASS_TEXS: Array[Texture2D] = [
 # ELEVATION_STEP px higher per level, with a cliff face showing below its south edge.
 const MAX_ELEVATION := 2
 const ELEVATION_STEP := 16
-const CLIFF_COLOR := Color("8f563b")
-const CLIFF_SHADE := Color("663931")
+const CLIFF_COLOR := Color("8f563b")  # e.g. for elevation icons
+# The front cliff face below raised ground: one row of CLIFF_FACE_TEX (ELEVATION_STEP tall)
+# per level, CELL_SIZE + 2 * RIDGE_SIDE_OUTSET wide (see draw_cliff_face).
+const CLIFF_FACE_TEX := preload("res://assets/map/cliff-face-68x16.png")
 # Edge strips along the far, left and right sides of raised ground, where it drops to a lower
-# neighbor, just outside the ground (inner side on its edge). Each is drawn as a left edge
-# (inner side at x = 0, CELL_SIZE tall), stretched along the cell's side; mirrored for right
+# neighbor, just inside the ground (outer side on its edge). Each is drawn as a left edge
+# (outer side at x = 0, CELL_SIZE tall), stretched along the cell's side; mirrored for right
 # edges and transposed (outer side up) for far edges.
 const RIDGE_TEXS: Array[Texture2D] = [
 	preload("res://assets/map/cliffedge64.png")
 ]
+# The ground texture stops this many px short of a far (top) side that gets a cliff edge
+# strip, so no grass shows beyond the strip (see ridge_trimmed).
+const RIDGE_TRIM := 2
+# Left and right cliff edge strips sit this many px further out, over the cell's edge.
+const RIDGE_SIDE_OUTSET := 2
 # Terrain amounts are given as densities: how many per 100 cells of map (min, max), so they
 # scale with the map's size (see _count_for).
 # Random terrain: this many hills per 100 cells, each this many cells across in radius (min, max).
@@ -71,6 +78,13 @@ const TREE_SORT_NUDGE := 0.01  # see set_trees
 # most RIVER_MAX_SIDE_RUN cells in a row, then carries on with the flow. Nothing can be built
 # on water. A river ends before any cell that would cut the dry ground in two.
 const WATER_TEX := preload("res://assets/map/water64.png")
+# Shore strips, drawn inside water along each side bordering dry ground at the same height (see
+# draw_shores): a sprite sheet of WATER_EDGE_WIDTH px wide frames side by side, each a right
+# edge (water on its left, grass on its right) CELL_SIZE tall. The frames loop at
+# WATER_EDGE_FPS, every shore (in the town and on the battlefield) showing the same one.
+const WATER_EDGE_TEX := preload("res://assets/map/water-grass-edge.png")
+const WATER_EDGE_WIDTH := 6
+const WATER_EDGE_FPS := 4.0
 const RIVER_DENSITY := Vector2(5, 5)
 const RIVER_STRAIGHTNESS := 0.6  # chance a river keeps its direction at each cell (if it can)
 const RIVER_MAX_SIDE_RUN := 2
@@ -100,6 +114,7 @@ var _fog := Color(RenderingServer.get_default_clear_color(), FOG_ALPHA)
 var explore_cost_fn: Callable
 var _pan := Vector2.ZERO
 var _panning := false
+var _shore_frame := -1  # the shore frame last drawn (see water_edge_frame)
 # Cell drawn as the drop target, or NO_CELL for none.
 var highlight_cell := NO_CELL:
 	set(value):
@@ -350,6 +365,14 @@ func _elevation_changed() -> void:
 	for c in trees:
 		trees[c].queue_redraw()
 	_redraw_ground()
+
+# Redraws when the shores move on to their next frame (they're only drawn in _draw).
+func _process(_delta: float) -> void:
+	var frame := water_edge_frame()
+	if frame != _shore_frame:
+		_shore_frame = frame
+		if not water.is_empty():
+			queue_redraw()
 
 func _redraw_ground() -> void:
 	queue_redraw()
@@ -621,6 +644,11 @@ func _unhandled_input(event: InputEvent) -> void:
 		var factor := exp(-pg.delta.y * ZOOM_SCROLL_SENSITIVITY)
 		_zoom_at(pg.position, factor)
 
+# The current view: how far it's panned and its zoom (e.g. for the battlefield to start from,
+# see BattleGrid.set_view).
+func get_view() -> Dictionary:
+	return {"pan": _pan, "zoom": scale.x}
+
 func _zoom_at(screen_pos: Vector2, factor: float) -> void:
 	var new_scale := clampf(scale.x * factor, ZOOM_MIN, ZOOM_MAX)
 	var ratio := new_scale / scale.x
@@ -649,12 +677,17 @@ func _draw() -> void:
 		for x in GRID_COLS:
 			var c := Vector2i(x, y)
 			if _is_drawn(c):
-				_draw_ground(self, c)
-		# After the whole row's ground: edge strips reach into the neighbors' cells.
+				_draw_surface(self, c)
+		# Then the row's cliff faces (which reach a little past their sides, over lower
+		# neighbors' ground), cliff edges and shores.
 		for x in GRID_COLS:
 			var c := Vector2i(x, y)
 			if _is_drawn(c):
+				_draw_cliff(self, c)
+				_draw_fog(self, c)
 				_draw_ridges(self, Transform2D.IDENTITY, c)
+				var tint := Color(1, 1, 1, 1.0 if explored.has(c) else FOG_ALPHA)
+				draw_shores(self, Transform2D.IDENTITY, c, _surface_rect(c), water, elevation, tint)
 	_draw_edges()
 	if highlight_cell != NO_CELL:
 		_draw_highlight(self, highlight_cell)
@@ -693,31 +726,49 @@ func _cliff_shown(c: Vector2i) -> float:
 func _draw_ground(ci: CanvasItem, c: Vector2i, max_cliff := INF) -> void:
 	_draw_cliff(ci, c, max_cliff)
 	_draw_surface(ci, c)
+	_draw_fog(ci, c, max_cliff)
+
+# Fog over a cell's ground and cliff face (cut to its top `max_cliff` px), if it isn't
+# explored yet.
+func _draw_fog(ci: CanvasItem, c: Vector2i, max_cliff := INF) -> void:
 	if not explored.has(c):
 		var rect := _surface_rect(c)
 		rect.size.y += minf(lift_of(c), max_cliff)
 		ci.draw_rect(rect, _fog)
 
-# Earth face below a raised cell's ground, down to the flat map, with a dark line at the
-# foot of each level; onto ci, cut to its top `max_h` px.
+# The cliff face below a raised cell's ground, cut to its top `max_h` px (see
+# draw_cliff_face).
 func _draw_cliff(ci: CanvasItem, c: Vector2i, max_h := INF) -> void:
-	var levels := elevation_at(c)
+	var level := elevation_at(c)
+	draw_cliff_face(ci, _surface_rect(c), level, max_h,
+			_level_or_flat(c + Vector2i.LEFT) < level, _level_or_flat(c + Vector2i.RIGHT) < level)
+
+# The front cliff face below raised ground (`surface`) onto ci: a row of CLIFF_FACE_TEX per
+# level, down to the flat map, cut to its top `max_h` px. It reaches RIDGE_SIDE_OUTSET px
+# past each side where the ground drops to that neighbor (under the side cliff edge), and is
+# cut flush with the others. Shared with BattleGrid.
+static func draw_cliff_face(ci: CanvasItem, surface: Rect2, levels: int, max_h: float,
+		drops_left: bool, drops_right: bool) -> void:
 	var h := minf(levels * ELEVATION_STEP, max_h)
-	if h <= 0.0:
-		return
-	var surface := _surface_rect(c)
-	ci.draw_rect(Rect2(surface.position.x, surface.end.y, CELL_SIZE, h), CLIFF_COLOR)
+	var outset := float(RIDGE_SIDE_OUTSET)
+	var left := surface.position.x - (outset if drops_left else 0.0)
+	var right := surface.end.x + (outset if drops_right else 0.0)
+	var src_x := 0.0 if drops_left else outset
 	for i in levels:
-		var y := (i + 1) * ELEVATION_STEP - 1
-		if y + 1 <= h:
-			ci.draw_rect(Rect2(surface.position.x, surface.end.y + y, CELL_SIZE, 1), CLIFF_SHADE)
+		var y := i * ELEVATION_STEP
+		var row_h := minf(ELEVATION_STEP, h - y)
+		if row_h <= 0.0:
+			break
+		var dst := Rect2(left, surface.end.y + y, right - left, row_h)
+		ci.draw_texture_rect_region(CLIFF_FACE_TEX, dst, Rect2(src_x, 0.0, right - left, row_h))
 
 # A cell's ground onto ci: water or grass (see _ground_for), and grid lines on
 # explored dry ground. Its edge strips are drawn separately (_draw_ridges), once the
 # neighbors' ground is down.
 func _draw_surface(ci: CanvasItem, c: Vector2i) -> void:
 	var rect := _surface_rect(c)
-	ci.draw_texture_rect(_ground_for(c), rect, false)
+	var ground := ridge_trimmed(rect, elevation_at(c), _level_or_flat(c + Vector2i.UP))
+	draw_texture_part(ci, _ground_for(c), rect, ground)
 	if show_lines and explored.has(c) and not has_water(c):
 		ci.draw_rect(rect, GRID_LINE, false, 1.0)
 
@@ -726,7 +777,7 @@ func _draw_highlight(ci: CanvasItem, c: Vector2i) -> void:
 	ci.draw_rect(rect, HIGHLIGHT_FILL)
 	ci.draw_rect(rect, HIGHLIGHT_LINE, false, 2.0)
 
-# Edge strips (RIDGE_TEXS) just outside the far (top), left and right sides of a cell's
+# Edge strips (RIDGE_TEXS) just inside the far (top), left and right sides of a cell's
 # ground that sit above the neighbor's. The near (bottom) side already shows as the cliff
 # face. Beyond the map counts as flat, so raised ground at the border gets edges too. Faded
 # for unexplored cells.
@@ -744,18 +795,31 @@ func _draw_ridges(ci: CanvasItem, xf: Transform2D, c: Vector2i) -> void:
 		_draw_ridge(ci, xf * t, _ridge_for(c, 0), tint)
 	if _level_or_flat(c + Vector2i.LEFT) < level:
 		var t := Transform2D(Vector2(1.0, 0.0), Vector2(0.0, 1.0), top_left)
-		_draw_ridge(ci, xf * t, _ridge_for(c, 1), tint)
+		_draw_ridge(ci, xf * t, _ridge_for(c, 1), tint, RIDGE_SIDE_OUTSET)
 	if _level_or_flat(c + Vector2i.RIGHT) < level:
 		var t := Transform2D(Vector2(-1.0, 0.0), Vector2(0.0, 1.0), Vector2(surface.end.x, top_left.y))
-		_draw_ridge(ci, xf * t, _ridge_for(c, 2), tint)
+		_draw_ridge(ci, xf * t, _ridge_for(c, 2), tint, RIDGE_SIDE_OUTSET)
 	ci.draw_set_transform_matrix(xf)
 
-# One edge strip in its own frame (inner side on x = 0, outer side toward -x, running
+# A cell's ground rect less RIDGE_TRIM px off its far (top) side if that gets a cliff edge
+# strip (the ground at `level` drops to the neighbor there, at `up`; see _draw_ridges), so the
+# lower ground behind shows past the strip. Not the left and right sides: nothing is drawn
+# behind those, so the background would show. Shared with BattleGrid.
+static func ridge_trimmed(rect: Rect2, level: int, up: int) -> Rect2:
+	return rect.grow_side(SIDE_TOP, -RIDGE_TRIM) if level > up else rect
+
+# The part of tex that would cover `part` if tex were stretched over all of `rect`, drawn over
+# `part` (so trimming crops the texture rather than squashing it).
+static func draw_texture_part(ci: CanvasItem, tex: Texture2D, rect: Rect2, part: Rect2) -> void:
+	var k := tex.get_size() / rect.size
+	ci.draw_texture_rect_region(tex, part, Rect2((part.position - rect.position) * k, part.size * k))
+
+# One edge strip in its own frame (outer side on x = -outset, inner side toward +x, running
 # CELL_SIZE down y), at 1:1 across and stretched along.
-static func _draw_ridge(ci: CanvasItem, t: Transform2D, tex: Texture2D, tint: Color) -> void:
+static func _draw_ridge(ci: CanvasItem, t: Transform2D, tex: Texture2D, tint: Color, outset := 0.0) -> void:
 	var width := tex.get_width()
 	ci.draw_set_transform_matrix(t)
-	ci.draw_texture_rect(tex, Rect2(-width, 0.0, width, CELL_SIZE), false, tint)
+	ci.draw_texture_rect(tex, Rect2(-outset, 0.0, width, CELL_SIZE), false, tint)
 
 # Fixed per cell and side (0 far, 1 left, 2 right), like the grass.
 func _ridge_for(c: Vector2i, side: int) -> Texture2D:
@@ -780,9 +844,10 @@ func _draw_explore_cost(c: Vector2i) -> void:
 	var pos := Vector2(rect.position.x, rect.position.y + rect.size.y / 2.0 + baseline_offset)
 	_overlay.draw_string(EXPLORE_COST_FONT, pos, str(cost), HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, font_size, Color.GRAY)
 
-# Decorative grass lip on every explored cell side that borders unexplored ground (or the map edge),
-# plus a fainter lip one ring further out, at the edge of the explorable preview.
-# Purely visual: it lies over unexplored cells but doesn't change what they allow.
+# Decorative grass lip around the drawn ground: on the sides of explorable cells that
+# border hidden ground or the map edge (faint, at the edge of the explorable preview), and
+# on explored cell sides at the map edge. None between explored and explorable cells.
+# Purely visual: it lies over cells beyond but doesn't change what they allow.
 func _draw_edges() -> void:
 	var half := CELL_SIZE / 2.0
 	var strip := Rect2(half, -half, GRASS_EDGE_TEX.get_width(), CELL_SIZE)
@@ -792,8 +857,10 @@ func _draw_edges() -> void:
 			var n: Vector2i = c + d
 			if explored.has(n):
 				continue
-			_draw_edge(c, d, strip, Color.WHITE)
-			explorable[n] = true
+			if in_bounds(n):
+				explorable[n] = true
+			else:
+				_draw_edge(c, d, strip, Color.WHITE)
 	for e in explorable:
 		for d in EDGE_DIRS:
 			var n: Vector2i = e + d
@@ -802,13 +869,45 @@ func _draw_edges() -> void:
 			_draw_edge(e, d, strip, Color(1, 1, 1, 0.5))
 	draw_set_transform(Vector2.ZERO)
 
-# One grass lip on side d of cell c's (raised) ground. On the near side of ground standing
-# above its neighbor it sits at the foot of the cliff face instead. c may be just off the
-# map (the faint outer ring), which counts as flat.
+# Shore strips (WATER_EDGE_TEX) inside water cell c's ground, `rect`, along each side that
+# borders dry ground at the same height (where it's higher, its cliff is the shore), given
+# the map's water cells and elevation (row-major), showing the current frame
+# (water_edge_frame). Nothing for a dry cell. xf: ci's transform to grid coordinates (restored after). Shared with
+# BattleGrid.
+static func draw_shores(ci: CanvasItem, xf: Transform2D, c: Vector2i, rect: Rect2,
+		water_cells: Dictionary, elevation: Array[int], tint := Color.WHITE) -> void:
+	if not water_cells.has(c):
+		return
+	var map := Rect2i(0, 0, GRID_COLS, GRID_ROWS)
+	var level := elevation[c.y * GRID_COLS + c.x]
+	var half := CELL_SIZE / 2.0
+	var strip := Rect2(half - WATER_EDGE_WIDTH, -half, WATER_EDGE_WIDTH, CELL_SIZE)
+	var src := Rect2(water_edge_frame() * WATER_EDGE_WIDTH, 0, WATER_EDGE_WIDTH, CELL_SIZE)
+	for d: Vector2i in EDGE_DIRS:
+		var n := c + d
+		if not map.has_point(n) or water_cells.has(n) or elevation[n.y * GRID_COLS + n.x] != level:
+			continue
+		# Same turns as the grass lip: drawn as a right edge, mirrored or turned for the others.
+		var t := Transform2D(EDGE_DIRS[d][0], EDGE_DIRS[d][1], 0.0, rect.get_center())
+		ci.draw_set_transform_matrix(xf * t)
+		ci.draw_texture_rect_region(WATER_EDGE_TEX, strip, src, tint)
+	ci.draw_set_transform_matrix(xf)
+
+# The shore frame showing now (see WATER_EDGE_TEX), going by the clock.
+static func water_edge_frame() -> int:
+	var frames: int = WATER_EDGE_TEX.get_width() / WATER_EDGE_WIDTH
+	return int(Time.get_ticks_msec() / 1000.0 * WATER_EDGE_FPS) % frames
+
+# Whether a cell at `level` gets a grass lip toward a neighbor at `neighbor_level`: not if
+# it's water, nor where the ground drops to the neighbor (a cliff edge strip or the cliff
+# face goes there, see _draw_ridges and _draw_cliff). Shared with BattleGrid.
+static func grass_edge_shown(level: int, neighbor_level: int, is_water: bool) -> bool:
+	return not is_water and level <= neighbor_level
+
+# One grass lip on side d of cell c's (raised) ground, if it gets one (see grass_edge_shown).
 func _draw_edge(c: Vector2i, d: Vector2i, strip: Rect2, tint: Color) -> void:
-	var lift := float(_level_or_flat(c) * ELEVATION_STEP)
-	var center := _cell_pos(c) + Vector2(CELL_SIZE / 2.0, CELL_SIZE / 2.0 - lift)
-	if d == Vector2i.DOWN:
-		center.y += maxf(0.0, lift - _level_or_flat(c + d) * ELEVATION_STEP)
+	if not grass_edge_shown(elevation_at(c), _level_or_flat(c + d), has_water(c)):
+		return
+	var center := _surface_rect(c).get_center()
 	draw_set_transform(center, EDGE_DIRS[d][0], EDGE_DIRS[d][1])
 	draw_texture_rect(GRASS_EDGE_TEX, strip, false, tint)

@@ -86,6 +86,21 @@ func _ready() -> void:
 		GameState.battle_enemies = _grid.units_to_state(true)
 	else:
 		_grid.load_units(GameState.battle_enemies, true)
+	# Coming from the town: start from its view, so the map doesn't jump.
+	if not GameState.town_view.is_empty():
+		_grid.set_view(GameState.town_view)
+		GameState.town_view = {}
+	_pan_to_enemies()
+
+# Pans the view to the enemies' center of mass (on their raised ground), zooming to the
+# default zoom on the way.
+func _pan_to_enemies() -> void:
+	if _grid.enemies.is_empty():
+		return
+	var sum := Vector2.ZERO
+	for u: Unit in _grid.enemies.values():
+		sum += u.center() - Vector2(0.0, u.lift)
+	_grid.pan_to(sum / _grid.enemies.size())
 
 func _process(_delta: float) -> void:
 	_hand.process_drag()
