@@ -104,6 +104,7 @@ var def := 0
 var speed := 0
 # How many cells away (diagonals counting as 1) the unit can hit: its "range" stat, else melee.
 var attack_range := MELEE_RANGE
+var projectile_tex: Texture2D = null  # card "projectile": shot at the target instead of a melee hit
 # Set before combat: seconds the unit stays put once combat starts (it still attacks
 # anything that comes within range). 0: moves right away.
 var hold_position_seconds := 0.0:
@@ -245,6 +246,11 @@ func damage_text_pos() -> Vector2:
 func center() -> Vector2:
 	return position + Vector2(cell_size, cell_size) / 2.0
 
+# Grid-local middle of the drawn body (the center of the frame's top square), where
+# projectiles leave from and land.
+func body_center() -> Vector2:
+	return center() - Vector2(0.0, lift + RISE)
+
 func set_center(c: Vector2) -> void:
 	position = c - Vector2(cell_size, cell_size) / 2.0
 
@@ -265,10 +271,8 @@ func _load_data() -> void:
 	def   = int(data.get("def", 0))
 	speed = int(data.get("speed", 0))
 	attack_range = int(data.get("range", MELEE_RANGE))
-	var path: String = data.get("sprite", "")
-	if path.is_empty():
-		return
-	var tex: Texture2D = load(path if path.begins_with("res://") else "res://" + path)
+	projectile_tex = _load_tex(data.get("projectile", ""))
+	var tex := _load_tex(data.get("sprite", ""))
 	if tex == null:
 		return
 	_tex = tex
@@ -279,6 +283,12 @@ func _load_data() -> void:
 	_accum = randf() / SPRITE_FPS
 	_update_row()
 	set_process(true)
+
+# A texture from a card data path ("assets/..." or "res://..."), or null if none.
+static func _load_tex(path: String) -> Texture2D:
+	if path.is_empty():
+		return null
+	return load(path if path.begins_with("res://") else "res://" + path)
 
 # Switches animation and direction. A new animation starts from its first frame;
 # a direction change alone keeps the frame. Once dying, the unit stays dying.

@@ -1,0 +1,55 @@
+extends Node2D
+class_name Projectile
+
+# A missile (e.g. an arrow) flying in an arc from a shooter to its target, pointing along
+# its flight. It follows the target if it moves, lands after a time set by the distance at
+# launch, emits `landed`, then frees itself. The texture points right.
+
+signal landed
+
+const SPEED := 200.0     # grid px/s, over the distance at launch
+const MIN_TIME := 0.15   # seconds, even point-blank
+const ARC := 0.15        # peak height as a fraction of the distance
+
+var _tex: Texture2D
+var _from := Vector2.ZERO
+var _aim: Callable        # () -> Vector2: where it's headed now (grid-local)
+var _time := 1.0
+var _height := 0.0
+var _t := 0.0
+
+# tex: the projectile's texture. from: grid-local launch point. aim: returns the grid-local
+# point to land on, asked every frame so a moving target is followed.
+static func create(tex: Texture2D, from: Vector2, aim: Callable) -> Projectile:
+	var p := Projectile.new()
+	p._tex = tex
+	p._from = from
+	p._aim = aim
+	var dist := from.distance_to(aim.call())
+	p._time = maxf(MIN_TIME, dist / SPEED)
+	p._height = dist * ARC
+	p.position = from
+	p.rotation = (p._at(0.05) - from).angle()
+	return p
+
+func _ready() -> void:
+	z_index = 1  # above units, with the health bars
+
+# The point on the arc at fraction p of the flight.
+func _at(p: float) -> Vector2:
+	var to: Vector2 = _aim.call()
+	return _from.lerp(to, p) - Vector2(0.0, _height * 4.0 * p * (1.0 - p))
+
+func _process(delta: float) -> void:
+	_t += delta
+	if _t >= _time:
+		landed.emit()
+		queue_free()
+		return
+	var pos := _at(_t / _time)
+	if pos != position:
+		rotation = (pos - position).angle()
+	position = pos
+
+func _draw() -> void:
+	draw_texture(_tex, -Vector2(_tex.get_size()) / 2.0)

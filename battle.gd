@@ -16,6 +16,9 @@ class_name Battle
 #
 # A unit set to hold position (Unit.hold_position_seconds) stays on its cell for that long
 # once combat starts, attacking any opponent that comes within range.
+#
+# Units with a "projectile" (e.g. bowmen) shoot it at the end of each attack cycle; the
+# damage lands when it does.
 
 signal finished(victory: bool, player_left: int, enemy_left: int)
 
@@ -319,16 +322,31 @@ func _on_cycle_finished(f: Fighter) -> void:
 	var t := f.target
 	if t == null or not t.unit.alive or not _in_range(f, t):
 		return
-	var base := float(maxi(1, f.unit.atk - t.unit.def))
+	if f.unit.projectile_tex == null:
+		_hit(f.unit, _grid.elevation_at(f.cell), t)
+		return
+	# Ranged: the damage lands with the projectile (if the target is still alive by then),
+	# from the height the shooter fired from.
+	var elev := _grid.elevation_at(f.cell)
+	var p: Projectile = Projectile.create(f.unit.projectile_tex, f.unit.body_center(), t.unit.body_center)
+	p.landed.connect(func():
+		if not _done and t.unit.alive:
+			_hit(f.unit, elev, t))
+	_grid.add_effect(p)
+
+# Deals attacker's damage to t: less t's defense (at least 1), more from higher ground
+# (attacker_elev is the attacker's height), less if t is in forest.
+func _hit(attacker: Unit, attacker_elev: int, t: Fighter) -> void:
+	var base := float(maxi(1, attacker.atk - t.unit.def))
 	var total := base
-	if _grid.elevation_at(f.cell) > _grid.elevation_at(t.cell):
+	if attacker_elev > _grid.elevation_at(t.cell):
 		total *= HIGH_GROUND_BONUS
 	if _grid.has_tree(t.cell):
 		total *= FOREST_DAMAGE
 	t.unit.hp -= total
 	t.unit.flash()
 	# The total dealt, and how much the terrain added or took off. Attacker's side color.
-	_grid.add_effect(DamageText.create(t.unit.damage_text_pos(), total, total - base, f.unit.health_color()))
+	_grid.add_effect(DamageText.create(t.unit.damage_text_pos(), total, total - base, attacker.health_color()))
 	if t.unit.hp <= 0:
 		_kill(t)
 
