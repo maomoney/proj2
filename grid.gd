@@ -12,6 +12,11 @@ const EXPLORABLE_OUTLINE := Color(1, 1, 1, 0.9)
 const EXPLORE_COST_FONT: Font = preload("res://assets/desc_font.tres")
 const EXPLORE_COST_FONT_SIZE := 16.0
 const NO_CELL := Vector2i(-1, -1)
+# A fresh map starts with the cells within this Chebyshev distance of the center explored
+# (1: the 3x3 around it).
+const START_RADIUS := 1
+# The start region always has at least this many flat (elevation 0) cells.
+const START_FLAT_CELLS := 3
 const ZOOM_MIN := 1.0 / 3.0
 const ZOOM_MAX := 1.0
 const ZOOM_STEP := 1.1
@@ -34,9 +39,67 @@ const GRASS_TEXS: Array[Texture2D] = [
 	preload("res://assets/map/grass2.png"),
 	preload("res://assets/map/grass3.png"),
 ]
+const PLAINS_TEXS: Array[Texture2D] = [
+	preload("res://assets/map/plains1.png"),
+	preload("res://assets/map/plains2.png"),
+	preload("res://assets/map/plains3.png"),
+]
+# Terrain works as on the battlefield (BattleGrid), with this map's own settings and 64px art.
+# Terrain height: each cell is 0..MAX_ELEVATION, within 1 of all 8 neighbors, and drawn
+# ELEVATION_STEP px higher per level, with a cliff face showing below its south edge.
+const MAX_ELEVATION := 2
+const ELEVATION_STEP := 16
+const CLIFF_COLOR := Color("8f563b")
+const CLIFF_SHADE := Color("663931")
+# Edge strips along the far, left and right sides of raised ground, where it drops to a lower
+# neighbor, just outside the ground (inner side on its edge). Each is drawn as a left edge
+# (inner side at x = 0, CELL_SIZE tall), stretched along the cell's side; mirrored for right
+# edges and transposed (outer side up) for far edges.
+const RIDGE_TEXS: Array[Texture2D] = [
+	preload("res://assets/map/cliffedge64.png")
+]
+# Terrain amounts are given as densities: how many per 100 cells of map (min, max), so they
+# scale with the map's size (see _count_for).
+# Random terrain: this many hills per 100 cells, each this many cells across in radius (min, max).
+const HILL_DENSITY := Vector2(20, 20)
+const HILL_RADIUS := Vector2(0.5, 1)
+# Random trees: this many clusters per 100 cells, of this many cells each (min, max).
+# Nothing can be built on a tree cell.
+const TREE_TEX := preload("res://assets/map/tree64.png")
+const TREE_DENSITY := Vector2(20, 20)
+const TREE_CLUSTER_SIZE := Vector2i(1, 3)
+const TREE_SORT_NUDGE := 0.01  # see set_trees
+# Rivers: this many per 100 cells, each a winding stream of flat (elevation 0) ground,
+# starting at the map edge and running until it reaches the far edge or is blocked. Each has
+# a flow direction (inward from the edge) it never turns against: it meanders sideways at
+# most RIVER_MAX_SIDE_RUN cells in a row, then carries on with the flow. Nothing can be built
+# on water. A river ends before any cell that would cut the dry ground in two.
+const WATER_TEX := preload("res://assets/map/water64.png")
+const RIVER_DENSITY := Vector2(5, 5)
+const RIVER_STRAIGHTNESS := 0.6  # chance a river keeps its direction at each cell (if it can)
+const RIVER_MAX_SIDE_RUN := 2
+# The start region's river always runs out to the map edge; see _spring_river.
+const SPRING_RIVER_TRIES := 20
+const DIRS4: Array[Vector2i] = [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]
+# Explorable (not yet explored) ground is shown faded to this much toward the background.
+const FOG_ALPHA := 0.5
 
 var tiles: Dictionary = {}  # Vector2i -> Tile
 var explored: Dictionary = {}  # Vector2i -> true
+# Elevation per cell, row-major (index y * GRID_COLS + x).
+var elevation: Array[int] = []
+var trees: Dictionary = {}  # Vector2i -> Node2D: the tree on each tree cell (in _object_layer)
+var water: Dictionary = {}  # Vector2i -> true for each water cell
+# Tiles and trees. They're y-sorted in their own layer: a y-sorted node sorts itself at its
+# origin (the grid's center), which would hide those above the center under the ground.
+var _object_layer := Node2D.new()
+# One per row (but the top one), in _object_layer: redraws the ground of each cell standing
+# higher than the cell above it, y-sorted so it covers tiles and trees in the row above.
+var _lips: Array[Node2D] = []
+# Drawn above everything: the explore costs (raised ground would otherwise hide them).
+var _overlay := Node2D.new()
+# Laid over explorable ground so it fades toward the background.
+var _fog := Color(RenderingServer.get_default_clear_color(), FOG_ALPHA)
 # Gold cost to explore a cell, supplied by the owning scene (e.g. town.gd).
 var explore_cost_fn: Callable
 var _pan := Vector2.ZERO
@@ -46,16 +109,31 @@ var highlight_cell := NO_CELL:
 	set(value):
 		if highlight_cell != value:
 			highlight_cell = value
-			queue_redraw()
+			_redraw_ground()
 
 # Grid lines are only drawn while a card is being dragged, and only on explored cells.
 var show_lines := false:
 	set(value):
 		if show_lines != value:
 			show_lines = value
-			queue_redraw()
+			_redraw_ground()
+
+func _init() -> void:
+	elevation.resize(GRID_COLS * GRID_ROWS)  # all 0 (flat)
 
 func _ready() -> void:
+	_object_layer.y_sort_enabled = true
+	add_child(_object_layer)
+	for row in range(1, GRID_ROWS):
+		var lip := Node2D.new()
+		# Sorts after tiles and trees in the row above, before those in this row (their
+		# position is their cell's top-left).
+		lip.position.y = _cell_pos(Vector2i(0, row)).y - CELL_SIZE / 2.0
+		lip.draw.connect(_draw_lip.bind(lip, row))
+		_object_layer.add_child(lip)
+		_lips.append(lip)
+	_overlay.draw.connect(_draw_overlay)
+	add_child(_overlay)
 	scale = Vector2(ZOOM_INITIAL, ZOOM_INITIAL)
 	get_viewport().size_changed.connect(_update_position)
 	_update_position()
@@ -73,17 +151,32 @@ func _update_position() -> void:
 func _cell_pos(c: Vector2i) -> Vector2:
 	return -_grid_size() / 2.0 + Vector2(c) * CELL_SIZE
 
-# Screen-space center of a cell, following pan and zoom.
-func cell_screen_center(c: Vector2i) -> Vector2:
-	return get_global_transform_with_canvas() * (_cell_pos(c) + Vector2(CELL_SIZE, CELL_SIZE) / 2.0)
+# A cell's ground as drawn: its flat square raised by its elevation.
+func _surface_rect(c: Vector2i) -> Rect2:
+	return Rect2(_cell_pos(c) - Vector2(0.0, lift_of(c)), Vector2(CELL_SIZE, CELL_SIZE))
 
-# Cell under a global position, or (-1, -1) if outside the grid.
+# Screen-space center of a cell's (raised) ground, following pan and zoom.
+func cell_screen_center(c: Vector2i) -> Vector2:
+	return get_global_transform_with_canvas() * _surface_rect(c).get_center()
+
+func in_bounds(c: Vector2i) -> bool:
+	return c.x >= 0 and c.y >= 0 and c.x < GRID_COLS and c.y < GRID_ROWS
+
+# Cell whose ground is drawn under a global position, or NO_CELL if outside the grid.
 func cell_at(global_pos: Vector2) -> Vector2i:
 	var local := (global_pos - global_position) / scale.x + _grid_size() / 2.0
 	var c := Vector2i((local / CELL_SIZE).floor())
-	if c.x < 0 or c.y < 0 or c.x >= GRID_COLS or c.y >= GRID_ROWS:
-		return Vector2i(-1, -1)
-	return c
+	# Raised ground reaches up over the rows above it, and is drawn on top of them, so a
+	# (drawn) cell further down wins where it covers the point; the lowest row is drawn last.
+	for dy in range(_max_lift_rows(), 0, -1):
+		var below := c + Vector2i(0, dy)
+		if in_bounds(below) and _is_drawn(below) and local.y >= below.y * CELL_SIZE - lift_of(below):
+			return below
+	return c if in_bounds(c) else NO_CELL
+
+# How many rows up the highest ground can reach over.
+func _max_lift_rows() -> int:
+	return ceili(float(MAX_ELEVATION * ELEVATION_STEP) / CELL_SIZE)
 
 func is_explored(c: Vector2i) -> bool:
 	return explored.has(c)
@@ -102,24 +195,39 @@ func can_explore(c: Vector2i) -> bool:
 			return true
 	return false
 
+# Explored or explorable: the cells whose ground is drawn (explorable ones faded).
+func _is_drawn(c: Vector2i) -> bool:
+	return explored.has(c) or can_explore(c)
+
 func explore(c: Vector2i) -> void:
 	if explored.has(c):
 		return
 	explored[c] = true
-	queue_redraw()
+	_explored_changed()
 
-# Loads explored cells, or reveals the 3x3 region around the center on a fresh map.
+# The region around the center (see START_RADIUS), revealed on a fresh map.
+func _start_cells() -> Array[Vector2i]:
+	var out: Array[Vector2i] = []
+	var center := Vector2i(GRID_COLS, GRID_ROWS) / 2
+	for dx in range(-START_RADIUS, START_RADIUS + 1):
+		for dy in range(-START_RADIUS, START_RADIUS + 1):
+			out.append(center + Vector2i(dx, dy))
+	return out
+
+# Loads explored cells, or reveals the start region on a fresh map.
 func load_explored(data: Array) -> void:
 	explored.clear()
 	if data.is_empty():
-		var center := Vector2i(GRID_COLS, GRID_ROWS) / 2
-		for dx in range(-1, 2):
-			for dy in range(-1, 2):
-				explored[center + Vector2i(dx, dy)] = true
+		for c in _start_cells():
+			explored[c] = true
 	else:
 		for e in data:
 			explored[Vector2i(e["x"], e["y"])] = true
-	queue_redraw()
+	_explored_changed()
+
+func _explored_changed() -> void:
+	_update_trees()
+	_redraw_ground()
 
 func explored_to_state() -> Array:
 	var out: Array = []
@@ -130,13 +238,24 @@ func explored_to_state() -> Array:
 func has_tile(c: Vector2i) -> bool:
 	return tiles.has(c)
 
+func has_tree(c: Vector2i) -> bool:
+	return trees.has(c)
+
+func has_water(c: Vector2i) -> bool:
+	return water.has(c)
+
+# An explored, dry, treeless cell with no tile yet.
+func can_build(c: Vector2i) -> bool:
+	return is_explored(c) and not has_tile(c) and not has_water(c) and not has_tree(c)
+
 func place_tile(c: Vector2i, card_id: String) -> void:
 	var tile := Tile.new()
 	tile.tile_size = CELL_SIZE
 	tile.cell = c
 	tile.card_id = card_id
 	tile.position = _cell_pos(c)
-	add_child(tile)
+	tile.lift = lift_of(c)
+	_object_layer.add_child(tile)
 	tiles[c] = tile
 
 func load_tiles(data: Array) -> void:
@@ -148,6 +267,342 @@ func tiles_to_state() -> Array:
 	for c in tiles:
 		out.append({"x": c.x, "y": c.y, "card_id": tiles[c].card_id})
 	return out
+
+func elevation_at(c: Vector2i) -> int:
+	return elevation[c.y * GRID_COLS + c.x]
+
+# How far a cell's ground, and anything standing on it, is drawn above the flat map.
+func lift_of(c: Vector2i) -> float:
+	return float(elevation_at(c) * ELEVATION_STEP)
+
+func _level_or_flat(c: Vector2i) -> int:
+	return elevation_at(c) if in_bounds(c) else 0
+
+# Random hills, rivers and trees for a new map. The start region always has some of each:
+# a raised cell (and at least START_FLAT_CELLS flat ones), and a river and a forest that each start on one of its edge cells and run
+# outward. Other rivers and trees keep off the start region, and all of them off any placed
+# tiles (from saves made before terrain existed).
+func generate_terrain() -> void:
+	var start := _start_cells()
+	var keep_clear := {}
+	for c in start:
+		keep_clear[c] = true
+	for c in tiles:
+		keep_clear[c] = true
+	generate_elevation()
+	var hill := _start_hill(start)
+	_flatten_start(start, hill)
+	# The river and forest begin on the start region's edge, so they have room to grow out.
+	var edge := start.filter(func(c: Vector2i) -> bool:
+		return c != hill and not tiles.has(c) and distance_from_center(c) == START_RADIUS)
+	generate_water(keep_clear, NO_CELL if edge.is_empty() else edge.pick_random())
+	edge = edge.filter(func(c: Vector2i) -> bool: return not has_water(c))
+	generate_trees(keep_clear, NO_CELL if edge.is_empty() else edge.pick_random())
+
+# A raised start cell: a random one already raised, or else one raised a level.
+func _start_hill(start: Array) -> Vector2i:
+	var raised := start.filter(func(c: Vector2i) -> bool: return elevation_at(c) > 0)
+	if not raised.is_empty():
+		return raised.pick_random()
+	var c: Vector2i = start.pick_random()
+	elevation[c.y * GRID_COLS + c.x] = 1  # its neighbors are flat (0), so slopes stay legal
+	_elevation_changed()
+	return c
+
+# Lowers random raised start cells (never `hill`) to flat until at least START_FLAT_CELLS
+# are. Their neighbors settle down around them, but nothing else becomes flat, and the hill
+# stays at least 1 high.
+func _flatten_start(start: Array, hill: Vector2i) -> void:
+	var flat := start.filter(func(c: Vector2i) -> bool: return elevation_at(c) == 0).size()
+	var raised := start.filter(func(c: Vector2i) -> bool: return c != hill and elevation_at(c) > 0)
+	raised.shuffle()
+	while flat < START_FLAT_CELLS and not raised.is_empty():
+		var c: Vector2i = raised.pop_back()
+		elevation[c.y * GRID_COLS + c.x] = 0
+		flat += 1
+	_elevation_changed()
+
+# A random count for this map from a density (min, max per 100 cells), rounded.
+func _count_for(density: Vector2) -> int:
+	var count := density * GRID_COLS * GRID_ROWS / 100.0
+	return randi_range(roundi(count.x), roundi(count.y))
+
+# Loads saved elevation (row-major). Data of the wrong size leaves the map flat.
+func set_elevation(data: Array) -> void:
+	if data.size() == elevation.size():
+		elevation.assign(data)
+	_elevation_changed()
+
+# Random rolling terrain: a few round hills, highest in the middle.
+func generate_elevation() -> void:
+	elevation.fill(0)
+	for i in _count_for(HILL_DENSITY):
+		var center := Vector2(randf() * GRID_COLS, randf() * GRID_ROWS)
+		var radius := randf_range(HILL_RADIUS.x, HILL_RADIUS.y)
+		for y in GRID_ROWS:
+			for x in GRID_COLS:
+				var d := (Vector2(x, y) + Vector2(0.5, 0.5)).distance_to(center)
+				if d < radius:
+					var k := y * GRID_COLS + x
+					elevation[k] = maxi(elevation[k], ceili(MAX_ELEVATION * (1.0 - d / radius)))
+	_elevation_changed()
+
+func _elevation_changed() -> void:
+	_enforce_slopes()
+	for c in tiles:
+		tiles[c].lift = lift_of(c)
+	for c in trees:
+		trees[c].queue_redraw()
+	_redraw_ground()
+
+func _redraw_ground() -> void:
+	queue_redraw()
+	for lip in _lips:
+		lip.queue_redraw()
+	_overlay.queue_redraw()
+
+# Clamps to 0..MAX_ELEVATION, then lowers cells until each is within 1 level of all 8
+# neighbors. Only ever lowering, so it always settles.
+func _enforce_slopes() -> void:
+	for k in elevation.size():
+		elevation[k] = clampi(elevation[k], 0, MAX_ELEVATION)
+	var changed := true
+	while changed:
+		changed = false
+		for y in GRID_ROWS:
+			for x in GRID_COLS:
+				var lowest := MAX_ELEVATION
+				for dy in range(-1, 2):
+					for dx in range(-1, 2):
+						var n := Vector2i(x + dx, y + dy)
+						if (dx != 0 or dy != 0) and in_bounds(n):
+							lowest = mini(lowest, elevation_at(n))
+				var k := y * GRID_COLS + x
+				if elevation[k] > lowest + 1:
+					elevation[k] = lowest + 1
+					changed = true
+
+# Random rivers (see RIVER_DENSITY), none on keep_clear's cells. If a spring is given, the
+# first river rises there instead (even inside keep_clear) and runs out to the map edge (see
+# _spring_river). Call after the elevation is set, before the trees.
+func generate_water(keep_clear: Dictionary = {}, spring := NO_CELL) -> void:
+	var cells := {}
+	var count := _count_for(RIVER_DENSITY)
+	if spring != NO_CELL:
+		# No connectivity check needed: it's the first river, and a stream that never flows
+		# backward, running from inland to the edge, can't wall off any ground by itself.
+		for c in _spring_river(spring, keep_clear):
+			cells[c] = true
+			elevation[c.y * GRID_COLS + c.x] = 0
+		_elevation_changed()  # settles the ground around its valley
+		count -= 1
+	for i in count:
+		for c in _river_path(cells, keep_clear):
+			if not _stays_connected(cells, c):
+				break  # stop here rather than leave a piece cut off from the rest
+			cells[c] = true
+	set_water(cells.keys())
+
+# A river from `spring` out to the map edge, flowing away from the map's center and carving
+# through any raised ground on the way (the caller flattens its cells). Only keep_clear's
+# cells (e.g. placed tiles) can block it; it's retried up to SPRING_RIVER_TRIES times, and
+# the longest attempt kept if none gets there.
+func _spring_river(spring: Vector2i, keep_clear: Dictionary) -> Array[Vector2i]:
+	var best: Array[Vector2i] = []
+	for i in SPRING_RIVER_TRIES:
+		var path: Array[Vector2i] = [spring]
+		var flow: Vector2i = _outward(spring).pick_random()
+		_river_walk(path, flow, {}, keep_clear, true)
+		if not in_bounds(path.back() + flow):
+			return path
+		if path.size() > best.size():
+			best = path
+	return best
+
+# A random walk of flat cells (4-directional, no cell twice, none in keep_clear, none on or
+# next to `taken`, so rivers don't merge into longer ones) from a random flat cell on the map
+# edge, flowing inward (see _river_walk). Empty if there's no free flat edge cell.
+func _river_path(taken: Dictionary, keep_clear: Dictionary) -> Array[Vector2i]:
+	var out: Array[Vector2i] = []
+	var edge: Array[Vector2i] = []
+	for y in GRID_ROWS:
+		for x in GRID_COLS:
+			var c := Vector2i(x, y)
+			if _inward(c).size() > 0 and _river_can_enter(c, taken, keep_clear):
+				edge.append(c)
+	if edge.is_empty():
+		return out
+	var cur: Vector2i = edge.pick_random()
+	out.append(cur)
+	return _river_walk(out, _inward(cur).pick_random(), taken, keep_clear)
+
+# Extends a river from its last cell, heading `flow` first, until it reaches the map edge
+# ahead (the next cell with the flow is off the map) or is blocked. Each step goes with the
+# flow or to one side, never against it, and at most RIVER_MAX_SIDE_RUN steps to the side in
+# a row; it tends to keep its last direction (RIVER_STRAIGHTNESS). With `carve`, raised
+# ground doesn't block it.
+func _river_walk(out: Array[Vector2i], flow: Vector2i, taken: Dictionary, keep_clear: Dictionary, carve := false) -> Array[Vector2i]:
+	var cur: Vector2i = out.back()
+	var dir := flow
+	var side_run := 0
+	while in_bounds(cur + flow):
+		var options: Array[Vector2i] = []
+		for d in DIRS4:
+			if d == -flow or (d != flow and side_run >= RIVER_MAX_SIDE_RUN):
+				continue
+			var n := cur + d
+			if in_bounds(n) and _river_can_enter(n, taken, keep_clear, carve) and not out.has(n):
+				options.append(d)
+		if options.is_empty():
+			break
+		if not (options.has(dir) and randf() < RIVER_STRAIGHTNESS):
+			dir = options.pick_random()
+		side_run = 0 if dir == flow else side_run + 1
+		cur += dir
+		out.append(cur)
+	return out
+
+# The directions leading away from the map's center from c (all four at the center itself).
+static func _outward(c: Vector2i) -> Array[Vector2i]:
+	var off := c - Vector2i(GRID_COLS, GRID_ROWS) / 2
+	if off == Vector2i.ZERO:
+		return DIRS4.duplicate()
+	var out: Array[Vector2i] = []
+	for d in DIRS4:
+		if d.x * off.x + d.y * off.y > 0:
+			out.append(d)
+	return out
+
+func _river_can_enter(c: Vector2i, taken: Dictionary, keep_clear: Dictionary, carve := false) -> bool:
+	return (carve or elevation_at(c) == 0) and not keep_clear.has(c) and not _near(taken, c)
+
+# The directions pointing into the map from c: those whose opposite neighbor is off the map
+# (empty unless c is on the edge; two at a corner).
+static func _inward(c: Vector2i) -> Array[Vector2i]:
+	var out: Array[Vector2i] = []
+	for d in DIRS4:
+		var back := c - d
+		if back.x < 0 or back.y < 0 or back.x >= GRID_COLS or back.y >= GRID_ROWS:
+			out.append(d)
+	return out
+
+# Whether c is one of `cells` or a 4-neighbor of one.
+static func _near(cells: Dictionary, c: Vector2i) -> bool:
+	if cells.has(c):
+		return true
+	for d in DIRS4:
+		if cells.has(c + d):
+			return true
+	return false
+
+# Whether the cells outside `blocked` stay 4-connected with `extra` blocked too.
+func _stays_connected(blocked: Dictionary, extra: Vector2i) -> bool:
+	var open := GRID_COLS * GRID_ROWS - blocked.size() - 1
+	var start := NO_CELL
+	for y in GRID_ROWS:
+		for x in GRID_COLS:
+			var c := Vector2i(x, y)
+			if c != extra and not blocked.has(c):
+				start = c
+				break
+		if start != NO_CELL:
+			break
+	if start == NO_CELL:
+		return true
+	var seen := {start: true}
+	var queue: Array[Vector2i] = [start]
+	while not queue.is_empty():
+		var c: Vector2i = queue.pop_back()
+		for d in DIRS4:
+			var n: Vector2i = c + d
+			if in_bounds(n) and n != extra and not blocked.has(n) and not seen.has(n):
+				seen[n] = true
+				queue.append(n)
+	return seen.size() == open
+
+func set_water(cells: Array) -> void:
+	water.clear()
+	for c in cells:
+		water[c] = true
+	_redraw_ground()
+
+func water_to_state() -> Array:
+	var out: Array = []
+	for c in water:
+		out.append({"x": c.x, "y": c.y})
+	return out
+
+func load_water(data: Array) -> void:
+	var cells: Array[Vector2i] = []
+	for w in data:
+		var c := Vector2i(int(w["x"]), int(w["y"]))
+		if in_bounds(c):
+			cells.append(c)
+	set_water(cells)
+
+# Random clusters of trees, each grown cell by cell from a random start, on dry ground
+# outside keep_clear. If a seed (a dry cell) is given, the first cluster grows from there
+# instead, even inside keep_clear, and out of it.
+func generate_trees(keep_clear: Dictionary = {}, seed_cell := NO_CELL) -> void:
+	var cells := {}
+	for i in maxi(_count_for(TREE_DENSITY), 1 if seed_cell != NO_CELL else 0):
+		var start := Vector2i(randi() % GRID_COLS, randi() % GRID_ROWS)
+		if i == 0 and seed_cell != NO_CELL:
+			start = seed_cell
+		elif cells.has(start) or has_water(start) or keep_clear.has(start):
+			continue
+		cells[start] = true
+		var cluster: Array[Vector2i] = [start]
+		var want := randi_range(TREE_CLUSTER_SIZE.x, TREE_CLUSTER_SIZE.y)
+		var tries := 0
+		while cluster.size() < want and tries < want * 10:
+			tries += 1
+			var c: Vector2i = cluster.pick_random() + DIRS4.pick_random()
+			if in_bounds(c) and not cells.has(c) and not has_water(c) and not keep_clear.has(c):
+				cells[c] = true
+				cluster.append(c)
+	set_trees(cells.keys())
+
+# Replaces the trees with one on each of these cells.
+func set_trees(cells: Array) -> void:
+	for c in trees:
+		trees[c].queue_free()
+	trees.clear()
+	for c in cells:
+		var tree := Node2D.new()
+		# Same position as a tile on that cell, so the y-sort layers them alike, but a hair
+		# higher, so anything on the cell is drawn in front of its tree.
+		tree.position = _cell_pos(c) - Vector2(0.0, TREE_SORT_NUDGE)
+		tree.draw.connect(_draw_tree.bind(tree, c))
+		_object_layer.add_child(tree)
+		trees[c] = tree
+	_update_trees()
+	_redraw_ground()  # forest ground is grass
+
+# Trees show on explored ground, faded on explorable ground, and not at all elsewhere.
+func _update_trees() -> void:
+	for c in trees:
+		var tree: Node2D = trees[c]
+		tree.visible = _is_drawn(c)
+		tree.modulate.a = 1.0 if explored.has(c) else FOG_ALPHA
+
+func trees_to_state() -> Array:
+	var out: Array = []
+	for c in trees:
+		out.append({"x": c.x, "y": c.y})
+	return out
+
+func load_trees(data: Array) -> void:
+	var cells: Array[Vector2i] = []
+	for t in data:
+		var c := Vector2i(int(t["x"]), int(t["y"]))
+		if in_bounds(c):
+			cells.append(c)
+	set_trees(cells)
+
+# The tree on its cell's (raised) ground.
+func _draw_tree(tree: Node2D, c: Vector2i) -> void:
+	tree.draw_texture(TREE_TEX, Vector2(0.0, TREE_SORT_NUDGE - lift_of(c)))
 
 # Pan with middle/right mouse drag; zoom with the mouse wheel, a trackpad pinch, or a
 # trackpad's two-finger scroll (all towards the cursor).
@@ -178,45 +633,163 @@ func _zoom_at(screen_pos: Vector2, factor: float) -> void:
 	# Keep the point under the cursor fixed.
 	position = screen_pos + (position - screen_pos) * ratio
 	# Explore-cost text counteracts scale to stay a constant screen size; redraw to match.
-	queue_redraw()
+	_overlay.queue_redraw()
 	_pan = position - _base_position()
 
-# Random-looking but fixed per cell, so the ground doesn't reshuffle on redraw or reload.
-func _grass_for(c: Vector2i) -> Texture2D:
-	return GRASS_TEXS[hash(c) % GRASS_TEXS.size()]
+# A cell's ground texture: water, grass under trees or next to water (any of the 8
+# neighbors), else plains. The variant is random-looking but fixed per cell, so the ground
+# doesn't reshuffle on redraw or reload.
+func _ground_for(c: Vector2i) -> Texture2D:
+	if has_water(c):
+		return WATER_TEX
+	var texs := GRASS_TEXS if has_tree(c) or _near_water8(c) else PLAINS_TEXS
+	return texs[hash(c) % texs.size()]
+
+# Whether any of c's 8 neighbors is water.
+func _near_water8(c: Vector2i) -> bool:
+	for dy in range(-1, 2):
+		for dx in range(-1, 2):
+			if water.has(c + Vector2i(dx, dy)):
+				return true
+	return false
 
 func _draw() -> void:
-	var cell := Vector2(CELL_SIZE, CELL_SIZE)
+	# Row by row, top to bottom: raised ground overlaps the row above it, and a lower row's
+	# ground stops short of the row above's cliff face, leaving it visible.
+	for y in GRID_ROWS:
+		for x in GRID_COLS:
+			var c := Vector2i(x, y)
+			if _is_drawn(c):
+				_draw_ground(self, c)
+		# After the whole row's ground: edge strips reach into the neighbors' cells.
+		for x in GRID_COLS:
+			var c := Vector2i(x, y)
+			if _is_drawn(c):
+				_draw_ridges(self, Transform2D.IDENTITY, c)
+	_draw_edges()
+	if highlight_cell != NO_CELL:
+		_draw_highlight(self, highlight_cell)
+
+# A lip: the ground of each cell in `row` that stands higher than the cell above it, drawn
+# exactly as the ground below it so it only shows where it covers a tile or tree.
+func _draw_lip(lip: Node2D, row: int) -> void:
+	var xf := Transform2D(0.0, -lip.position)  # draw in grid coordinates
+	lip.draw_set_transform_matrix(xf)
+	for x in GRID_COLS:
+		var c := Vector2i(x, row)
+		if _has_lip(c):
+			_draw_ground(lip, c, _cliff_shown(c))
+	for x in GRID_COLS:
+		var c := Vector2i(x, row)
+		if _has_lip(c):
+			_draw_ridges(lip, xf, c)
+	if highlight_cell.y == row and _has_lip(highlight_cell):
+		_draw_highlight(lip, highlight_cell)
+
+# Whether a drawn cell stands higher than the cell above it, so its ground hides part of
+# what stands there.
+func _has_lip(c: Vector2i) -> bool:
+	return c.y > 0 and _is_drawn(c) and lift_of(c) > lift_of(c + Vector2i.UP)
+
+# How much of a cell's cliff face shows: the cell below's ground covers the rest (and isn't
+# redrawn over a lip unless it's higher still, so a lip mustn't draw that part).
+func _cliff_shown(c: Vector2i) -> float:
+	var below := c + Vector2i.DOWN
+	if not in_bounds(below):
+		return INF
+	return maxf(0.0, lift_of(c) - lift_of(below))
+
+# A cell's cliff face and ground onto ci, the cliff cut to its top `max_cliff` px; fogged
+# if the cell isn't explored yet.
+func _draw_ground(ci: CanvasItem, c: Vector2i, max_cliff := INF) -> void:
+	_draw_cliff(ci, c, max_cliff)
+	_draw_surface(ci, c)
+	if not explored.has(c):
+		var rect := _surface_rect(c)
+		rect.size.y += minf(lift_of(c), max_cliff)
+		ci.draw_rect(rect, _fog)
+
+# Earth face below a raised cell's ground, down to the flat map, with a dark line at the
+# foot of each level; onto ci, cut to its top `max_h` px.
+func _draw_cliff(ci: CanvasItem, c: Vector2i, max_h := INF) -> void:
+	var levels := elevation_at(c)
+	var h := minf(levels * ELEVATION_STEP, max_h)
+	if h <= 0.0:
+		return
+	var surface := _surface_rect(c)
+	ci.draw_rect(Rect2(surface.position.x, surface.end.y, CELL_SIZE, h), CLIFF_COLOR)
+	for i in levels:
+		var y := (i + 1) * ELEVATION_STEP - 1
+		if y + 1 <= h:
+			ci.draw_rect(Rect2(surface.position.x, surface.end.y + y, CELL_SIZE, 1), CLIFF_SHADE)
+
+# A cell's ground onto ci: water, grass or plains (see _ground_for), and grid lines on
+# explored dry ground. Its edge strips are drawn separately (_draw_ridges), once the
+# neighbors' ground is down.
+func _draw_surface(ci: CanvasItem, c: Vector2i) -> void:
+	var rect := _surface_rect(c)
+	ci.draw_texture_rect(_ground_for(c), rect, false)
+	if show_lines and explored.has(c) and not has_water(c):
+		ci.draw_rect(rect, GRID_LINE, false, 1.0)
+
+func _draw_highlight(ci: CanvasItem, c: Vector2i) -> void:
+	var rect := _surface_rect(c)
+	ci.draw_rect(rect, HIGHLIGHT_FILL)
+	ci.draw_rect(rect, HIGHLIGHT_LINE, false, 2.0)
+
+# Edge strips (RIDGE_TEXS) just outside the far (top), left and right sides of a cell's
+# ground that sit above the neighbor's. The near (bottom) side already shows as the cliff
+# face. Beyond the map counts as flat, so raised ground at the border gets edges too. Faded
+# for unexplored cells.
+# xf: ci's transform to grid coordinates (the strips set their own and restore it).
+func _draw_ridges(ci: CanvasItem, xf: Transform2D, c: Vector2i) -> void:
+	var level := elevation_at(c)
+	if level == 0:
+		return
+	var tint := Color(1, 1, 1, 1.0 if explored.has(c) else FOG_ALPHA)
+	var surface := _surface_rect(c)
+	var top_left := surface.position
+	if _level_or_flat(c + Vector2i.UP) < level:
+		# Transposed: the strip's width runs down the screen, its length to the right.
+		var t := Transform2D(Vector2(0.0, 1.0), Vector2(1.0, 0.0), top_left)
+		_draw_ridge(ci, xf * t, _ridge_for(c, 0), tint)
+	if _level_or_flat(c + Vector2i.LEFT) < level:
+		var t := Transform2D(Vector2(1.0, 0.0), Vector2(0.0, 1.0), top_left)
+		_draw_ridge(ci, xf * t, _ridge_for(c, 1), tint)
+	if _level_or_flat(c + Vector2i.RIGHT) < level:
+		var t := Transform2D(Vector2(-1.0, 0.0), Vector2(0.0, 1.0), Vector2(surface.end.x, top_left.y))
+		_draw_ridge(ci, xf * t, _ridge_for(c, 2), tint)
+	ci.draw_set_transform_matrix(xf)
+
+# One edge strip in its own frame (inner side on x = 0, outer side toward -x, running
+# CELL_SIZE down y), at 1:1 across and stretched along.
+static func _draw_ridge(ci: CanvasItem, t: Transform2D, tex: Texture2D, tint: Color) -> void:
+	var width := tex.get_width()
+	ci.draw_set_transform_matrix(t)
+	ci.draw_texture_rect(tex, Rect2(-width, 0.0, width, CELL_SIZE), false, tint)
+
+# Fixed per cell and side (0 far, 1 left, 2 right), like the grass.
+func _ridge_for(c: Vector2i, side: int) -> Texture2D:
+	return RIDGE_TEXS[hash(Vector3i(c.x, c.y, side)) % RIDGE_TEXS.size()]
+
+func _draw_overlay() -> void:
+	if not explore_cost_fn.is_valid():
+		return
 	for x in GRID_COLS:
 		for y in GRID_ROWS:
 			var c := Vector2i(x, y)
-			var rect := Rect2(_cell_pos(c), cell)
-			if explored.has(c):
-				draw_texture_rect(_grass_for(c), rect, false)
-				if show_lines:
-					draw_rect(rect, GRID_LINE, false, 1.0)
-			elif can_explore(c):
-				_draw_explorable(c, rect)
-	_draw_edges()
-	if highlight_cell != NO_CELL:
-		var rect := Rect2(_cell_pos(highlight_cell), cell)
-		draw_rect(rect, HIGHLIGHT_FILL)
-		draw_rect(rect, HIGHLIGHT_LINE, false, 2.0)
+			if can_explore(c):
+				_draw_explore_cost(c)
 
-# Faded grass plus the gold cost to reveal it, centered in the tile.
-func _draw_explorable(c: Vector2i, rect: Rect2) -> void:
-	draw_texture_rect(_grass_for(c), rect, false, Color(1, 1, 1, 0.5))
-	# draw_rect(rect, EXPLORABLE_OUTLINE, false, 1.0)
-	if not explore_cost_fn.is_valid():
-		return
+# The gold cost to reveal an explorable cell, centered on its ground.
+func _draw_explore_cost(c: Vector2i) -> void:
+	var rect := _surface_rect(c)
 	var cost: int = explore_cost_fn.call(c)
 	# Counteract the grid's zoom so the text reads at a constant screen size and offset.
 	var font_size := EXPLORE_COST_FONT_SIZE / scale.x
-	# var outline_size := roundi( 4 / scale.x)
-	var baseline_offset := (4) / scale.x
+	var baseline_offset := 4.0 / scale.x
 	var pos := Vector2(rect.position.x, rect.position.y + rect.size.y / 2.0 + baseline_offset)
-	# draw_string_outline(EXPLORE_COST_FONT, pos, str(cost), HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, font_size, outline_size, Color.BLACK)
-	draw_string(EXPLORE_COST_FONT, pos, str(cost), HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, font_size, Color.GRAY)
+	_overlay.draw_string(EXPLORE_COST_FONT, pos, str(cost), HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, font_size, Color.GRAY)
 
 # Decorative grass lip on every explored cell side that borders unexplored ground (or the map edge),
 # plus a fainter lip one ring further out, at the edge of the explorable preview.
@@ -226,20 +799,27 @@ func _draw_edges() -> void:
 	var strip := Rect2(half, -half, GRASS_EDGE_TEX.get_width(), CELL_SIZE)
 	var explorable: Dictionary = {}  # Vector2i -> true
 	for c in explored:
-		var center := _cell_pos(c) + Vector2(half, half)
 		for d in EDGE_DIRS:
 			var n: Vector2i = c + d
 			if explored.has(n):
 				continue
-			draw_set_transform(center, EDGE_DIRS[d][0], EDGE_DIRS[d][1])
-			draw_texture_rect(GRASS_EDGE_TEX, strip, false)
+			_draw_edge(c, d, strip, Color.WHITE)
 			explorable[n] = true
 	for e in explorable:
-		var center := _cell_pos(e) + Vector2(half, half)
 		for d in EDGE_DIRS:
 			var n: Vector2i = e + d
 			if explored.has(n) or explorable.has(n):
 				continue
-			draw_set_transform(center, EDGE_DIRS[d][0], EDGE_DIRS[d][1])
-			draw_texture_rect(GRASS_EDGE_TEX, strip, false, Color(1, 1, 1, 0.5))
+			_draw_edge(e, d, strip, Color(1, 1, 1, 0.5))
 	draw_set_transform(Vector2.ZERO)
+
+# One grass lip on side d of cell c's (raised) ground. On the near side of ground standing
+# above its neighbor it sits at the foot of the cliff face instead. c may be just off the
+# map (the faint outer ring), which counts as flat.
+func _draw_edge(c: Vector2i, d: Vector2i, strip: Rect2, tint: Color) -> void:
+	var lift := float(_level_or_flat(c) * ELEVATION_STEP)
+	var center := _cell_pos(c) + Vector2(CELL_SIZE / 2.0, CELL_SIZE / 2.0 - lift)
+	if d == Vector2i.DOWN:
+		center.y += maxf(0.0, lift - _level_or_flat(c + d) * ELEVATION_STEP)
+	draw_set_transform(center, EDGE_DIRS[d][0], EDGE_DIRS[d][1])
+	draw_texture_rect(GRASS_EDGE_TEX, strip, false, tint)

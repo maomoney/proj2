@@ -26,6 +26,12 @@ var battle_elevation: Array[int] = []
 var battle_trees: Array = []
 # Battlefield water cells (rivers), same shape; generated with the elevation.
 var battle_water: Array = []
+# Town terrain height per cell, row-major (index y * cols + x); generated once per game,
+# empty means not generated yet.
+var town_elevation: Array[int] = []
+# Town tree and water cells: [{"x": int, "y": int}]; generated with the elevation.
+var town_trees: Array = []
+var town_water: Array = []
 # Explored grid cells: [{"x": int, "y": int}]; empty means a fresh map (center revealed).
 var explored: Array = []
 const SAVE_PATH := "user://save.json"
@@ -40,6 +46,9 @@ func save_game(p_cards: Array, p_hand_cards: Array[String], p_gold: int, p_scien
 		"scene":            p_scene,
 		"tiles":            tiles,
 		"explored":         explored,
+		"town_elevation":   town_elevation,
+		"town_trees":       town_trees,
+		"town_water":       town_water,
 		"battle_units":     battle_units,
 		"battle_enemies":   battle_enemies,
 		"battle_elevation": battle_elevation,
@@ -85,6 +94,15 @@ func load_game() -> Dictionary:
 	explored = []
 	for e in raw.get("explored", []):
 		explored.append({"x": int(e["x"]), "y": int(e["y"])})
+	town_elevation.clear()
+	for e in raw.get("town_elevation", []):
+		town_elevation.append(int(e))
+	town_trees = []
+	for t in raw.get("town_trees", []):
+		town_trees.append({"x": int(t["x"]), "y": int(t["y"])})
+	town_water = []
+	for w in raw.get("town_water", []):
+		town_water.append({"x": int(w["x"]), "y": int(w["y"])})
 	saved_scene = raw.get("scene", "shop")
 	techs_researched = Array(raw.get("techs_researched", []), TYPE_STRING, "", null)
 	return {

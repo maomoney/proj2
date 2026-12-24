@@ -5,6 +5,11 @@ const SPRITE_FPS := 8.0
 
 var tile_size := 64.0
 var cell := Vector2i.ZERO
+# Drawn this far above its cell: the height of the ground it stands on.
+var lift := 0.0:
+	set(value):
+		lift = value
+		queue_redraw()
 var card_id: String = "":
 	set(value):
 		card_id = value
@@ -54,4 +59,4 @@ func _draw() -> void:
 	if _tex == null:
 		return
 	var src := Rect2(_frame * _frame_size.x, 0, _frame_size.x, _frame_size.y)
-	draw_texture_rect_region(_tex, Rect2(Vector2.ZERO, Vector2(tile_size, tile_size)), src)
+	draw_texture_rect_region(_tex, Rect2(Vector2(0.0, -lift), Vector2(tile_size, tile_size)), src)

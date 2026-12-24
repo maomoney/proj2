@@ -5,8 +5,8 @@ const COIN_TEX := preload("res://assets/icons/coin.png")
 const GAME_FONT := preload("res://assets/game_font.tres")
 const EXPLORE_COST := 10
 const EXPLORE_COST_INC := 5
-# Distance of the nearest explorable ring (load_explored reveals a radius-1 area around it).
-const EXPLORE_COST_BASE_DISTANCE := 2
+# Distance of the nearest explorable ring, just outside the start region.
+const EXPLORE_COST_BASE_DISTANCE := Grid.START_RADIUS + 1
 const TOOLTIP_OFFSET := Vector2(16, 16)
 const GOLD_COLOR := Color(0.949, 0.761, 0.051, 1)
 const NO_GOLD_COLOR := Color(0.9, 0.25, 0.25, 1)
@@ -41,6 +41,16 @@ func _ready() -> void:
 	for c in _grid.tiles:
 		_grid.explore(c)
 	GameState.explored = _grid.explored_to_state()
+	# Terrain is generated once per game (after the tiles, so it keeps clear of them).
+	if GameState.town_elevation.size() != Grid.GRID_COLS * Grid.GRID_ROWS:
+		_grid.generate_terrain()
+		GameState.town_elevation = _grid.elevation.duplicate()
+		GameState.town_water = _grid.water_to_state()
+		GameState.town_trees = _grid.trees_to_state()
+	else:
+		_grid.set_elevation(GameState.town_elevation)
+		_grid.load_water(GameState.town_water)
+		_grid.load_trees(GameState.town_trees)
 	_build_explore_tooltip()
 
 # Hand drop handler: a card released over an empty grid cell becomes a tile.
@@ -54,7 +64,7 @@ func _on_card_dropped(card: Node2D) -> bool:
 	GameState.tiles = _grid.tiles_to_state()
 	return true
 
-# Empty grid cell under the card, or Grid.NO_CELL if it can't be placed there.
+# Buildable grid cell under the card (explored, empty, dry, no tree), or Grid.NO_CELL if it can't be placed there.
 # Uses the sprite (centered on the cursor) once the card is stripped, else the card's center.
 func _drop_cell(card: Node2D) -> Vector2i:
 	var point: Vector2
@@ -63,7 +73,7 @@ func _drop_cell(card: Node2D) -> Vector2i:
 	else:
 		point = card.to_global(card.drag_offset)
 	var c := _grid.cell_at(point)
-	if c == Grid.NO_CELL or _grid.has_tile(c) or not _grid.is_explored(c):
+	if c == Grid.NO_CELL or not _grid.can_build(c):
 		return Grid.NO_CELL
 	return c
 
