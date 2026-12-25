@@ -367,7 +367,7 @@ func _draw() -> void:
 	# var desc_str: String = data.get("description", "").to_upper()
 
 
-	var desc_str: String = data.get("description", "")
+	var desc_str: String = CardData.description(card_id)
 	if type_str == "Building" and (not data.get("yield", {}).is_empty()):
 		desc_str = "Yield:"
 	var line_height := 8.0

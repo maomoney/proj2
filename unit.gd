@@ -132,6 +132,9 @@ var loot := 0:
 		_refresh_health_bar()
 
 var anim := Anim.IDLE
+# Set while a battle steps this unit's animation itself (see advance_anim, Battle._tick): its
+# attack cycles time the hits, so they must follow the battle's clock, not the frame rate.
+var sim_clock := false
 var dir := Dir.RIGHT
 # Walk animation speed multiplier, matching the walking speed (e.g. slowed in forest).
 var move_anim_scale := 1.0
@@ -361,12 +364,24 @@ func _update_row() -> void:
 	_row = row
 	flip_h = facing_left and row in MIRRORED_ROWS
 
+# Seconds until the current looping animation (idle, move, attack) next completes a cycle,
+# i.e. emits cycle_finished.
+func cycle_time_left() -> float:
+	var fps: float = ANIM_FPS[anim] * (move_anim_scale if anim == Anim.MOVE else 1.0)
+	return maxf(0.0, float(_cycle_len() - _frame) / fps - _accum)
+
 func _cycle_len() -> int:
 	return _frames if _frames > 1 else FALLBACK_CYCLE_FRAMES
 
 func _process(delta: float) -> void:
 	if _hold_marker.visible or _loot_marker.visible:
 		_update_hold_marker_scale()  # follows zoom changes
+	if not sim_clock:
+		advance_anim(delta)
+
+# Moves the animation on by delta seconds, emitting cycle_finished / death_finished as they
+# come up. Called every frame, unless sim_clock (then by the battle, in its fixed steps).
+func advance_anim(delta: float) -> void:
 	var fps: float = ANIM_FPS[anim] * (move_anim_scale if anim == Anim.MOVE else 1.0)
 	_accum += delta
 	var advance := int(_accum * fps)

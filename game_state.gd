@@ -5,11 +5,20 @@ const FONT_SIZE := 24
 var should_load_save := false
 var saved_scene := "shop"  # "shop", "town" or "battlefield"; set by load_game()
 var input_blocked := false  # true while a menu/settings overlay is open
+# Battle playback speed (Menu > Settings > Graphics): how fast combat plays. Doesn't change
+# its outcome (see Battle.TICK). Not saved.
+const BATTLE_SPEEDS: Array[float] = [0.5, 1.0, 2.0, 4.0]
+var battle_speed := 1.0
 
 # In-memory state passed between scenes (not saved to disk automatically)
 var hand_cards: Array[String] = []
-var gold := 1000
-var science := 200
+# Gold and science a new game starts with (see MainMenu).
+const STARTING_GOLD := 10
+const STARTING_SCIENCE := 10
+var gold := STARTING_GOLD
+var science := STARTING_SCIENCE
+# Card ids in the hand a new game starts with (see MainMenu).
+const STARTING_HAND: Array[String] = ["clubman", "clubman", "clubman", "farm"]
 # Current turn; advances each time the player returns to the shop from the battlefield.
 var turn := 1
 var techs_researched: Array[String] = []
@@ -37,8 +46,8 @@ const SAVE_PATH := "user://save.json"
 const RESOURCES: Array[String] = ["food", "horse", "copper", "iron", "coal", "steel", "oil"]
 
 # Gold and science gained every turn before any buildings, added at the end of each combat phase.
-const BASE_GOLD_YIELD := 10
-const BASE_SCIENCE_YIELD := 10
+const BASE_GOLD_YIELD := 5
+const BASE_SCIENCE_YIELD := 5
 # The per-turn currencies, and the key card data uses for their yields and upkeep.
 const CURRENCY_KEYS: Dictionary[String, String] = {"gold": "coin", "science": "science"}
 
@@ -57,7 +66,7 @@ func turn_yield(currency: String) -> int:
 
 # Base gold each surplus unit of a resource sells for after combat.
 const RESOURCE_SELL_VALUES: Dictionary[String, int] = {
-	"food": 5, "horse": 10, "copper": 10, "iron": 15, "coal": 20, "steel": 30, "oil": 50,
+	"food": 2, "horse": 5, "copper": 5, "iron": 7, "coal": 10, "steel": 30, "oil": 20,
 }
 
 # Gold one unit of resource r sells for: its base value plus the "sellBonus" of every building
@@ -87,16 +96,13 @@ func surplus_sales() -> Array:
 			sales.append({"resource": r, "quantity": avail[r], "gold": avail[r] * sell_value(r)})
 	return sales
 
-# The 8 cells around a town cell: "adjacent" includes diagonals.
-const ADJACENT_DIRS: Array[Vector2i] = [
-	Vector2i(-1, -1), Vector2i(0, -1), Vector2i(1, -1), Vector2i(-1, 0),
-	Vector2i(1, 0), Vector2i(-1, 1), Vector2i(0, 1), Vector2i(1, 1),
-]
+# The 4 cells sharing a side with a town cell: "adjacent" doesn't include diagonals.
+const ADJACENT_DIRS: Array[Vector2i] = [Vector2i.UP, Vector2i.LEFT, Vector2i.RIGHT, Vector2i.DOWN]
 # Cell of a building placed nowhere in particular (lacking_resources without a cell).
 const NO_TILE_CELL := Vector2i(-1000, -1000)
 
 # Kinds of cell a "terrainBonus" (card data) can name, with the name a bonus from it shows
-# under: "hill" is raised ground, "water" is next to a water cell (diagonals count).
+# under: "hill" is raised ground, "water" is next to a water cell (see ADJACENT_DIRS).
 const TERRAIN_NAMES: Dictionary[String, String] = {"hill": "Hill", "water": "Water"}
 
 var _water_cells := {}  # Vector2i -> true, built from town_water (see _is_water)

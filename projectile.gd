@@ -17,6 +17,9 @@ var _aim: Callable        # () -> Vector2: where it's headed now (grid-local)
 var _time := 1.0
 var _height := 0.0
 var _t := 0.0
+# Set while a battle steps the flight itself (see advance, Battle._tick): the damage lands with
+# it, so it must follow the battle's clock, not the frame rate.
+var sim_clock := false
 
 # tex: the projectile's texture. from: grid-local launch point. aim: returns the grid-local
 # point to land on, asked every frame so a moving target is followed.
@@ -41,6 +44,13 @@ func _at(p: float) -> Vector2:
 	return _from.lerp(to, p) - Vector2(0.0, _height * 4.0 * p * (1.0 - p))
 
 func _process(delta: float) -> void:
+	if not sim_clock:
+		advance(delta)
+
+# Moves the flight on by delta seconds; lands (and frees itself) at the end.
+func advance(delta: float) -> void:
+	if is_queued_for_deletion():
+		return
 	_t += delta
 	if _t >= _time:
 		landed.emit()

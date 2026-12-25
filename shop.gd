@@ -23,15 +23,15 @@ const BEAKER_TEXTURE      := preload("res://assets/icons/beaker.png")
 const LABEL_FONT          := preload("res://assets/game_font.tres")
 const SCIENCE_LABEL_COLOR := Color(0.4, 0.78, 1.0, 1)
 
-var card_count := 8
+var card_count := 3  # cards offered in the shop each turn, before techs' additionalCards (see _shop_size)
 var cards: Array[Node2D] = []
 var _hand: HandManager
 var _leaving := false
 var _shop_card_hovered: Node2D = null
 var techs_researched: Array[String] = []
 var _shop_hover_preview: Node2D = null
-var gold := 1000
-var science := 200
+var gold := GameState.STARTING_GOLD  # both set from GameState in _ready
+var science := GameState.STARTING_SCIENCE
 var _displayed_gold := 0.0
 var _displayed_science := 0.0
 var _gold_tween: Tween
@@ -78,7 +78,7 @@ func _ready() -> void:
 		_hand.hand_cards.assign(state.get("hand_cards", _hand.hand_cards))
 		techs_researched.assign(GameState.techs_researched)
 		var card_states: Array = state.get("cards", [])
-		_spawn_cards(card_states.size() if card_states.size() > 0 else card_count)
+		_spawn_cards(card_states.size() if card_states.size() > 0 else _shop_size())
 		for i in cards.size():
 			if i < card_states.size():
 				cards[i].position = card_states[i]["position"]
@@ -101,7 +101,11 @@ func _ready() -> void:
 	_set_science_display(science)
 	_update_gold_label()
 
-func _spawn_cards(count: int = card_count) -> void:
+# Cards the shop offers each turn: card_count, plus the additionalCards of researched techs.
+func _shop_size() -> int:
+	return card_count + CardData.additional_cards(techs_researched)
+
+func _spawn_cards(count: int = _shop_size()) -> void:
 	for card in cards:
 		_free_cost_label(card)
 		card.queue_free()
@@ -110,7 +114,7 @@ func _spawn_cards(count: int = card_count) -> void:
 	var all_ids := CardData.get_all().keys()
 
 	# Build the pool: shuffle all ids, pick count with constraints.
-	# Constraint 1: at least 1 building (if any are eligible).
+	# Constraint 1: at least 1 building and 1 unit (each if any are eligible).
 	# Constraint 2: no duplicate techs.
 	# Constraint 3: skip techs already researched.
 	# Constraint 4: skip cards whose requires[] aren't all in techs_researched.
@@ -124,14 +128,11 @@ func _spawn_cards(count: int = card_count) -> void:
 			continue
 		eligible_ids.append(id)
 
-	var eligible_buildings: Array[String] = []
-	for id in eligible_ids:
-		if CardData.get_type(id) == "Building":
-			eligible_buildings.append(id)
-
 	var pool: Array[String] = []
-	if not eligible_buildings.is_empty():
-		pool.append(eligible_buildings[randi() % eligible_buildings.size()])
+	for type in ["Building", "Unit"]:
+		var of_type := eligible_ids.filter(func(id: String) -> bool: return CardData.get_type(id) == type)
+		if not of_type.is_empty() and pool.size() < count:
+			pool.append(of_type[randi() % of_type.size()])
 	var used_techs: Dictionary = {}
 	var attempts := 0
 	while pool.size() < count and attempts < count * 20:
@@ -142,7 +143,7 @@ func _spawn_cards(count: int = card_count) -> void:
 		if CardData.get_type(id) == "Tech":
 			used_techs[id] = true
 		pool.append(id)
-	# Shuffle so the building isn't always first.
+	# Shuffle so the building and unit aren't always first.
 	pool.shuffle()
 
 	for i in count:

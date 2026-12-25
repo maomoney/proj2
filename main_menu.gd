@@ -16,9 +16,9 @@ func _on_confirm_dialog_confirmed() -> void:
 
 func _start_new_game() -> void:
 	GameState.should_load_save = false
-	GameState.gold = 1000
-	GameState.science = 200
-	GameState.hand_cards.clear()
+	GameState.gold = GameState.STARTING_GOLD
+	GameState.science = GameState.STARTING_SCIENCE
+	GameState.hand_cards.assign(GameState.STARTING_HAND)
 	GameState.techs_researched.clear()
 	GameState.tiles.clear()
 	GameState.explored.clear()

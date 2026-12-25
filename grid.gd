@@ -901,7 +901,8 @@ static func draw_texture_part(ci: CanvasItem, tex: Texture2D, rect: Rect2, part:
 	ci.draw_texture_rect_region(tex, part, Rect2((part.position - rect.position) * k, part.size * k))
 
 # Cell c drawn on its own onto ci in `rect` (e.g. in a stats panel), as the map draws it: its
-# ground (trimmed under a far cliff edge); shores along sides that border dry ground (water); cliff edges where the ground
+# ground (trimmed under a far cliff edge); shores along sides that border dry ground (water),
+# or the shore of each water neighbor just outside (dry ground); cliff edges where the ground
 # drops to a neighbor (strips inside the top, left and right sides, the cliff face below the
 # bottom); a grass edge on every other side, unless it's water; then `tree` over it (null for
 # none). Returns how far the cliff face or bottom grass edge reaches below rect (0 if neither).
@@ -916,6 +917,11 @@ func draw_cell_alone(ci: CanvasItem, c: Vector2i, rect: Rect2, tree: Texture2D =
 		var n := c + d
 		if level > _level_or_flat(n) or (wet and in_bounds(n) and not has_water(n)):
 			edged[d] = true
+		if not wet and has_water(n):
+			# The neighbor's shore, facing this cell, in place of a grass edge.
+			_draw_shore_strip(ci, Transform2D.IDENTITY, rect.get_center() + Vector2(d) * CELL_SIZE, -d)
+			edged[d] = true
+	ci.draw_set_transform_matrix(Transform2D.IDENTITY)
 	# Cliff edge strips, in the same frames as _draw_ridges.
 	if level > _level_or_flat(c + Vector2i.UP):
 		_draw_ridge(ci, Transform2D(Vector2(0, 1), Vector2(1, 0), rect.position), _ridge_for(c, 0), Color.WHITE)
@@ -932,7 +938,9 @@ func draw_cell_alone(ci: CanvasItem, c: Vector2i, rect: Rect2, tree: Texture2D =
 			ci.draw_texture_rect(GRASS_EDGE_TEX, strip, false)
 	ci.draw_set_transform_matrix(Transform2D.IDENTITY)
 	var below_h := 0.0
-	if not edged.has(Vector2i.DOWN) and not wet:
+	if not wet and has_water(c + Vector2i.DOWN):
+		below_h = WATER_EDGE_WIDTH  # the shore below hangs below rect
+	elif not edged.has(Vector2i.DOWN) and not wet:
 		below_h = GRASS_EDGE_TEX.get_width()  # the bottom grass edge hangs below rect
 	# Cliff face: down to the ground below, with its foot.
 	var below := _level_or_flat(c + Vector2i.DOWN)
@@ -1039,18 +1047,22 @@ static func draw_shores(ci: CanvasItem, xf: Transform2D, c: Vector2i, rect: Rect
 	if not water_cells.has(c):
 		return
 	var map := Rect2i(0, 0, GRID_COLS, GRID_ROWS)
-	var half := CELL_SIZE / 2.0
-	var strip := Rect2(half - WATER_EDGE_WIDTH, -half, WATER_EDGE_WIDTH, CELL_SIZE)
-	var src := Rect2(water_edge_frame() * WATER_EDGE_WIDTH, 0, WATER_EDGE_WIDTH, CELL_SIZE)
 	for d: Vector2i in EDGE_DIRS:
 		var n := c + d
 		if not map.has_point(n) or water_cells.has(n):
 			continue
-		# Same turns as the grass lip: drawn as a right edge, mirrored or turned for the others.
-		var t := Transform2D(EDGE_DIRS[d][0], EDGE_DIRS[d][1], 0.0, rect.get_center())
-		ci.draw_set_transform_matrix(xf * t)
-		ci.draw_texture_rect_region(WATER_EDGE_TEX, strip, src, tint)
+		_draw_shore_strip(ci, xf, rect.get_center(), d, tint)
 	ci.draw_set_transform_matrix(xf)
+
+# One shore strip inside the water cell centered on `center` (grid coordinates), along its
+# side toward d, in the current frame. Leaves ci's transform set to its own.
+static func _draw_shore_strip(ci: CanvasItem, xf: Transform2D, center: Vector2, d: Vector2i, tint := Color.WHITE) -> void:
+	var half := CELL_SIZE / 2.0
+	var strip := Rect2(half - WATER_EDGE_WIDTH, -half, WATER_EDGE_WIDTH, CELL_SIZE)
+	var src := Rect2(water_edge_frame() * WATER_EDGE_WIDTH, 0, WATER_EDGE_WIDTH, CELL_SIZE)
+	# Same turns as the grass lip: drawn as a right edge, mirrored or turned for the others.
+	ci.draw_set_transform_matrix(xf * Transform2D(EDGE_DIRS[d][0], EDGE_DIRS[d][1], 0.0, center))
+	ci.draw_texture_rect_region(WATER_EDGE_TEX, strip, src, tint)
 
 # The shore frame showing now (see WATER_EDGE_TEX), going by the clock.
 static func water_edge_frame() -> int:

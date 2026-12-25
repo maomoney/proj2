@@ -16,6 +16,42 @@ func _ready() -> void:
 		if RESOLUTIONS[i] == current:
 			res_dropdown.selected = i
 			break
+	_build_battle_speed()
+
+# Battle speed under the resolution: a label, then a slider over GameState.BATTLE_SPEEDS with
+# the speed ("2x") after it.
+func _build_battle_speed() -> void:
+	var graphics: VBoxContainer = $SettingsModal/MarginContainer/VBox/TabContainer/Graphics
+	var res_label: Label = graphics.get_node("ResolutionLabel")
+	var spacer := Control.new()
+	spacer.custom_minimum_size = Vector2(0, 8)
+	graphics.add_child(spacer)
+	var label := Label.new()
+	label.text = "Battle speed"
+	label.label_settings = res_label.label_settings
+	graphics.add_child(label)
+	var row := HBoxContainer.new()
+	graphics.add_child(row)
+	var slider := HSlider.new()
+	slider.min_value = 0
+	slider.max_value = GameState.BATTLE_SPEEDS.size() - 1
+	slider.step = 1
+	slider.tick_count = GameState.BATTLE_SPEEDS.size()
+	slider.ticks_on_borders = true
+	slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	slider.value = maxi(0, GameState.BATTLE_SPEEDS.find(GameState.battle_speed))
+	row.add_child(slider)
+	var value := Label.new()
+	value.label_settings = res_label.label_settings
+	value.custom_minimum_size = Vector2(40, 0)
+	value.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	row.add_child(value)
+	var update := func(v: float) -> void:
+		GameState.battle_speed = GameState.BATTLE_SPEEDS[int(v)]
+		value.text = "%sx" % str(GameState.battle_speed).trim_suffix(".0")
+	slider.value_changed.connect(update)
+	update.call(slider.value)
 
 func _on_menu_button_pressed() -> void:
 	$Modal.show()

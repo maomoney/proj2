@@ -25,7 +25,9 @@ class_name Battle
 # LOOT_FRACTION of the building's shop cost in gold (looted), and carries it (Unit.loot) until
 # it's killed, which gives it back (loot_returned). Once FLEE_THRESHOLD or less of the enemies
 # that started are left, the rest flee: they stop fighting and head for the battlefield's edge
-# (BattleGrid.is_escape_cell), escaping with what they carry. An enemy left standing idle (no
+# (BattleGrid.is_escape_cell), escaping with what they carry. A unit killed mid-swing still lands
+# that blow if it would within LAST_STRIKE_T, then dies: evenly matched units that started
+# attacking a moment apart can take each other down (a draw if no one is left). An enemy left standing idle (no
 # target or way forward) for IDLE_FLEE_THRESHOLD seconds flees too. The battle ends when either
 # side has no units left on the field.
 
@@ -54,6 +56,15 @@ const LOOT_FRACTION := 0.25
 const FLEE_THRESHOLD := 0.25
 # Seconds an enemy may stand idle (not walking, attacking or holding position) before it flees.
 const IDLE_FLEE_THRESHOLD := 30.0
+# A unit killed this close (seconds) to the end of its attack cycle lands that hit before it
+# dies (see _hit). Covers part of a step's head start (a step takes ~0.5 s at speed 1), so
+# even 1v1 fights can end in a draw.
+const LAST_STRIKE_T := 0.3
+# The battle runs in fixed steps of TICK seconds, GameState.battle_speed of them per second
+# of real time (at most MAX_TICKS a frame), so playback speed and frame rate never change
+# what happens: units' attack cycles and projectiles are stepped with it (sim_clock).
+const TICK := 1.0 / 60.0
+const MAX_TICKS := 16
 # Seconds an escaping enemy takes to fade from the field.
 const ESCAPE_FADE_T := 0.4
 
@@ -66,6 +77,9 @@ class Fighter:
 	var from_cell := Vector2i.ZERO  # while moving: the neighbor it left
 	var fleeing := false       # an enemy heading for the edge to escape (see FLEE_THRESHOLD)
 	var idle_time := 0.0       # seconds an enemy has stood idle in a row (see IDLE_FLEE_THRESHOLD)
+	# Killed mid-swing (see LAST_STRIKE_T): seconds until it dies anyway if its last strike
+	# hasn't landed by then; -1 while it isn't dying. A dying unit no longer moves or decides.
+	var dying_left := -1.0
 
 	func center() -> Vector2:
 		return unit.center()
@@ -80,6 +94,8 @@ var _escaped_loot := 0   # gold they took with them
 var gold_looted := 0     # all gold enemies looted this battle
 var gold_returned := 0   # what killed enemies gave back
 var _escape_cells: Array[Vector2i] = []  # the field's edge, where fleeing enemies leave it
+var _projectiles: Array[Projectile] = []  # in flight, stepped with the battle
+var _clock := 0.0  # real time scaled by the playback speed, not yet stepped through
 
 func start(grid: BattleGrid, players: Array, enemies: Array) -> void:
 	_grid = grid
@@ -107,7 +123,7 @@ func gold_lost() -> int:
 func survivors(enemy: bool) -> Array[Unit]:
 	var out: Array[Unit] = []
 	for f in _fighters:
-		if f.enemy == enemy:
+		if f.enemy == enemy and f.dying_left < 0.0:  # the dying are as good as dead
 			out.append(f.unit)
 	return out
 
@@ -127,10 +143,29 @@ func _add(u: Unit, enemy: bool) -> void:
 	u.show_health = true
 	u.hold_left = u.hold_position_seconds
 	u.cycle_finished.connect(_on_cycle_finished.bind(f))
+	u.sim_clock = true
 	_fighters.append(f)
 	_occupant[f.cell] = f
 
 func _process(delta: float) -> void:
+	_clock += delta * GameState.battle_speed
+	var ticks := 0
+	while _clock >= TICK and ticks < MAX_TICKS:
+		_clock -= TICK
+		ticks += 1
+		_tick(TICK)
+	if ticks == MAX_TICKS:
+		_clock = minf(_clock, TICK)  # too far behind (a long frame): drop it rather than catch up
+
+# One fixed step of the battle: projectiles fly, units animate (an attack cycle ending lands a
+# hit), then each unit walks or decides.
+func _tick(delta: float) -> void:
+	for p in _projectiles:
+		if is_instance_valid(p):
+			p.advance(delta)
+	_projectiles = _projectiles.filter(func(p: Projectile) -> bool: return is_instance_valid(p) and not p.is_queued_for_deletion())
+	for f in _fighters.duplicate():
+		f.unit.advance_anim(delta)
 	# Units walk the flat field and are just drawn at the ground's height; elevation only
 	# matters for damage (high ground bonus, see _on_cycle_finished).
 	for f in _fighters:
@@ -141,7 +176,13 @@ func _process(delta: float) -> void:
 		if f.unit.hold_left > 0.0:
 			f.unit.hold_left -= delta
 	for f in _fighters.duplicate():
-		if f.unit.alive:
+		if not f.unit.alive:
+			continue
+		if f.dying_left >= 0.0:
+			f.dying_left -= delta
+			if f.dying_left < 0.0:
+				_kill(f)
+		else:
 			_step(f, delta)
 	_check_idle(delta)
 
@@ -177,15 +218,15 @@ func _step(f: Fighter, delta: float) -> void:
 			return
 
 # An enemy arriving on a building's cell loots it, if no one has this battle and no player unit
-# guards it (see _guarded): LOOT_FRACTION of its shop cost (no more than the player has),
-# carried until the enemy dies or escapes. A guarded building stays unlooted for later.
+# guards it (see _guarded): LOOT_FRACTION of its shop cost (even past the player's gold, which
+# can go negative), carried until the enemy dies or escapes. A guarded building stays unlooted for later.
 func _loot(f: Fighter) -> void:
 	var card_id := _grid.building_at(f.cell)
 	if card_id.is_empty() or _grid.is_looted(f.cell) or _guarded(f.cell):
 		return
 	_grid.set_looted(f.cell)
 	var cost := int(CardData.get_all().get(card_id, {}).get("cost", 0))
-	var amount := mini(floori(cost * LOOT_FRACTION), GameState.gold)
+	var amount := floori(cost * LOOT_FRACTION)
 	if amount > 0:
 		f.unit.loot += amount
 		gold_looted += amount
@@ -254,6 +295,7 @@ func _escape(f: Fighter) -> void:
 	_occupant.erase(f.cell)
 	f.unit.play(Unit.Anim.IDLE, f.unit.dir)
 	f.unit.alive = false  # out of the fight (hides its bars)
+	f.unit.sim_clock = false  # its idle plays on through the fade
 	var u := f.unit
 	var tw := u.create_tween()
 	tw.tween_property(u, "modulate:a", 0.0, ESCAPE_FADE_T)
@@ -280,14 +322,14 @@ func _decide(f: Fighter) -> bool:
 		if f.target == null:
 			f.unit.play(Unit.Anim.IDLE, f.unit.dir)
 		else:
-			f.unit.play(Unit.Anim.ATTACK, _attack_dir(f.target.cell - f.cell))
+			_attack_or_await(f)
 		return false
 	f.target = _pick_target(f)
 	if f.target == null:
 		f.unit.play(Unit.Anim.IDLE, f.unit.dir)
 		return false
 	if _in_range(f, f.target):
-		f.unit.play(Unit.Anim.ATTACK, _attack_dir(f.target.cell - f.cell))
+		_attack_or_await(f)
 		return false
 	var next := _next_cell(f)
 	# No route right now, or the next cell is being entered: wait and try again next frame.
@@ -296,6 +338,16 @@ func _decide(f: Fighter) -> bool:
 		return false
 	_set_off(f, next)
 	return true
+
+# f attacks its target (in range), unless it hasn't started swinging and the target is still
+# walking in to fight it: then it waits, facing it, so the two start together when it arrives
+# (else the one standing would always strike first; see also LAST_STRIKE_T).
+func _attack_or_await(f: Fighter) -> void:
+	var dir := _attack_dir(f.target.cell - f.cell)
+	if f.unit.anim != Unit.Anim.ATTACK and f.target.moving and f.target.target == f:
+		f.unit.play(Unit.Anim.IDLE, dir)
+	else:
+		f.unit.play(Unit.Anim.ATTACK, dir)
 
 # Walking distance: 4-directional steps.
 static func _dist(a: Vector2i, b: Vector2i) -> int:
@@ -450,7 +502,13 @@ func _route(from_cell: Vector2i, goals: Dictionary, blocked: Dictionary, heading
 	return out
 
 # One hit per attack animation cycle, if the target is still alive and in range.
+# An attack cycle ended: the blow lands (see _strike). A dying unit dies after its last one.
 func _on_cycle_finished(f: Fighter) -> void:
+	_strike(f)
+	if f.dying_left >= 0.0 and f.unit.alive:
+		_kill(f)
+
+func _strike(f: Fighter) -> void:
 	if _done or not f.unit.alive or f.moving or f.unit.anim != Unit.Anim.ATTACK:
 		return
 	var t := f.target
@@ -466,6 +524,8 @@ func _on_cycle_finished(f: Fighter) -> void:
 	p.landed.connect(func():
 		if not _done and t.unit.alive:
 			_hit(f.unit, elev, t))
+	p.sim_clock = true
+	_projectiles.append(p)
 	_grid.add_effect(p)
 
 # Deals attacker's damage to t: less t's defense (at least 1), more from higher ground
@@ -481,11 +541,22 @@ func _hit(attacker: Unit, attacker_elev: int, t: Fighter) -> void:
 	t.unit.flash()
 	# The total dealt, and how much the terrain added or took off. Attacker's side color.
 	_grid.add_effect(DamageText.create(t.unit.damage_text_pos(), total, total - base, attacker.health_color()))
-	if t.unit.hp <= 0:
-		_kill(t)
+	if t.unit.hp <= 0 and t.dying_left < 0.0:
+		if _swing_lands_within(t, LAST_STRIKE_T):
+			# Its last strike lands first (at the end of this cycle, see _on_cycle_finished);
+			# the margin keeps the fallback from beating the animation's frame.
+			t.dying_left = t.unit.cycle_time_left() + END_DELAY
+		else:
+			_kill(t)
+
+# Whether f is mid-swing at a target in range, its blow landing within t seconds.
+func _swing_lands_within(f: Fighter, t: float) -> bool:
+	return f.unit.anim == Unit.Anim.ATTACK and not f.moving and f.target != null \
+		and f.target.unit.alive and _in_range(f, f.target) and f.unit.cycle_time_left() <= t
 
 func _kill(f: Fighter) -> void:
 	f.unit.alive = false
+	f.unit.sim_clock = false  # the death animation is just for show
 	f.unit.play(Unit.Anim.DEATH, f.unit.dir)
 	_fighters.erase(f)
 	_occupant.erase(f.cell)
@@ -502,6 +573,10 @@ func _check_end() -> void:
 	var players := survivors(false).size()
 	var foes := survivors(true).size()
 	if _done or (players > 0 and foes > 0):
+		return
+	# Wait for any last strike still to land: it may take the other side's last unit too (each
+	# dying unit checks again when it dies).
+	if _fighters.any(func(f: Fighter) -> bool: return f.dying_left >= 0.0):
 		return
 	_done = true
 	for f in _fighters:

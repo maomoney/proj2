@@ -44,6 +44,11 @@ var _drag_card: Node2D = null
 var _drag_count: Node2D = null
 # Running combat, or null during placement.
 var _battle: Battle = null
+# Gold and science when combat started. A save during or after combat reloads to before it
+# (the placement and enemies are saved as they were), so it keeps these rather than what
+# looting, loot returned, the turn's yields and sales have made of them since.
+var _gold_at_start := 0
+var _science_at_start := 0
 # Shows the selection: one unit's stats, or several units' names.
 var _panel: UnitPanel = null
 # Units chosen by left click (one, any side) or selection box (player units), any phase.
@@ -422,13 +427,17 @@ func _drop_cell(card: Node2D) -> Vector2i:
 
 func quick_save() -> void:
 	GameState.hand_cards.assign(_hand.hand_cards)
-	GameState.save_game([], _hand.hand_cards, GameState.gold, GameState.science, "battlefield")
+	var gold := _gold_at_start if _battle != null else GameState.gold
+	var science := _science_at_start if _battle != null else GameState.science
+	GameState.save_game([], _hand.hand_cards, gold, science, "battlefield")
 
 # Done ends placement and starts combat.
 func _on_done_button_pressed() -> void:
 	if _battle != null:
 		return
 	$UI/DoneButton.disabled = true
+	_gold_at_start = GameState.gold
+	_science_at_start = GameState.science
 	GameState.hand_cards.assign(_hand.hand_cards)
 	# Slide the hand away: nothing can be placed during combat.
 	_hand.set_filter(func(_id: String) -> bool: return false)
@@ -454,7 +463,8 @@ func _on_battle_finished(victory: bool, player_left: int, enemy_left: int) -> vo
 	$UI/SummaryBlocker.show()
 	GameState.input_blocked = true
 	var box := "UI/SummaryModal/MarginContainer/VBox/"
-	(get_node(box + "ResultLabel") as Label).text = "Victory" if victory else "Defeat"
+	var result := "Draw" if player_left == 0 and enemy_left == 0 else ("Victory" if victory else "Defeat")
+	(get_node(box + "ResultLabel") as Label).text = result
 	(get_node(box + "UnitsLabel") as Label).text = "Units remaining: %d" % player_left
 	(get_node(box + "EnemiesLabel") as Label).text = "Enemy units remaining: %d" % enemy_left
 	(get_node(box + "EscapedLabel") as Label).text = "Enemies escaped: %d" % _battle.escaped
