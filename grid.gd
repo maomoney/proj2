@@ -1,8 +1,8 @@
 extends Node2D
 class_name Grid
 
-const GRID_COLS := 21
-const GRID_ROWS := 21
+const GRID_COLS := 51
+const GRID_ROWS := 51
 const CELL_SIZE := 64
 const GRID_OFFSET := Vector2(0, -30)  # shift from screen center
 const GRID_LINE := Color(1, 1, 1, 0.5)
@@ -91,6 +91,13 @@ const RIVER_STRAIGHTNESS := 0.6  # chance a river keeps its direction at each ce
 const RIVER_MAX_SIDE_RUN := 2
 # The start region's river always runs out to the map edge; see _spring_river.
 const SPRING_RIVER_TRIES := 20
+# generate_terrain with a progress callback hands control back for a frame once a step has
+# run this long, so a progress bar can redraw.
+const GEN_FRAME_BUDGET_USEC := 16000
+# Share of generate_terrain's progress reached after the elevation (incl. start hill and
+# flattening) and after the rivers; the trees finish it.
+const GEN_PROGRESS_ELEVATION := 0.05
+const GEN_PROGRESS_WATER := 0.98
 const DIRS4: Array[Vector2i] = [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]
 # Explorable (not yet explored) ground is shown faded to this much toward the background.
 const FOG_ALPHA := 0.5
@@ -116,6 +123,8 @@ var explore_cost_fn: Callable
 var _pan := Vector2.ZERO
 var _panning := false
 var _shore_frame := -1  # the shore frame last drawn (see water_edge_frame)
+var _gen_progress_fn: Callable  # generate_terrain's progress callback while it runs
+var _gen_yield_usec := 0  # when generation last handed back a frame
 # Cell drawn as the drop target, or NO_CELL for none.
 var highlight_cell := NO_CELL:
 	set(value):
@@ -294,7 +303,11 @@ func _level_or_flat(c: Vector2i) -> int:
 # a raised cell (and at least START_FLAT_CELLS flat ones), and a river and a forest that
 # each start on one of its edge cells and run outward. Other rivers and trees keep off the
 # start region, and all of them off any placed tiles (from saves made before terrain existed).
-func generate_terrain() -> void:
+# With a progress callback (called with 0..1), this is a coroutine that spreads the work over
+# frames: await it. Without one it runs to completion before returning.
+func generate_terrain(progress: Callable = Callable()) -> void:
+	_gen_progress_fn = progress
+	_gen_yield_usec = Time.get_ticks_usec()
 	var start := start_cells()
 	var keep_clear := {}
 	for c in start:
@@ -304,12 +317,25 @@ func generate_terrain() -> void:
 	generate_elevation()
 	var hill := _start_hill(start)
 	_flatten_start(start, hill)
+	await _gen_progress(GEN_PROGRESS_ELEVATION)
 	# The river and forest begin on the start region's edge, so they have room to grow out.
 	var edge := start.filter(func(c: Vector2i) -> bool:
 		return c != hill and not tiles.has(c) and distance_from_center(c) == START_RADIUS)
-	generate_water(keep_clear, NO_CELL if edge.is_empty() else edge.pick_random())
+	await generate_water(keep_clear, NO_CELL if edge.is_empty() else edge.pick_random())
 	edge = edge.filter(func(c: Vector2i) -> bool: return not has_water(c))
 	generate_trees(keep_clear, NO_CELL if edge.is_empty() else edge.pick_random())
+	await _gen_progress(1.0)
+	_gen_progress_fn = Callable()
+
+# Reports generation progress (0..1) to generate_terrain's callback, if any, and waits a frame
+# once the frame budget is spent. Returns at once when there's no callback.
+func _gen_progress(fraction: float) -> void:
+	if not _gen_progress_fn.is_valid():
+		return
+	_gen_progress_fn.call(fraction)
+	if Time.get_ticks_usec() - _gen_yield_usec >= GEN_FRAME_BUDGET_USEC or fraction >= 1.0:
+		await get_tree().process_frame
+		_gen_yield_usec = Time.get_ticks_usec()
 
 # A raised start cell: a random one already raised, or else one raised a level.
 func _start_hill(start: Array) -> Vector2i:
@@ -404,7 +430,8 @@ func _enforce_slopes() -> void:
 
 # Random rivers (see RIVER_DENSITY), none on keep_clear's cells. If a spring is given, the
 # first river rises there instead (even inside keep_clear) and runs out to the map edge (see
-# _spring_river). Call after the elevation is set, before the trees.
+# _spring_river). Call after the elevation is set, before the trees. Reports progress while
+# generate_terrain runs with a callback (then await it).
 func generate_water(keep_clear: Dictionary = {}, spring := NO_CELL) -> void:
 	var cells := {}
 	var count := _count_for(RIVER_DENSITY)
@@ -421,6 +448,7 @@ func generate_water(keep_clear: Dictionary = {}, spring := NO_CELL) -> void:
 			if not _stays_connected(cells, c):
 				break  # stop here rather than leave a piece cut off from the rest
 			cells[c] = true
+		await _gen_progress(lerpf(GEN_PROGRESS_ELEVATION, GEN_PROGRESS_WATER, float(i + 1) / count))
 	set_water(cells.keys())
 
 # A river from `spring` out to the map edge, flowing away from the map's center and carving

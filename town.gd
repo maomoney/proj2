@@ -41,7 +41,8 @@ func _ready() -> void:
 	for c in _grid.tiles:
 		_grid.explore(c)
 	GameState.explored = _grid.explored_to_state()
-	# Terrain is generated once per game (after the tiles, so it keeps clear of them).
+	# Terrain is generated when a new game starts (main menu); this covers saves from before
+	# that, after the tiles so it keeps clear of them.
 	if GameState.town_elevation.size() != Grid.GRID_COLS * Grid.GRID_ROWS:
 		_grid.generate_terrain()
 		GameState.town_elevation = _grid.elevation.duplicate()
@@ -53,11 +54,17 @@ func _ready() -> void:
 		_grid.load_trees(GameState.town_trees)
 	_build_explore_tooltip()
 
-# Hand drop handler: a card released over an empty grid cell becomes a tile.
+# Hand drop handler: a card released over an empty grid cell becomes a tile, if the town's
+# resources cover its upkeep; otherwise it flashes red and returns to the hand.
 func _on_card_dropped(card: Node2D) -> bool:
 	_grid.highlight_cell = Grid.NO_CELL
 	var c := _drop_cell(card)
 	if c == Grid.NO_CELL:
+		return false
+	var lacking := GameState.lacking_resources(card.card_id)
+	if not lacking.is_empty():
+		_hand.flash_reject(card)
+		$UI/GoldRow.flash_resources(lacking)
 		return false
 	_grid.place_tile(c, card.card_id)
 	_hand.remove_card(card)

@@ -41,8 +41,10 @@ anchor_right = 1.0
 anchor_bottom = 1.0
 mouse_filter = 0
 
-[node name="SummaryModal" type="Panel" parent="UI"]
+[node name="SummaryModal" type="PanelContainer" parent="UI"]
 visible = false
+grow_horizontal = 2
+grow_vertical = 2
 anchor_left = 0.5
 anchor_top = 0.5
 anchor_right = 0.5
@@ -53,8 +55,7 @@ offset_right = 110.0
 offset_bottom = 75.0
 
 [node name="MarginContainer" type="MarginContainer" parent="UI/SummaryModal"]
-anchor_right = 1.0
-anchor_bottom = 1.0
+layout_mode = 2
 theme_override_constants/margin_left = 16
 theme_override_constants/margin_right = 16
 theme_override_constants/margin_top = 16
@@ -80,6 +81,9 @@ layout_mode = 2
 text = "Enemy units remaining: 0"
 horizontal_alignment = 1
 theme_override_fonts/font = ExtResource("3")
+
+[node name="SellBox" type="VBoxContainer" parent="UI/SummaryModal/MarginContainer/VBox"]
+layout_mode = 2
 
 [node name="Spacer" type="Control" parent="UI/SummaryModal/MarginContainer/VBox"]
 layout_mode = 2

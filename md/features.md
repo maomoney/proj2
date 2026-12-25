@@ -78,3 +78,16 @@ feature:
 - on enter battlefield - if unit occupies same cell as water, move to nearest non-water cell
 - water only appears on elevation 0 cells
 - ensure no islands - all non-water cells must be pathable
+
+feature:
+- add hills, forests, rivers in grid.gd
+- similar style battlegrid.gd, separate consts in grid.gd
+- same assets as battlegrid.gd for cliffs, trees, water
+- shift building positions on higher elevations
+
+feature:
+- implement building yields
+- gold_row displays $available/$total_yield for each resource
+- total_yield = total yields of all buildings currently in town
+- available = total yield - upkeep of all buildings in town + upkeep of all units in battlefield
+- cannot place units or buildings if resources not available - flash red + return to hand

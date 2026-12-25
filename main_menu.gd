@@ -1,5 +1,7 @@
 extends Node2D
 
+const GRID_SCENE := preload("res://grid.tscn")
+
 func _ready() -> void:
 	$UI/VBox/LoadButton.disabled = not GameState.has_save()
 
@@ -26,7 +28,26 @@ func _start_new_game() -> void:
 	GameState.battle_units.clear()
 	GameState.battle_enemies.clear()
 	GameState.turn = 1
+	await _generate_map()
 	get_tree().change_scene_to_file("res://shop.tscn")
+
+# Generates the town map's terrain into GameState on an offscreen grid, with a progress bar
+# in place of the menu.
+func _generate_map() -> void:
+	$UI/VBox.hide()
+	$UI/Generating.show()
+	var bar: ProgressBar = $UI/Generating/ProgressBar
+	bar.value = 0.0
+	var grid: Grid = GRID_SCENE.instantiate()
+	grid.visible = false
+	grid.process_mode = Node.PROCESS_MODE_DISABLED  # no input or animation; it's never shown
+	add_child(grid)
+	await get_tree().process_frame  # show the bar before the first step's work
+	await grid.generate_terrain(func(f: float) -> void: bar.value = f)
+	GameState.town_elevation = grid.elevation.duplicate()
+	GameState.town_water = grid.water_to_state()
+	GameState.town_trees = grid.trees_to_state()
+	grid.queue_free()
 
 func _on_load_button_pressed() -> void:
 	var state := GameState.load_game()  # also sets saved_scene and techs

@@ -7,7 +7,7 @@ const UNITS: Dictionary = {
 		"cost":        5,
 		"icon_png": 	preload("res://assets/icons/Icons_RPG.png"),  # optional png override
 		"icon":    	 	Vector2i(10, 0),
-		"upkeep": 		{"food": 2, "iron": 1 },
+		"upkeep": 		{"food": 1 },
 		"atk":			2,
 		"hp":			20,
 		"def":          0,

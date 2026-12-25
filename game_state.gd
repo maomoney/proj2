@@ -32,6 +32,93 @@ var town_view: Dictionary = {}
 var explored: Array = []
 const SAVE_PATH := "user://save.json"
 
+# Resources produced by buildings and spent as upkeep, in gold row order.
+const RESOURCES: Array[String] = ["food", "horse", "copper", "iron", "coal", "steel", "oil"]
+
+# Base gold each surplus unit of a resource sells for after combat.
+const RESOURCE_SELL_VALUES: Dictionary[String, int] = {
+	"food": 5, "horse": 10, "copper": 10, "iron": 15, "coal": 20, "steel": 30, "oil": 50,
+}
+
+# Surplus resources (available after upkeep, above 0) and what they sell for, in RESOURCES
+# order: [{"resource": String, "quantity": int, "gold": int}].
+func surplus_sales() -> Array:
+	var avail := available_resources()
+	var sales := []
+	for r in RESOURCES:
+		if avail[r] > 0:
+			sales.append({"resource": r, "quantity": avail[r], "gold": avail[r] * RESOURCE_SELL_VALUES.get(r, 0)})
+	return sales
+
+# Per-resource sum of the yields of all buildings in town.
+func total_yield() -> Dictionary:
+	var total := _zero_resources()
+	for t in tiles:
+		_add_resources(total, CardData.get_all().get(t["card_id"], {}).get("yield", {}), 1)
+	return total
+
+# Per-resource yield left after the upkeep of all buildings in town and all units on the battlefield.
+func available_resources() -> Dictionary:
+	var avail := total_yield()
+	var all := CardData.get_all()
+	for t in tiles:
+		_add_resources(avail, all.get(t["card_id"], {}).get("upkeep", {}), -1)
+	for u in battle_units:
+		_add_resources(avail, all.get(u["card_id"], {}).get("upkeep", {}), -1)
+	return avail
+
+# Resources that would go negative if card_id were placed (its own yield counts), empty if it can be.
+func lacking_resources(card_id: String) -> Array[String]:
+	var data: Dictionary = CardData.get_all().get(card_id, {})
+	var after := available_resources()
+	_add_resources(after, data.get("yield", {}), 1)
+	_add_resources(after, data.get("upkeep", {}), -1)
+	var lacking: Array[String] = []
+	for r: String in data.get("upkeep", {}):
+		if after.get(r, 0) < 0:
+			lacking.append(r)
+	return lacking
+
+# Where resource r comes from and goes: {"yield": rows, "upkeep": rows}, each row
+# {"card_id", "count", "amount"} for one card type (buildings in town, units on the battlefield),
+# largest amount first.
+func resource_breakdown(r: String) -> Dictionary:
+	var all := CardData.get_all()
+	var yields := {}  # card_id -> row
+	var upkeep := {}
+	for t in tiles:
+		var data: Dictionary = all.get(t["card_id"], {})
+		_tally(yields, t["card_id"], int(data.get("yield", {}).get(r, 0)))
+		_tally(upkeep, t["card_id"], int(data.get("upkeep", {}).get(r, 0)))
+	for u in battle_units:
+		_tally(upkeep, u["card_id"], int(all.get(u["card_id"], {}).get("upkeep", {}).get(r, 0)))
+	return {"yield": _sorted_rows(yields), "upkeep": _sorted_rows(upkeep)}
+
+static func _tally(rows: Dictionary, card_id: String, amount: int) -> void:
+	if amount == 0:
+		return
+	if not rows.has(card_id):
+		rows[card_id] = {"card_id": card_id, "count": 0, "amount": 0}
+	rows[card_id]["count"] += 1
+	rows[card_id]["amount"] += amount
+
+static func _sorted_rows(rows: Dictionary) -> Array:
+	var list := rows.values()
+	list.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a["amount"] > b["amount"])
+	return list
+
+static func _zero_resources() -> Dictionary:
+	var d := {}
+	for r in RESOURCES:
+		d[r] = 0
+	return d
+
+# Adds sign * amounts into into, for the tracked RESOURCES only.
+static func _add_resources(into: Dictionary, amounts: Dictionary, sign: int) -> void:
+	for r: String in amounts:
+		if into.has(r):
+			into[r] += sign * int(amounts[r])
+
 func save_game(p_cards: Array, p_hand_cards: Array[String], p_gold: int, p_science: int = 0, p_scene: String = "shop") -> void:
 	var data := {
 		"gold":             p_gold,

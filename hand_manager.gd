@@ -30,6 +30,8 @@ var suppress_preview := false
 # Pins the hover preview to the left edge instead of centering it (used by town).
 var preview_left := false
 const PREVIEW_LEFT_MARGIN := 20.0
+const REJECT_FLASH_COLOR := Color(1.0, 0.3, 0.3)
+const REJECT_FLASH_T     := 0.5  # seconds a rejected card takes to fade back from red
 # Decides which hand cards are shown. Hidden cards stay in hand_cards/hand_nodes
 # (order and saves are unaffected) but are parked below the viewport and skipped by layout.
 var card_filter: Callable = show_all
@@ -236,6 +238,14 @@ func slot_rotation(card: Node2D) -> float:
 
 func _below_viewport(pos: Vector2) -> Vector2:
 	return pos + Vector2(0.0, _parent.get_viewport_rect().size.y)
+
+# Tints a card red and fades it back; for a drop that's refused, before it returns to the hand.
+func flash_reject(card: Node2D) -> void:
+	# Only the color channels, so hover's alpha changes during the fade still apply.
+	card.modulate = Color(REJECT_FLASH_COLOR, card.modulate.a)
+	var tw := _parent.create_tween().set_parallel(true).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	for ch in ["r", "g", "b"]:
+		tw.tween_property(card, "modulate:" + ch, 1.0, REJECT_FLASH_T)
 
 func _tween_to_slot(card: Node2D, t: float) -> Tween:
 	var tw := _parent.create_tween().set_parallel(true)

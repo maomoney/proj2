@@ -17,6 +17,16 @@ const COUNT_BG := Color(0.1, 0.1, 0.1)
 const COUNT_TEXT := Color.WHITE
 const COUNT_H := 14.0
 const COUNT_INSET := 4.0  # badge center's distance in from the card's corner
+# After combat, surplus resources sell one at a time, each with a float text rising toward its
+# gold row label from this far below it, before the summary opens.
+const SELL_INTERVAL := 0.5
+const SELL_COUNT_T := 0.4  # seconds a sold resource counts down to 0 (and gold up) on the gold row
+const SELL_TEXT_DROP := 40.0
+const SUMMARY_FONT := preload("res://assets/game_font.tres")
+const SUMMARY_ICON_SIZE := 16.0
+const SUMMARY_GOLD_COLOR := Color(0.949, 0.761, 0.051, 1)
+const SUMMARY_DIM_COLOR := Color(0.65, 0.65, 0.65)
+const COIN_TEX := preload("res://assets/icons/coin.png")
 
 var _hand: HandManager
 var _top_layer: CanvasLayer
@@ -373,13 +383,19 @@ func _over_hand() -> bool:
 	var zone_top := minf(_hand.hand_top_y(), get_viewport_rect().size.y - HAND_RETURN_ZONE)
 	return get_viewport().get_mouse_position().y >= zone_top
 
-# Hand drop handler: a unit card released over an empty cell is placed there, and selected.
+# Hand drop handler: a unit card released over an empty cell is placed there, and selected, if the
+# town's resources cover its upkeep; otherwise it flashes red and returns to the hand.
 func _on_card_dropped(card: Node2D) -> bool:
 	_grid.highlight_cells = _no_cells()
 	if _battle != null:
 		return false
 	var c := _drop_cell(card)
 	if c == BattleGrid.NO_CELL:
+		return false
+	var lacking := GameState.lacking_resources(card.card_id)
+	if not lacking.is_empty():
+		_hand.flash_reject(card)
+		$UI/GoldRow.flash_resources(lacking)
 		return false
 	_grid.place_unit(c, card.card_id)
 	_selection = [_grid.units[c]]
@@ -421,13 +437,94 @@ func _on_done_button_pressed() -> void:
 	_battle.start(_grid, _grid.units.values(), _grid.enemies.values())
 
 func _on_battle_finished(victory: bool, player_left: int, enemy_left: int) -> void:
+	$UI/SummaryBlocker.show()
+	GameState.input_blocked = true
 	var box := "UI/SummaryModal/MarginContainer/VBox/"
 	(get_node(box + "ResultLabel") as Label).text = "Victory" if victory else "Defeat"
 	(get_node(box + "UnitsLabel") as Label).text = "Units remaining: %d" % player_left
 	(get_node(box + "EnemiesLabel") as Label).text = "Enemy units remaining: %d" % enemy_left
-	$UI/SummaryBlocker.show()
+	var sales := GameState.surplus_sales()
+	_fill_sell_summary(sales)
+	# The summary opens first; Continue waits for the sales to finish so none are skipped.
+	var cont: Button = get_node(box + "ReturnButton")
+	cont.disabled = true
 	$UI/SummaryModal.show()
-	GameState.input_blocked = true
+	await _sell_surplus(sales)
+	cont.disabled = false
+
+# Sells each surplus resource for gold, one at a time, with a float text by its gold row label,
+# which counts down to 0 (and stays there until the scene changes) as the gold counts up.
+func _sell_surplus(sales: Array) -> void:
+	var row: Node = $UI/GoldRow
+	for sale: Dictionary in sales:
+		var label: Control = row.resource_label(sale["resource"])
+		var pos := label.get_global_rect().get_center() + Vector2(0, SELL_TEXT_DROP)
+		FloatText.spawn_sale(_top_layer, pos, row.resource_icon(sale["resource"]).texture, sale["quantity"], sale["gold"])
+		row.count_down_resource(sale["resource"], SELL_COUNT_T)
+		row.count_gold(GameState.gold, GameState.gold + sale["gold"], SELL_COUNT_T)
+		GameState.gold += sale["gold"]
+		await get_tree().create_timer(SELL_INTERVAL).timeout
+	# Let the last text finish rising.
+	if not sales.is_empty() and FloatText.FLOAT_TEXT_T > SELL_INTERVAL:
+		await get_tree().create_timer(FloatText.FLOAT_TEXT_T - SELL_INTERVAL).timeout
+
+# Summary modal section listing each resource sold, its gold, and the total.
+func _fill_sell_summary(sales: Array) -> void:
+	var box: VBoxContainer = $UI/SummaryModal/MarginContainer/VBox/SellBox
+	for child in box.get_children():
+		child.queue_free()
+	if sales.is_empty():
+		box.add_child(_summary_label("No surplus to sell", SUMMARY_DIM_COLOR))
+		return
+	box.add_child(_summary_label("Surplus sold", SUMMARY_DIM_COLOR))
+	var total := 0
+	var row: Node = $UI/GoldRow
+	for sale: Dictionary in sales:
+		total += sale["gold"]
+		box.add_child(_summary_row([_summary_icon(row.resource_icon(sale["resource"]).texture),
+			_summary_label("x%d" % sale["quantity"], Color.WHITE)], sale["gold"]))
+	box.add_child(_summary_row([_summary_label("Total", Color.WHITE)], total))
+	# Right-align the amounts in a shared width so the coins line up.
+	var amounts: Array[Label] = []
+	var width := 0.0
+	for hb in box.get_children():
+		if hb is HBoxContainer:
+			var amount := hb.get_child(-1) as Label
+			amounts.append(amount)
+			width = maxf(width, amount.get_minimum_size().x)
+	for amount in amounts:
+		amount.custom_minimum_size.x = width
+		amount.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+
+# HBox of the given left-side nodes, then "+ (coin) gold" pushed to the right, like the float texts
+# (the amount label last).
+func _summary_row(left: Array, gold: int) -> HBoxContainer:
+	var hb := HBoxContainer.new()
+	for node: Control in left:
+		hb.add_child(node)
+	var fill := Control.new()
+	fill.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hb.add_child(fill)
+	hb.add_child(_summary_label("+", SUMMARY_GOLD_COLOR))
+	hb.add_child(_summary_icon(COIN_TEX))
+	hb.add_child(_summary_label(str(gold), SUMMARY_GOLD_COLOR))
+	return hb
+
+func _summary_label(text: String, color: Color) -> Label:
+	var label := Label.new()
+	label.text = text
+	label.add_theme_font_override("font", SUMMARY_FONT)
+	label.add_theme_color_override("font_color", color)
+	return label
+
+func _summary_icon(tex: Texture2D) -> TextureRect:
+	var icon := TextureRect.new()
+	icon.texture = tex
+	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	icon.custom_minimum_size = Vector2(SUMMARY_ICON_SIZE, SUMMARY_ICON_SIZE)
+	icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	return icon
 
 # Next turn: every placed player unit, fallen or not, comes back on its cell
 # (GameState.battle_units still holds the pre-combat placement). Enemies don't carry over:
