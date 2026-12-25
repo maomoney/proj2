@@ -8,6 +8,13 @@ const GRID_OFFSET := Vector2(0, -30)  # shift from screen center
 const GRID_LINE := Color(1, 1, 1, 0.5)
 const HIGHLIGHT_FILL := Color(0.2, 0.9, 0.3, 0.3)
 const HIGHLIGHT_LINE := Color(0.2, 0.9, 0.3, 1.0)
+# Adjacency bonus area while placing a building (see set_effect_area): a fill with an outline
+# around its border, and the buildings giving or getting the bonus marked more strongly.
+const EFFECT_FILL := Color(1.0, 0.85, 0.2, 0.2)
+const EFFECT_LINE := Color(1.0, 0.85, 0.2, 0.9)
+const EFFECT_LINE_WIDTH := 2.0
+const EFFECT_MARK_FILL := Color(1.0, 0.85, 0.2, 0.3)
+const EFFECT_MARK_INSET := 4.0  # px a marked building's outline sits inside its cell
 const EXPLORABLE_OUTLINE := Color(1, 1, 1, 0.9)
 const EXPLORE_COST_FONT: Font = preload("res://assets/desc_font.tres")
 const EXPLORE_COST_FONT_SIZE := 16.0
@@ -123,6 +130,8 @@ var explore_cost_fn: Callable
 var _pan := Vector2.ZERO
 var _panning := false
 var _shore_frame := -1  # the shore frame last drawn (see water_edge_frame)
+var _effect_cells := {}  # Vector2i -> true: the adjacency bonus area shown, see set_effect_area
+var _effect_marks := {}  # Vector2i -> true: buildings marked in it
 var _gen_progress_fn: Callable  # generate_terrain's progress callback while it runs
 var _gen_yield_usec := 0  # when generation last handed back a frame
 # Cell drawn as the drop target, or NO_CELL for none.
@@ -278,6 +287,7 @@ func place_tile(c: Vector2i, card_id: String) -> void:
 	tile.lift = lift_of(c)
 	_object_layer.add_child(tile)
 	tiles[c] = tile
+	_overlay.queue_redraw()  # explore costs can depend on the buildings (e.g. Scout Camps)
 
 func load_tiles(data: Array) -> void:
 	for t in data:
@@ -878,7 +888,36 @@ static func _draw_ridge(ci: CanvasItem, t: Transform2D, tex: Texture2D, tint: Co
 func _ridge_for(c: Vector2i, side: int) -> Texture2D:
 	return RIDGE_TEXS[hash(Vector3i(c.x, c.y, side)) % RIDGE_TEXS.size()]
 
+# Shows an adjacency bonus area (cells, only those drawn) and marks buildings (marks) that give
+# or get the bonus. Empty dictionaries hide it.
+func set_effect_area(cells: Dictionary, marks: Dictionary) -> void:
+	if cells == _effect_cells and marks == _effect_marks:
+		return
+	_effect_cells = cells
+	_effect_marks = marks
+	_overlay.queue_redraw()
+
+func _draw_effect_area() -> void:
+	for c: Vector2i in _effect_cells:
+		if not _is_drawn(c):
+			continue
+		var rect := _surface_rect(c)
+		_overlay.draw_rect(rect, EFFECT_FILL)
+		# Outline only the area's border: sides whose neighbor is outside it.
+		var corners := [rect.position, rect.position + Vector2(rect.size.x, 0), rect.end,
+			rect.position + Vector2(0, rect.size.y)]
+		var sides := [Vector2i.UP, Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT]
+		for i in 4:
+			var n: Vector2i = c + sides[i]
+			if not (_effect_cells.has(n) and _is_drawn(n)):
+				_overlay.draw_line(corners[i], corners[(i + 1) % 4], EFFECT_LINE, EFFECT_LINE_WIDTH)
+	for c: Vector2i in _effect_marks:
+		var rect := _surface_rect(c).grow(-EFFECT_MARK_INSET)
+		_overlay.draw_rect(rect, EFFECT_MARK_FILL)
+		_overlay.draw_rect(rect, EFFECT_LINE, false, EFFECT_LINE_WIDTH)
+
 func _draw_overlay() -> void:
+	_draw_effect_area()
 	if not explore_cost_fn.is_valid():
 		return
 	for x in GRID_COLS:

@@ -33,9 +33,9 @@ const CLIMB_SPEED := BattleGrid.ELEVATION_STEP * 6.0
 # Damage multiplier for a hit from higher ground than the target's (any number of levels).
 const HIGH_GROUND_BONUS := 1.5
 # Walking speed (and walk animation speed) while a unit's center is in a forest cell.
-const FOREST_SPEED := 0.5
+const FOREST_SPEED := 0.75
 # Damage multiplier for a hit on a unit in a forest cell.
-const FOREST_DAMAGE := 0.5
+const FOREST_DAMAGE := 0.75
 const DIRS: Array[Vector2i] = [Vector2i.RIGHT, Vector2i.LEFT, Vector2i.DOWN, Vector2i.UP]
 
 class Fighter:

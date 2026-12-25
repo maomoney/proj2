@@ -1,5 +1,18 @@
 class_name CardData
 
+# Gold added to every resource's sell value by each Market in town.
+const MARKET_SELL_BONUS := 2
+# Free shop refreshes each turn from each Temple in town.
+const TEMPLE_FREE_REFRESHES := 1
+# Yield added to each adjacent target building (diagonals count) by each Granary (farms,
+# pastures), Treadwheel Crane (mines) and Train Station (farms, mines): +amount on every
+# resource the target yields.
+const GRANARY_YIELD_BONUS := 1
+const CRANE_YIELD_BONUS := 1
+const TRAIN_YIELD_BONUS := 3
+# Gold off the cost of exploring a cell from each Scout Camp in town (costs never go below 0).
+const SCOUT_CAMP_EXPLORE_DISCOUNT := 5
+
 const UNITS: Dictionary = {
 	"clubman": {
 		"name":        "Clubman",
@@ -84,9 +97,10 @@ const BUILDINGS: Dictionary = {
 	},
 	"granary": {
 		"name":        	"Granary",
-		"description": 	"Adjacent Farms, Pastures +1 Yield",
+		"description": 	"Adjacent Farms, Pastures +%d Yield" % GRANARY_YIELD_BONUS,
 		"cost":        	20,
 		"requires":	   	["pottery"],
+		"adjacentBonus":	{"targets": ["farm", "pasture"], "amount": GRANARY_YIELD_BONUS},
 		"sprite": 			"assets/buildings/granary2.png",
 		"spriteFPS": 		"4",
 		"spriteRes": 		"64,64"
@@ -130,9 +144,10 @@ const BUILDINGS: Dictionary = {
 	},
 	"market": {
 		"name":        	"Market",
-		"description": 	"Resources sell for +1 Gold",
+		"description": 	"Resources sell for +%d Gold" % MARKET_SELL_BONUS,
 		"cost":        	20,
 		"requires":	   	[],
+		"sellBonus":		MARKET_SELL_BONUS,  # gold added to every resource's sell value
 		"sprite": 			"assets/buildings/market.png",
 		"spriteFPS": 		"4",
 		"spriteRes": 		"64,64"
@@ -142,7 +157,7 @@ const BUILDINGS: Dictionary = {
 		"description": 	"Produces Copper. Consumes Food",
 		"cost":        	15,
 		"requires":	   	[],
-		"upkeep": 		{"food": 3},
+		"upkeep": 		{"food": 1},
 		"icon":    	 	Vector2i(10, 3),
 		"yield": 			{"copper": 1},
 		"yieldPerWorker":	{"copper": 1},
@@ -155,7 +170,7 @@ const BUILDINGS: Dictionary = {
 		"description": 	"Produces Iron. Consumes Food",
 		"cost":        	15,
 		"requires":	   	[],
-		"upkeep": 		{"food": 3},
+		"upkeep": 		{"food": 1},
 		"icon":    	 	Vector2i(10, 3),
 		"yield": 			{"iron": 1},
 		"yieldPerWorker":	{"iron": 1},
@@ -168,7 +183,7 @@ const BUILDINGS: Dictionary = {
 		"description": 	"Produces Coal. Consumes Food",
 		"cost":        	15,
 		"requires":	   	[],
-		"upkeep": 		{"food": 3},
+		"upkeep": 		{"food": 1},
 		"icon":    	 	Vector2i(10, 3),
 		"yield": 			{"coal": 1},
 		"yieldPerWorker":	{"coal": 1},
@@ -178,9 +193,10 @@ const BUILDINGS: Dictionary = {
 	},
 	"temple": {
 		"name":        	"Temple",
-		"description": 	"+1 free Refresh per turn",
+		"description": 	"+%d free Refresh per turn" % TEMPLE_FREE_REFRESHES,
 		"cost":        	20,
 		"requires":	   	[],
+		"freeRefreshes":	TEMPLE_FREE_REFRESHES,  # free shop refreshes per turn
 		"sprite": 			"assets/buildings/temple.png",
 		"spriteFPS": 		"4",
 		"spriteRes": 		"64,64"
@@ -217,9 +233,10 @@ const BUILDINGS: Dictionary = {
 	},
 	"crane": {
 		"name":        	"Treadwheel Crane",
-		"description": 	"Adjacent mines +1 Yield",
+		"description": 	"Adjacent mines +%d Yield" % CRANE_YIELD_BONUS,
 		"cost":        	15,
 		"requires":	   	[],
+		"adjacentBonus":	{"targets": ["copper_mine", "iron_mine", "coal_mine"], "amount": CRANE_YIELD_BONUS},
 		"upkeep": 		{},
 		"icon":    	 	Vector2i(10, 3),
 		"sprite": 			"assets/buildings/crane.png",
@@ -274,9 +291,10 @@ const BUILDINGS: Dictionary = {
 	},
 	"train": {
 		"name":        	"Train Station",
-		"description": 	"Adjacent farms, mines +3 Yield",
+		"description": 	"Adjacent farms, mines +%d Yield" % TRAIN_YIELD_BONUS,
 		"cost":        	15,
 		"requires":	   	[],
+		"adjacentBonus":	{"targets": ["farm", "copper_mine", "iron_mine", "coal_mine"], "amount": TRAIN_YIELD_BONUS},
 		"upkeep": 		{"steel": 1, "coal": 1},
 		"icon":    	 	Vector2i(10, 3),
 		"sprite": 			"assets/buildings/train.png",
@@ -296,9 +314,10 @@ const BUILDINGS: Dictionary = {
 	},
 	"scout_camp": {
 		"name":        	"Scout Camp",
-		"description": 	"Exploring costs -5 Gold",
+		"description": 	"Exploring costs -%d Gold" % SCOUT_CAMP_EXPLORE_DISCOUNT,
 		"cost":        	15,
 		"requires":	   	[],
+		"exploreDiscount":	SCOUT_CAMP_EXPLORE_DISCOUNT,  # gold off each explore
 		"upkeep": 		{"horse": 1},
 		"icon":    	 	Vector2i(10, 3),
 		"sprite": 			"assets/buildings/scout_camp.png",

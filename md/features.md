@@ -91,3 +91,16 @@ feature:
 - total_yield = total yields of all buildings currently in town
 - available = total yield - upkeep of all buildings in town + upkeep of all units in battlefield
 - cannot place units or buildings if resources not available - flash red + return to hand
+
+feature:
+- define base sell values for each resource, as map of consts 
+- after each combat phase, increase gold by sell value of each surplus resource x quantity remaining
+  - create floating text for each resource - display show sells one at a time
+- add sell summary to combat summary modal
+
+feature:
+- implement science and gold yields
+- per turn yields added directly to total at end of combat phase
+- increment w tween + float text, before sell animations
+- add tooltips similar to other resources
+- add consts for base gold yield (+10), base science yield (+10)

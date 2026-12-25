@@ -444,13 +444,33 @@ func _on_battle_finished(victory: bool, player_left: int, enemy_left: int) -> vo
 	(get_node(box + "UnitsLabel") as Label).text = "Units remaining: %d" % player_left
 	(get_node(box + "EnemiesLabel") as Label).text = "Enemy units remaining: %d" % enemy_left
 	var sales := GameState.surplus_sales()
-	_fill_sell_summary(sales)
-	# The summary opens first; Continue waits for the sales to finish so none are skipped.
+	_fill_summary(sales)
+	# The summary opens first, then the turn's gold and science yields come in and the surplus
+	# sells; Continue waits for all that so nothing is skipped.
 	var cont: Button = get_node(box + "ReturnButton")
 	cont.disabled = true
 	$UI/SummaryModal.show()
+	await _collect_turn_yields()
 	await _sell_surplus(sales)
 	cont.disabled = false
+
+# Adds this turn's gold and science yields, each counting up on the gold row with a float text.
+func _collect_turn_yields() -> void:
+	var row: Node = $UI/GoldRow
+	for currency: String in GameState.CURRENCY_KEYS:
+		var amount := GameState.turn_yield(currency)
+		if amount == 0:
+			continue
+		var label: Label = row.resource_label(currency)
+		var pos := label.get_global_rect().get_center() + Vector2(0, SELL_TEXT_DROP)
+		FloatText.spawn(_top_layer, pos, amount, currency == "science")
+		if currency == "science":
+			row.count_science(GameState.science, GameState.science + amount, SELL_COUNT_T)
+			GameState.science += amount
+		else:
+			row.count_gold(GameState.gold, GameState.gold + amount, SELL_COUNT_T)
+			GameState.gold += amount
+		await get_tree().create_timer(SELL_INTERVAL).timeout
 
 # Sells each surplus resource for gold, one at a time, with a float text by its gold row label,
 # which counts down to 0 (and stays there until the scene changes) as the gold counts up.
@@ -468,22 +488,28 @@ func _sell_surplus(sales: Array) -> void:
 	if not sales.is_empty() and FloatText.FLOAT_TEXT_T > SELL_INTERVAL:
 		await get_tree().create_timer(FloatText.FLOAT_TEXT_T - SELL_INTERVAL).timeout
 
-# Summary modal section listing each resource sold, its gold, and the total.
-func _fill_sell_summary(sales: Array) -> void:
+# Summary modal sections: each resource sold with its gold, then the turn's total gold (building
+# yields plus sales) and science.
+func _fill_summary(sales: Array) -> void:
 	var box: VBoxContainer = $UI/SummaryModal/MarginContainer/VBox/SellBox
 	for child in box.get_children():
 		child.queue_free()
+	var row: Node = $UI/GoldRow
+	var sold := 0
 	if sales.is_empty():
 		box.add_child(_summary_label("No surplus to sell", SUMMARY_DIM_COLOR))
-		return
-	box.add_child(_summary_label("Surplus sold", SUMMARY_DIM_COLOR))
-	var total := 0
-	var row: Node = $UI/GoldRow
-	for sale: Dictionary in sales:
-		total += sale["gold"]
-		box.add_child(_summary_row([_summary_icon(row.resource_icon(sale["resource"]).texture),
-			_summary_label("x%d" % sale["quantity"], Color.WHITE)], sale["gold"]))
-	box.add_child(_summary_row([_summary_label("Total", Color.WHITE)], total))
+	else:
+		box.add_child(_summary_label("Surplus sold", SUMMARY_DIM_COLOR))
+		for sale: Dictionary in sales:
+			sold += sale["gold"]
+			box.add_child(_summary_row([_summary_icon(row.resource_icon(sale["resource"]).texture),
+				_summary_label("x%d" % sale["quantity"], Color.WHITE)], sale["gold"]))
+	box.add_child(_summary_label("Total yield", SUMMARY_DIM_COLOR))
+	for currency: String in GameState.CURRENCY_KEYS:
+		var science := currency == "science"
+		box.add_child(_summary_row([_summary_label(currency.capitalize(), Color.WHITE)],
+			GameState.turn_yield(currency) + (0 if science else sold), row.resource_icon(currency).texture,
+			FloatText.SCIENCE_COLOR if science else SUMMARY_GOLD_COLOR))
 	# Right-align the amounts in a shared width so the coins line up.
 	var amounts: Array[Label] = []
 	var width := 0.0
@@ -496,18 +522,18 @@ func _fill_sell_summary(sales: Array) -> void:
 		amount.custom_minimum_size.x = width
 		amount.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 
-# HBox of the given left-side nodes, then "+ (coin) gold" pushed to the right, like the float texts
-# (the amount label last).
-func _summary_row(left: Array, gold: int) -> HBoxContainer:
+# HBox of the given left-side nodes, then "+ (icon) amount" (coin and gold by default) pushed to
+# the right, like the float texts (the amount label last).
+func _summary_row(left: Array, amount: int, icon: Texture2D = COIN_TEX, color := SUMMARY_GOLD_COLOR) -> HBoxContainer:
 	var hb := HBoxContainer.new()
 	for node: Control in left:
 		hb.add_child(node)
 	var fill := Control.new()
 	fill.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hb.add_child(fill)
-	hb.add_child(_summary_label("+", SUMMARY_GOLD_COLOR))
-	hb.add_child(_summary_icon(COIN_TEX))
-	hb.add_child(_summary_label(str(gold), SUMMARY_GOLD_COLOR))
+	hb.add_child(_summary_label("-" if amount < 0 else "+", color))
+	hb.add_child(_summary_icon(icon))
+	hb.add_child(_summary_label(str(absi(amount)), color))
 	return hb
 
 func _summary_label(text: String, color: Color) -> Label:

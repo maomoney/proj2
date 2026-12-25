@@ -81,8 +81,15 @@ func count_down_resource(r: String, duration: float) -> Tween:
 
 # Counts the gold label from one value to another over duration seconds.
 func count_gold(from: int, to: int, duration: float) -> Tween:
+	return _count_label($GoldLabel, from, to, duration)
+
+# Counts the science label from one value to another over duration seconds.
+func count_science(from: int, to: int, duration: float) -> Tween:
+	return _count_label($ScienceLabel, from, to, duration)
+
+func _count_label(label: Label, from: int, to: int, duration: float) -> Tween:
 	var tw := create_tween()
-	tw.tween_method(func(v: float) -> void: $GoldLabel.text = str(roundi(v)), float(from), float(to), duration)
+	tw.tween_method(func(v: float) -> void: label.text = str(roundi(v)), float(from), float(to), duration)
 	return tw
 
 # Flashes the labels of the given resources red, e.g. when a placement lacks them.
@@ -93,18 +100,19 @@ func flash_resources(resources: Array[String]) -> void:
 		label.create_tween().tween_property(label, "modulate", Color.WHITE, LACK_FLASH_T) \
 			.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
 
+# Label of a resource, or of currency "gold"/"science".
 func resource_label(r: String) -> Label:
 	return get_node(r.capitalize() + "Label") as Label
 
 func resource_icon(r: String) -> TextureRect:
-	return get_node(r.capitalize() + "Icon") as TextureRect
+	return get_node(("Coin" if r == "gold" else r.capitalize()) + "Icon") as TextureRect
 
-# Resource whose icon or label is under the mouse, or "".
+# Resource or currency whose icon or label is under the mouse, or "".
 func _hovered_resource() -> String:
 	if GameState.input_blocked:
 		return ""
 	var mouse := get_global_mouse_position()
-	for r in GameState.RESOURCES:
+	for r in GameState.CURRENCY_KEYS.keys() + GameState.RESOURCES:
 		if resource_icon(r).get_global_rect().merge(resource_label(r).get_global_rect()).has_point(mouse):
 			return r
 	return ""
@@ -131,10 +139,14 @@ func _update_tooltip(avail: Dictionary, total: Dictionary) -> void:
 		_tooltip_shown = []
 		return
 	var breakdown := GameState.resource_breakdown(r)
-	var key := [r, breakdown, avail[r], total[r]]
+	var currency := GameState.CURRENCY_KEYS.has(r)
+	var key := [r, breakdown] + ([GameState.turn_yield(r)] if currency else [avail[r], total[r]])
 	if key != _tooltip_shown:
 		_tooltip_shown = key
-		_fill_tooltip(r, breakdown, avail[r], total[r])
+		if currency:
+			_fill_currency_tooltip(r, breakdown)
+		else:
+			_fill_tooltip(r, breakdown, avail[r], total[r])
 	# Keep it on screen near the cursor.
 	var size := _tooltip.get_combined_minimum_size()
 	var view := get_viewport_rect().size
@@ -143,28 +155,44 @@ func _update_tooltip(avail: Dictionary, total: Dictionary) -> void:
 	_tooltip.size = size
 
 func _fill_tooltip(r: String, breakdown: Dictionary, avail: int, total: int) -> void:
+	_clear_tooltip()
+	_tooltip_row(r.capitalize(), TOOLTIP_TITLE_COLOR, "%d/%d available" % [avail, total], TOOLTIP_TITLE_COLOR)
+	_tooltip_sections(breakdown)
+	# "Sell value: available (x value): (coin) total", what the surplus fetches after combat.
+	var surplus := maxi(avail, 0)
+	var value := GameState.sell_value(r)
+	_tooltip_grid.add_child(_tooltip_label("Sell value:", TOOLTIP_SECTION_COLOR, HORIZONTAL_ALIGNMENT_LEFT))
+	_tooltip_grid.add_child(_tooltip_gold("%d (x%d)" % [surplus, value], surplus * value))
+
+# Gold or science: what's gained per turn, from the base yield and buildings, less upkeep.
+func _fill_currency_tooltip(r: String, breakdown: Dictionary) -> void:
+	_clear_tooltip()
+	_tooltip_row(r.capitalize(), TOOLTIP_TITLE_COLOR, "%+d per turn" % GameState.turn_yield(r), TOOLTIP_TITLE_COLOR)
+	_tooltip_sections(breakdown, GameState.base_yield(r))
+
+func _clear_tooltip() -> void:
 	for child in _tooltip_grid.get_children():
 		_tooltip_grid.remove_child(child)
 		child.queue_free()
-	_tooltip_row(r.capitalize(), TOOLTIP_TITLE_COLOR, "%d/%d available" % [avail, total], TOOLTIP_TITLE_COLOR)
+
+# Yield and upkeep sections, a row per card type; a base yield, if given, leads the yields.
+func _tooltip_sections(breakdown: Dictionary, base := 0) -> void:
 	var all := CardData.get_all()
 	for section in [["yield", "Yield", "+", TOOLTIP_YIELD_COLOR], ["upkeep", "Upkeep", "-", TOOLTIP_UPKEEP_COLOR]]:
 		var rows: Array = breakdown[section[0]]
-		if rows.is_empty():
+		var with_base: bool = section[0] == "yield" and base != 0
+		if rows.is_empty() and not with_base:
 			continue
 		_tooltip_row(section[1], TOOLTIP_SECTION_COLOR, "", TOOLTIP_SECTION_COLOR)
+		if with_base:
+			_tooltip_row("  Base", TOOLTIP_NAME_COLOR, "+%d" % base, section[3])
 		for row: Dictionary in rows:
 			var title: String = all.get(row["card_id"], {}).get("name", row["card_id"])
 			if row["count"] > 1:
 				title += " x%d" % row["count"]
 			_tooltip_row("  " + title, TOOLTIP_NAME_COLOR, section[2] + str(row["amount"]), section[3])
-	if breakdown["yield"].is_empty() and breakdown["upkeep"].is_empty():
+	if breakdown["yield"].is_empty() and breakdown["upkeep"].is_empty() and base == 0:
 		_tooltip_row("No yield or upkeep", TOOLTIP_SECTION_COLOR, "", TOOLTIP_SECTION_COLOR)
-	# "Sell value: available (x value): (coin) total", what the surplus fetches after combat.
-	var surplus := maxi(avail, 0)
-	var value: int = GameState.RESOURCE_SELL_VALUES.get(r, 0)
-	_tooltip_grid.add_child(_tooltip_label("Sell value:", TOOLTIP_SECTION_COLOR, HORIZONTAL_ALIGNMENT_LEFT))
-	_tooltip_grid.add_child(_tooltip_gold("%d (x%d)" % [surplus, value], surplus * value))
 
 func _tooltip_row(left: String, left_color: Color, right: String, right_color: Color) -> void:
 	_tooltip_grid.add_child(_tooltip_label(left, left_color, HORIZONTAL_ALIGNMENT_LEFT))

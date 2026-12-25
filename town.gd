@@ -61,7 +61,7 @@ func _on_card_dropped(card: Node2D) -> bool:
 	var c := _drop_cell(card)
 	if c == Grid.NO_CELL:
 		return false
-	var lacking := GameState.lacking_resources(card.card_id)
+	var lacking := GameState.lacking_resources(card.card_id, c)
 	if not lacking.is_empty():
 		_hand.flash_reject(card)
 		$UI/GoldRow.flash_resources(lacking)
@@ -88,6 +88,7 @@ func _process(_delta: float) -> void:
 	_hand.process_drag()
 	var dragging := _hand._hand_card_dragging
 	var explore_cell := Grid.NO_CELL
+	_update_effect_area(dragging if is_instance_valid(dragging) else null)
 	if is_instance_valid(dragging):
 		_grid.highlight_cell = _drop_cell(dragging)
 		# Stripped sprite matches a grid cell on screen, following zoom.
@@ -107,11 +108,13 @@ func _explore_cell() -> Vector2i:
 		return Grid.NO_CELL
 	return c
 
-# Gold cost to explore a cell: the base cost for the nearest ring, plus an increment
-# for each additional tile of distance from the center beyond that.
+# Gold cost to explore a cell: the base cost for the nearest ring, plus an increment for each
+# additional tile of distance from the center beyond that, less the "exploreDiscount" of every
+# building in town (e.g. Scout Camps), down to 0.
 func _explore_cost(c: Vector2i) -> int:
 	var extra_dist := _grid.distance_from_center(c) - EXPLORE_COST_BASE_DISTANCE
-	return EXPLORE_COST + EXPLORE_COST_INC * maxi(0, extra_dist)
+	var cost := EXPLORE_COST + EXPLORE_COST_INC * maxi(0, extra_dist)
+	return maxi(0, cost - GameState.building_bonus("exploreDiscount"))
 
 func _build_explore_tooltip() -> void:
 	_explore_tooltip = PanelContainer.new()
@@ -166,6 +169,29 @@ func _update_explore_tooltip(c: Vector2i) -> void:
 	pos.y = minf(pos.y, view.y - size.y)
 	_explore_tooltip.position = pos
 	_explore_tooltip.size = size
+
+# Adjacency bonuses while a building card is dragged: for a bonus building (e.g. Granary), the
+# cells around where it would go, marking the buildings there it would boost; for a building
+# that gets bonuses (e.g. Farm), the cells around each bonus building that would boost it,
+# marking those. Hidden otherwise.
+func _update_effect_area(card: Node2D) -> void:
+	var cells := {}
+	var marks := {}
+	if card != null and CardData.get_type(card.card_id) == "Building":
+		var all := CardData.get_all()
+		var bonus: Dictionary = all[card.card_id].get("adjacentBonus", {})
+		var c := _drop_cell(card)
+		if not bonus.is_empty() and c != Grid.NO_CELL:
+			for d in GameState.ADJACENT_DIRS:
+				cells[c + d] = true
+				if _grid.tiles.has(c + d) and bonus["targets"].has(_grid.tiles[c + d].card_id):
+					marks[c + d] = true
+		for t: Vector2i in _grid.tiles:
+			if all.get(_grid.tiles[t].card_id, {}).get("adjacentBonus", {}).get("targets", []).has(card.card_id):
+				marks[t] = true
+				for d in GameState.ADJACENT_DIRS:
+					cells[t + d] = true
+	_grid.set_effect_area(cells, marks)
 
 # A click on an explorable cell spends gold to reveal it.
 func _unhandled_input(event: InputEvent) -> void:

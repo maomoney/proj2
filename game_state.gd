@@ -35,10 +35,46 @@ const SAVE_PATH := "user://save.json"
 # Resources produced by buildings and spent as upkeep, in gold row order.
 const RESOURCES: Array[String] = ["food", "horse", "copper", "iron", "coal", "steel", "oil"]
 
+# Gold and science gained every turn before any buildings, added at the end of each combat phase.
+const BASE_GOLD_YIELD := 10
+const BASE_SCIENCE_YIELD := 10
+# The per-turn currencies, and the key card data uses for their yields and upkeep.
+const CURRENCY_KEYS: Dictionary[String, String] = {"gold": "coin", "science": "science"}
+
+func base_yield(currency: String) -> int:
+	return BASE_GOLD_YIELD if currency == "gold" else BASE_SCIENCE_YIELD
+
+# Gold or science gained per turn: the base yield, plus buildings' yields, minus upkeep.
+func turn_yield(currency: String) -> int:
+	var breakdown := resource_breakdown(currency)
+	var amount := base_yield(currency)
+	for row: Dictionary in breakdown["yield"]:
+		amount += row["amount"]
+	for row: Dictionary in breakdown["upkeep"]:
+		amount -= row["amount"]
+	return amount
+
 # Base gold each surplus unit of a resource sells for after combat.
 const RESOURCE_SELL_VALUES: Dictionary[String, int] = {
 	"food": 5, "horse": 10, "copper": 10, "iron": 15, "coal": 20, "steel": 30, "oil": 50,
 }
+
+# Gold one unit of resource r sells for: its base value plus the "sellBonus" of every building
+# in town (e.g. Markets).
+func sell_value(r: String) -> int:
+	return RESOURCE_SELL_VALUES.get(r, 0) + building_bonus("sellBonus")
+
+# Free shop refreshes per turn: the "freeRefreshes" of every building in town (e.g. Temples).
+func free_refreshes() -> int:
+	return building_bonus("freeRefreshes")
+
+# Sum of a numeric card field over every building in town.
+func building_bonus(field: String) -> int:
+	var total := 0
+	var all := CardData.get_all()
+	for t in tiles:
+		total += int(all.get(t["card_id"], {}).get(field, 0))
+	return total
 
 # Surplus resources (available after upkeep, above 0) and what they sell for, in RESOURCES
 # order: [{"resource": String, "quantity": int, "gold": int}].
@@ -47,14 +83,46 @@ func surplus_sales() -> Array:
 	var sales := []
 	for r in RESOURCES:
 		if avail[r] > 0:
-			sales.append({"resource": r, "quantity": avail[r], "gold": avail[r] * RESOURCE_SELL_VALUES.get(r, 0)})
+			sales.append({"resource": r, "quantity": avail[r], "gold": avail[r] * sell_value(r)})
 	return sales
 
-# Per-resource sum of the yields of all buildings in town.
+# The 8 cells around a town cell: "adjacent" includes diagonals.
+const ADJACENT_DIRS: Array[Vector2i] = [
+	Vector2i(-1, -1), Vector2i(0, -1), Vector2i(1, -1), Vector2i(-1, 0),
+	Vector2i(1, 0), Vector2i(-1, 1), Vector2i(0, 1), Vector2i(1, 1),
+]
+# Cell of a building placed nowhere in particular (lacking_resources without a cell).
+const NO_TILE_CELL := Vector2i(-1000, -1000)
+
+# Where each building's yield comes from: [{"cell", "card_id", "amounts"}], one entry for each
+# building's own yield (card_id is the building) and one for each adjacent bonus to it (card_id
+# is the bonus building, e.g. a Granary, at cell). Amounts use card data keys (gold is "coin").
+func yield_sources() -> Array:
+	var all := CardData.get_all()
+	var at := {}  # Vector2i -> card_id
+	for t in tiles:
+		at[Vector2i(t["x"], t["y"])] = t["card_id"]
+	var sources := []
+	for c: Vector2i in at:
+		var base: Dictionary = all.get(at[c], {}).get("yield", {})
+		if base.is_empty():
+			continue
+		sources.append({"cell": c, "card_id": at[c], "amounts": base})
+		for d in ADJACENT_DIRS:
+			var bonus: Dictionary = all.get(at.get(c + d, ""), {}).get("adjacentBonus", {})
+			if not bonus.get("targets", []).has(at[c]):
+				continue
+			var extra := {}
+			for r: String in base:
+				extra[r] = bonus["amount"]
+			sources.append({"cell": c + d, "card_id": at[c + d], "amounts": extra})
+	return sources
+
+# Per-resource sum of the yields of all buildings in town, adjacency bonuses included.
 func total_yield() -> Dictionary:
 	var total := _zero_resources()
-	for t in tiles:
-		_add_resources(total, CardData.get_all().get(t["card_id"], {}).get("yield", {}), 1)
+	for src: Dictionary in yield_sources():
+		_add_resources(total, src["amounts"], 1)
 	return total
 
 # Per-resource yield left after the upkeep of all buildings in town and all units on the battlefield.
@@ -67,39 +135,54 @@ func available_resources() -> Dictionary:
 		_add_resources(avail, all.get(u["card_id"], {}).get("upkeep", {}), -1)
 	return avail
 
-# Resources that would go negative if card_id were placed (its own yield counts), empty if it can be.
-func lacking_resources(card_id: String) -> Array[String]:
+# Resources in card_id's upkeep that would go negative if it were placed, empty if it can be.
+# A building counts at `cell` in town, with its own yield and the adjacency bonuses it gives or
+# gets there.
+func lacking_resources(card_id: String, cell := NO_TILE_CELL) -> Array[String]:
 	var data: Dictionary = CardData.get_all().get(card_id, {})
-	var after := available_resources()
-	_add_resources(after, data.get("yield", {}), 1)
-	_add_resources(after, data.get("upkeep", {}), -1)
+	var after: Dictionary
+	if CardData.get_type(card_id) == "Building":
+		tiles.append({"x": cell.x, "y": cell.y, "card_id": card_id})
+		after = available_resources()
+		tiles.pop_back()
+	else:
+		after = available_resources()
+		_add_resources(after, data.get("yield", {}), 1)
+		_add_resources(after, data.get("upkeep", {}), -1)
 	var lacking: Array[String] = []
 	for r: String in data.get("upkeep", {}):
 		if after.get(r, 0) < 0:
 			lacking.append(r)
 	return lacking
 
-# Where resource r comes from and goes: {"yield": rows, "upkeep": rows}, each row
-# {"card_id", "count", "amount"} for one card type (buildings in town, units on the battlefield),
-# largest amount first.
+# Where resource r (or currency "gold"/"science") comes from and goes: {"yield": rows,
+# "upkeep": rows}, each row {"card_id", "count", "amount"} for one card type, largest amount
+# first. Yields are buildings in town, adjacency bonuses credited to the bonus building (count is
+# how many of them give one); upkeep is buildings in town and units on the battlefield.
 func resource_breakdown(r: String) -> Dictionary:
+	r = CURRENCY_KEYS.get(r, r)  # gold yields are "coin" in card data
 	var all := CardData.get_all()
 	var yields := {}  # card_id -> row
 	var upkeep := {}
+	for src: Dictionary in yield_sources():
+		_tally(yields, src["card_id"], int(src["amounts"].get(r, 0)), src["cell"])
 	for t in tiles:
-		var data: Dictionary = all.get(t["card_id"], {})
-		_tally(yields, t["card_id"], int(data.get("yield", {}).get(r, 0)))
-		_tally(upkeep, t["card_id"], int(data.get("upkeep", {}).get(r, 0)))
+		_tally(upkeep, t["card_id"], int(all.get(t["card_id"], {}).get("upkeep", {}).get(r, 0)), Vector2i(t["x"], t["y"]))
 	for u in battle_units:
-		_tally(upkeep, u["card_id"], int(all.get(u["card_id"], {}).get("upkeep", {}).get(r, 0)))
+		_tally(upkeep, u["card_id"], int(all.get(u["card_id"], {}).get("upkeep", {}).get(r, 0)), Vector2i(u["x"], u["y"]))
+	for rows: Dictionary in [yields, upkeep]:
+		for row: Dictionary in rows.values():
+			row["count"] = row["cells"].size()
+			row.erase("cells")
 	return {"yield": _sorted_rows(yields), "upkeep": _sorted_rows(upkeep)}
 
-static func _tally(rows: Dictionary, card_id: String, amount: int) -> void:
+# Adds amount to card_id's row, noting the cell it came from (rows count distinct cells).
+static func _tally(rows: Dictionary, card_id: String, amount: int, cell: Vector2i) -> void:
 	if amount == 0:
 		return
 	if not rows.has(card_id):
-		rows[card_id] = {"card_id": card_id, "count": 0, "amount": 0}
-	rows[card_id]["count"] += 1
+		rows[card_id] = {"card_id": card_id, "cells": {}, "amount": 0}
+	rows[card_id]["cells"][cell] = true
 	rows[card_id]["amount"] += amount
 
 static func _sorted_rows(rows: Dictionary) -> Array:

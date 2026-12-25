@@ -37,6 +37,8 @@ var _displayed_science := 0.0
 var _gold_tween: Tween
 var _science_tween: Tween
 var refresh_cost := REFRESH_COST_INITIAL
+# Free refreshes left this turn (from Temples); used before paid ones, and don't raise the cost.
+var free_refreshes := 0
 var _top_layer: CanvasLayer
 var _sell_drop_zone: ColorRect
 
@@ -62,6 +64,7 @@ func _ready() -> void:
 	_hand.card_drag_ended.connect(func() -> void: $UI/TitleRow/RefreshButton.disabled = false)
 
 	# Load from GameState (set by town or save/load)
+	free_refreshes    = GameState.free_refreshes()
 	gold              = GameState.gold
 	science           = GameState.science
 	techs_researched.assign(GameState.techs_researched)
@@ -288,7 +291,10 @@ func _sell_hand_card(card: Node2D) -> void:
 	_update_gold_label()
 
 func _update_gold_label() -> void:
-	$UI/TitleRow/RefreshButton.text = "Refresh (%dg)" % refresh_cost
+	if free_refreshes > 0:
+		$UI/TitleRow/RefreshButton.text = "Refresh (%d free)" % free_refreshes
+	else:
+		$UI/TitleRow/RefreshButton.text = "Refresh (%dg)" % refresh_cost
 	_update_cost_label_colors()
 
 # Cost labels turn red when the card's currency (gold, or science for techs) can't cover it.
@@ -376,10 +382,13 @@ func _on_card_purchased(card: Node2D) -> void:
 	_update_gold_label()
 
 func _on_refresh_pressed() -> void:
-	if gold < refresh_cost:
+	if free_refreshes > 0:
+		free_refreshes -= 1
+	elif gold < refresh_cost:
 		return
-	_change_gold(-refresh_cost)
-	refresh_cost += REFRESH_COST_INCREMENT
+	else:
+		_change_gold(-refresh_cost)
+		refresh_cost += REFRESH_COST_INCREMENT
 	_spawn_cards()
 	_update_gold_label()
 
