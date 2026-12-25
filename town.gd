@@ -3,8 +3,8 @@ extends Node2D
 const GRID_SCENE := preload("res://grid.tscn")
 const COIN_TEX := preload("res://assets/icons/coin.png")
 const GAME_FONT := preload("res://assets/game_font.tres")
-const EXPLORE_COST := 10
-const EXPLORE_COST_INC := 5
+const EXPLORE_COST := 5
+const EXPLORE_COST_INC := 2
 # Distance of the nearest explorable ring, just outside the start region.
 const EXPLORE_COST_BASE_DISTANCE := Grid.START_RADIUS + 1
 const TOOLTIP_OFFSET := Vector2(16, 16)
@@ -77,6 +77,7 @@ func _ready() -> void:
 		_grid.set_elevation(GameState.town_elevation)
 		_grid.load_water(GameState.town_water)
 		_grid.load_trees(GameState.town_trees)
+	_finish_chops()
 	_build_explore_tooltip()
 	_build_yield_tooltip()
 	_panel = BuildingPanel.new()
@@ -88,6 +89,7 @@ func _ready() -> void:
 	_cell_panel = CellPanel.new()
 	_cell_panel.grid = _grid
 	_cell_panel.below = $UI/GoldRow
+	_cell_panel.chop_requested.connect(_on_chop_requested)
 	$UI.add_child(_cell_panel)
 
 # Hand drop handler: a card released over an empty grid cell becomes a tile, if the town's
@@ -159,6 +161,7 @@ func _process(_delta: float) -> void:
 		explore_cell = _explore_cell()
 		_grid.highlight_cell = explore_cell
 	_grid.show_lines = is_dragging or _worker_card != null
+	_grid.lines_buildable_only = is_dragging and CardData.get_type(dragging.card_id) == "Building"
 	_panel.can_add_worker = _worker_in_hand() != null
 	_update_explore_tooltip(explore_cell)
 	_update_yield_tooltip(delta)
@@ -474,6 +477,33 @@ func _on_done_button_pressed() -> void:
 	await _hand.set_filter(HandManager.battle_filter).finished
 	GameState.town_view = _grid.get_view()  # the battlefield starts from this view
 	GameState.swap_scene("res://battlefield.tscn")
+
+# On entering the town: clears the forests whose chop is due (their gold counted up in the
+# gold row and floating up from each), and marks the rest with their turns left.
+func _finish_chops() -> void:
+	var gold_before := GameState.gold
+	var cleared := GameState.finish_chops()
+	for c in cleared:
+		_grid.remove_tree(c)
+	_update_chops()
+	if cleared.is_empty():
+		return
+	GameState.town_trees = _grid.trees_to_state()
+	$UI/GoldRow.count_gold(gold_before, GameState.gold, 0.5)
+	await get_tree().process_frame  # the grid's view is set by now
+	for c in cleared:
+		FloatText.spawn(_top_layer, _grid.cell_screen_center(c), GameState.CHOP_GOLD, false)
+
+func _update_chops() -> void:
+	var chops := {}
+	for t in GameState.town_chops:
+		var c := Vector2i(int(t["x"]), int(t["y"]))
+		chops[c] = GameState.chop_turns_left(c)
+	_grid.chops = chops
+
+func _on_chop_requested(c: Vector2i) -> void:
+	GameState.start_chop(c)
+	_update_chops()
 
 func quick_save() -> void:
 	GameState.hand_cards.assign(_hand.hand_cards)

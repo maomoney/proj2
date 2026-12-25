@@ -2,7 +2,8 @@ extends Node2D
 
 const CARD_SCRIPT := preload("res://card.gd")
 const REFRESH_COST_INITIAL = 2
-const REFRESH_COST_INCREMENT = 1
+# Each paid refresh multiplies the cost by this, rounded down (2, 3, 4, 6, 9, 13, ...).
+const REFRESH_COST_GROWTH := 2
 
 
 const CARD_WIDTH := 78.0
@@ -444,7 +445,7 @@ func _on_refresh_pressed() -> void:
 		return
 	else:
 		_change_gold(-refresh_cost)
-		refresh_cost += REFRESH_COST_INCREMENT
+		refresh_cost = floori(refresh_cost * REFRESH_COST_GROWTH)
 	_spawn_cards()
 	_update_gold_label()
 

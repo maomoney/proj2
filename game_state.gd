@@ -35,6 +35,11 @@ var town_elevation: Array[int] = []
 # Town tree and water cells: [{"x": int, "y": int}]; generated with the elevation.
 var town_trees: Array = []
 var town_water: Array = []
+# Forests being chopped down (Chop in the cell panel): [{"x": int, "y": int, "turn": int}],
+# "turn" being the turn on whose arrival in town the forest is cleared for CHOP_GOLD.
+const CHOP_TURNS := 2
+const CHOP_GOLD := 12
+var town_chops: Array = []
 # The town map's view (Grid.get_view) when leaving for the battlefield, which starts from it
 # before moving to the enemies; empty otherwise. Not saved.
 var town_view: Dictionary = {}
@@ -66,7 +71,7 @@ func turn_yield(currency: String) -> int:
 
 # Base gold each surplus unit of a resource sells for after combat.
 const RESOURCE_SELL_VALUES: Dictionary[String, int] = {
-	"food": 2, "horse": 5, "copper": 5, "iron": 7, "coal": 10, "steel": 30, "oil": 20,
+	"food": 3, "horse": 5, "copper": 5, "iron": 7, "coal": 10, "steel": 30, "oil": 20,
 }
 
 # Gold one unit of resource r sells for: its base value plus the "sellBonus" of every building
@@ -448,6 +453,7 @@ func save_game(p_cards: Array, p_hand_cards: Array[String], p_gold: int, p_scien
 		"town_elevation":   town_elevation,
 		"town_trees":       town_trees,
 		"town_water":       town_water,
+		"town_chops":       town_chops,
 		"battle_units":     battle_units,
 		"battle_enemies":   battle_enemies,
 		"turn":             turn,
@@ -491,6 +497,9 @@ func load_game() -> Dictionary:
 	town_water = []
 	for w in raw.get("town_water", []):
 		town_water.append({"x": int(w["x"]), "y": int(w["y"])})
+	town_chops = []
+	for t in raw.get("town_chops", []):
+		town_chops.append({"x": int(t["x"]), "y": int(t["y"]), "turn": int(t["turn"])})
 	saved_scene = raw.get("scene", "shop")
 	techs_researched = Array(raw.get("techs_researched", []), TYPE_STRING, "", null)
 	return {
@@ -501,6 +510,33 @@ func load_game() -> Dictionary:
 		"cards":            card_states,
 		"scene":            raw.get("scene", "shop"),
 	}
+
+# Turns until the forest on c is cleared (counting down to 1 on the turn before), or 0 if
+# it isn't being chopped.
+func chop_turns_left(c: Vector2i) -> int:
+	for t in town_chops:
+		if t["x"] == c.x and t["y"] == c.y:
+			return maxi(int(t["turn"]) - turn, 1)
+	return 0
+
+func start_chop(c: Vector2i) -> void:
+	if chop_turns_left(c) == 0:
+		town_chops.append({"x": c.x, "y": c.y, "turn": turn + CHOP_TURNS})
+
+# Clears every forest whose chop is due this turn: removes its tree and adds CHOP_GOLD per
+# forest. Called on entering the town; returns the cleared cells.
+func finish_chops() -> Array[Vector2i]:
+	var done: Array[Vector2i] = []
+	for t in town_chops:
+		if int(t["turn"]) <= turn:
+			done.append(Vector2i(int(t["x"]), int(t["y"])))
+	if done.is_empty():
+		return done
+	town_chops = town_chops.filter(func(t: Dictionary) -> bool: return int(t["turn"]) > turn)
+	town_trees = town_trees.filter(func(t: Dictionary) -> bool:
+		return not done.has(Vector2i(int(t["x"]), int(t["y"]))))
+	gold += CHOP_GOLD * done.size()
+	return done
 
 func has_save() -> bool:
 	return FileAccess.file_exists(SAVE_PATH)

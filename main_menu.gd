@@ -25,6 +25,7 @@ func _start_new_game() -> void:
 	GameState.town_elevation.clear()
 	GameState.town_trees.clear()
 	GameState.town_water.clear()
+	GameState.town_chops.clear()
 	GameState.battle_units.clear()
 	GameState.battle_enemies.clear()
 	GameState.turn = 1

@@ -144,3 +144,10 @@ feature:
 - implement yieldPerWorker
  - adjusted visible in building stats panel
  - effects that adjust yield also adjust yieldPerWorker
+
+ - ensure cannot remove worker if would result in negative available
+ - draw worker icons 8x8, 16px higher
+ - empty worker slot icons 50% alpha, keep black tint
+ 
+
+ 

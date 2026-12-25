@@ -341,9 +341,10 @@ func _draw_count(badge: Node2D, n: int) -> void:
 	var baseline := roundf((asc - desc) / 2.0)
 	badge.draw_string(COUNT_FONT, Vector2(r.position.x, baseline), s, HORIZONTAL_ALIGNMENT_CENTER, r.size.x, COUNT_FONT_SIZE, COUNT_TEXT)
 
-# Released over the hand: each unit back to a card. Where every unit lands on a free player
-# cell: they move there. Anywhere else: back to the cells they came from. Units put down on
-# the field end up selected (the whole group, for a multi-drag).
+# Released over the hand: each unit back to a card. Where every unit lands on a player cell
+# that's free or holds another player unit: they move there, the units they land on swapping
+# into the cells they left (see _swaps). Anywhere else: back to the cells they came from.
+# Units put down on the field end up selected (the whole group, for a multi-drag).
 func _drop_units() -> void:
 	var units := _dragged
 	_dragged = []
@@ -359,11 +360,16 @@ func _drop_units() -> void:
 			u.queue_free()
 	else:
 		var cells := _drop_cells(units)
+		var swaps := _swaps(units, cells)
+		for other: Unit in swaps:
+			_grid.take_unit(other.cell)
 		for i in units.size():
 			var u := units[i]
 			u.z_index = 0
 			u.visible = true
 			_grid.put_unit(u, cells[i] if not cells.is_empty() else u.cell)
+		for other: Unit in swaps:
+			_grid.put_unit(other, swaps[other])
 		_selection = units
 	_grid.highlight_cells = _no_cells()
 	_grid.show_lines = false
@@ -371,7 +377,8 @@ func _drop_units() -> void:
 	GameState.hand_cards.assign(_hand.hand_cards)
 
 # Cells dragged units would land on (in order): the cell under the first one's center, and
-# the others at their original offsets from it. Empty unless all are free player cells.
+# the others at their original offsets from it. Empty unless all are player cells, each free
+# or held by a player unit (which swaps out of the way, see _swaps).
 func _drop_cells(units: Array[Unit]) -> Array[Vector2i]:
 	var out: Array[Vector2i] = []
 	var lead := units[0]
@@ -381,10 +388,35 @@ func _drop_cells(units: Array[Unit]) -> Array[Vector2i]:
 		return out
 	for u in units:
 		var c := anchor + u.cell - lead.cell
-		if not _grid.is_free(c) or not _grid.is_player_side(c):
+		var swappable := _grid.units.has(c) and _grid.is_passable(c)
+		if not (_grid.is_free(c) or swappable) or not _grid.is_player_side(c):
 			out.clear()
 			return out
 		out.append(c)
+	return out
+
+# Player units in the way of dragged units landing on cells (see _drop_cells), each with the
+# cell it swaps to: one the dragged units left. A unit in the way of dragged unit i goes to
+# i's old cell, or, if another dragged unit lands there, on back along the drag (against its
+# offset) to the first left cell nobody lands on. For a single unit: a plain swap.
+func _swaps(units: Array[Unit], cells: Array[Vector2i]) -> Dictionary:
+	var out := {}
+	if cells.is_empty():
+		return out
+	var offset := cells[0] - units[0].cell
+	if offset == Vector2i.ZERO:
+		return out
+	var landing := {}
+	for c in cells:
+		landing[c] = true
+	for c in cells:
+		var other: Unit = _grid.units.get(c)
+		if other == null:
+			continue
+		var dest := c - offset
+		while landing.has(dest):
+			dest -= offset
+		out[other] = dest
 	return out
 
 # Cursor is over the hand (or the bottom of the screen when the hand is empty).

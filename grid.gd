@@ -83,6 +83,13 @@ const TREE_TEX := preload("res://assets/map/tree64.png")
 const TREE_DENSITY := Vector2(15, 15)
 const TREE_CLUSTER_SIZE := Vector2i(1, 3)
 const TREE_SORT_NUDGE := 0.01  # see set_trees
+# Forests being chopped (see chops): an axe, then the turns left, centered on the cell.
+const CHOP_ICON := preload("res://assets/icons/axe.png")
+const CHOP_FONT: Font = preload("res://assets/desc_font.tres")
+const CHOP_FONT_SIZE := 16
+const CHOP_OUTLINE_SIZE := 4
+const CHOP_OUTLINE_COLOR := Color.BLACK
+const CHOP_TEXT_GAP := 2.0  # px between the axe and the number
 # Rivers: this many per 100 cells, each a winding stream of flat (elevation 0) ground,
 # starting at the map edge and running until it reaches the far edge or is blocked. Each has
 # a flow direction (inward from the edge) it never turns against: it meanders sideways at
@@ -117,6 +124,11 @@ var explored: Dictionary = {}  # Vector2i -> true
 var elevation: Array[int] = []
 var trees: Dictionary = {}  # Vector2i -> Node2D: the tree on each tree cell (in _object_layer)
 var water: Dictionary = {}  # Vector2i -> true for each water cell
+# Vector2i -> turns left, for each forest being chopped (marked with an axe and the number).
+var chops: Dictionary = {}:
+	set(value):
+		chops = value
+		_overlay.queue_redraw()
 # Tiles and trees. They're y-sorted in their own layer: a y-sorted node sorts itself at its
 # origin (the grid's center), which would hide those above the center under the ground.
 var _object_layer := Node2D.new()
@@ -154,6 +166,12 @@ var show_lines := false:
 	set(value):
 		if show_lines != value:
 			show_lines = value
+			_redraw_ground()
+# While set, grid lines only go on cells a building can go on (see can_build).
+var lines_buildable_only := false:
+	set(value):
+		if lines_buildable_only != value:
+			lines_buildable_only = value
 			_redraw_ground()
 
 func _init() -> void:
@@ -658,6 +676,14 @@ func set_trees(cells: Array) -> void:
 		trees[c] = tree
 	_update_trees()
 
+# Takes the tree off cell c (a chopped forest).
+func remove_tree(c: Vector2i) -> void:
+	if trees.has(c):
+		trees[c].queue_free()
+		trees.erase(c)
+	chops.erase(c)
+	_overlay.queue_redraw()
+
 # Trees show on explored ground, faded on explorable ground, and not at all elsewhere.
 func _update_trees() -> void:
 	for c in trees:
@@ -855,7 +881,7 @@ func _draw_surface(ci: CanvasItem, c: Vector2i) -> void:
 	var rect := _surface_rect(c)
 	var ground := ridge_trimmed(rect, elevation_at(c), _level_or_flat(c + Vector2i.UP))
 	draw_texture_part(ci, _ground_for(c), rect, ground)
-	if show_lines and explored.has(c) and not has_water(c):
+	if show_lines and explored.has(c) and not has_water(c) and (not lines_buildable_only or can_build(c)):
 		ci.draw_rect(rect, GRID_LINE, false, 1.0)
 
 func _draw_highlight(ci: CanvasItem, c: Vector2i) -> void:
@@ -995,6 +1021,9 @@ func _draw_overlay() -> void:
 	_draw_effect_area()
 	if selected_cell != NO_CELL:
 		_overlay.draw_rect(_surface_rect(selected_cell), SELECT_LINE, false, SELECT_LINE_WIDTH)
+	for c: Vector2i in chops:
+		if _is_drawn(c):
+			_draw_chop(c, chops[c])
 	if not explore_cost_fn.is_valid():
 		return
 	for x in GRID_COLS:
@@ -1002,6 +1031,23 @@ func _draw_overlay() -> void:
 			var c := Vector2i(x, y)
 			if can_explore(c):
 				_draw_explore_cost(c)
+
+# A forest being chopped: the axe, then the turns left (outlined), centered on its ground.
+# Counteracts the grid's zoom, like the explore costs, so it reads at a constant screen size.
+func _draw_chop(c: Vector2i, turns: int) -> void:
+	var rect := _surface_rect(c)
+	var k := 1.0 / scale.x  # world px per screen px
+	var text := str(turns)
+	var font_size := roundi(CHOP_FONT_SIZE * k)
+	var icon := Vector2(CHOP_ICON.get_size()) * k
+	var gap := CHOP_TEXT_GAP * k
+	var text_w := CHOP_FONT.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
+	var x := rect.position.x + (rect.size.x - icon.x - gap - text_w) / 2.0
+	var bottom := rect.position.y + (rect.size.y + icon.y) / 2.0
+	_overlay.draw_texture_rect(CHOP_ICON, Rect2(Vector2(x, bottom - icon.y), icon), false)
+	var text_pos := Vector2(x + icon.x + gap, bottom)
+	_overlay.draw_string_outline(CHOP_FONT, text_pos, text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, roundi(CHOP_OUTLINE_SIZE * k), CHOP_OUTLINE_COLOR)
+	_overlay.draw_string(CHOP_FONT, text_pos, text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, Color.WHITE)
 
 # The gold cost to reveal an explorable cell, centered on its ground.
 func _draw_explore_cost(c: Vector2i) -> void:
