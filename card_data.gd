@@ -12,6 +12,10 @@ const CRANE_YIELD_BONUS := 1
 const TRAIN_YIELD_BONUS := 3
 # Gold off the cost of exploring a cell from each Scout Camp in town (costs never go below 0).
 const SCOUT_CAMP_EXPLORE_DISCOUNT := 5
+# Yield added by the cell a building stands on: +amount on every resource it yields. Mines on
+# a hill (raised ground); farms next to water (diagonals count).
+const HILL_MINE_YIELD_BONUS := 1
+const WATER_FARM_YIELD_BONUS := 1
 
 const UNITS: Dictionary = {
 	"clubman": {
@@ -91,6 +95,7 @@ const BUILDINGS: Dictionary = {
 		"upkeep": 		{},
 		"yield": 			{"food": 2},
 		"yieldPerWorker":	{"food": 3},
+		"terrainBonus":		{"water": WATER_FARM_YIELD_BONUS},  # see GameState.TERRAIN_NAMES
 		"sprite": 			"assets/buildings/farm4.png",
 		"spriteFPS": 		"4",
 		"spriteRes": 		"64,64"
@@ -158,6 +163,7 @@ const BUILDINGS: Dictionary = {
 		"cost":        	15,
 		"requires":	   	[],
 		"upkeep": 		{"food": 1},
+		"terrainBonus":		{"hill": HILL_MINE_YIELD_BONUS},  # see GameState.TERRAIN_NAMES
 		"icon":    	 	Vector2i(10, 3),
 		"yield": 			{"copper": 1},
 		"yieldPerWorker":	{"copper": 1},
@@ -171,6 +177,7 @@ const BUILDINGS: Dictionary = {
 		"cost":        	15,
 		"requires":	   	[],
 		"upkeep": 		{"food": 1},
+		"terrainBonus":		{"hill": HILL_MINE_YIELD_BONUS},  # see GameState.TERRAIN_NAMES
 		"icon":    	 	Vector2i(10, 3),
 		"yield": 			{"iron": 1},
 		"yieldPerWorker":	{"iron": 1},
@@ -184,6 +191,7 @@ const BUILDINGS: Dictionary = {
 		"cost":        	15,
 		"requires":	   	[],
 		"upkeep": 		{"food": 1},
+		"terrainBonus":		{"hill": HILL_MINE_YIELD_BONUS},  # see GameState.TERRAIN_NAMES
 		"icon":    	 	Vector2i(10, 3),
 		"yield": 			{"coal": 1},
 		"yieldPerWorker":	{"coal": 1},

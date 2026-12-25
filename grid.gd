@@ -15,6 +15,8 @@ const EFFECT_LINE := Color(1.0, 0.85, 0.2, 0.9)
 const EFFECT_LINE_WIDTH := 2.0
 const EFFECT_MARK_FILL := Color(1.0, 0.85, 0.2, 0.3)
 const EFFECT_MARK_INSET := 4.0  # px a marked building's outline sits inside its cell
+const SELECT_LINE := Color.WHITE  # outline of the selected building's cell
+const SELECT_LINE_WIDTH := 2.0
 const EXPLORABLE_OUTLINE := Color(1, 1, 1, 0.9)
 const EXPLORE_COST_FONT: Font = preload("res://assets/desc_font.tres")
 const EXPLORE_COST_FONT_SIZE := 16.0
@@ -130,6 +132,12 @@ var explore_cost_fn: Callable
 var _pan := Vector2.ZERO
 var _panning := false
 var _shore_frame := -1  # the shore frame last drawn (see water_edge_frame)
+# The selected building's cell (outlined), or NO_CELL.
+var selected_cell := NO_CELL:
+	set(value):
+		if selected_cell != value:
+			selected_cell = value
+			_overlay.queue_redraw()
 var _effect_cells := {}  # Vector2i -> true: the adjacency bonus area shown, see set_effect_area
 var _effect_marks := {}  # Vector2i -> true: buildings marked in it
 var _gen_progress_fn: Callable  # generate_terrain's progress callback while it runs
@@ -918,6 +926,8 @@ func _draw_effect_area() -> void:
 
 func _draw_overlay() -> void:
 	_draw_effect_area()
+	if selected_cell != NO_CELL:
+		_overlay.draw_rect(_surface_rect(selected_cell), SELECT_LINE, false, SELECT_LINE_WIDTH)
 	if not explore_cost_fn.is_valid():
 		return
 	for x in GRID_COLS:

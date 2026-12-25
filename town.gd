@@ -10,12 +10,22 @@ const EXPLORE_COST_BASE_DISTANCE := Grid.START_RADIUS + 1
 const TOOLTIP_OFFSET := Vector2(16, 16)
 const GOLD_COLOR := Color(0.949, 0.761, 0.051, 1)
 const NO_GOLD_COLOR := Color(0.9, 0.25, 0.25, 1)
+const YIELD_GAIN_COLOR := Color(0.45, 0.9, 0.45, 1)
+const YIELD_LOSS_COLOR := Color(0.95, 0.4, 0.4, 1)
+const YIELD_ICON_SIZE := 16.0
+const YIELD_ENTRY_GAP := 8.0  # px between one resource's "+ (icon) n" and the next
+const RESOURCE_ICONS: Dictionary = preload("res://card.gd").UPKEEP_ICONS  # by card data key
 
 var _hand: HandManager
 var _top_layer: CanvasLayer
 var _grid: Grid
 var _explore_tooltip: PanelContainer
 var _explore_cost_label: Label
+# "+ (icon) n" per resource a dragged building would add to the town's yields, where it'd go.
+var _yield_tooltip: PanelContainer
+var _yield_row: HBoxContainer
+var _yield_shown := {}  # the yield change _yield_row was built for
+var _panel: BuildingPanel
 var _leaving := false
 
 func _ready() -> void:
@@ -53,6 +63,9 @@ func _ready() -> void:
 		_grid.load_water(GameState.town_water)
 		_grid.load_trees(GameState.town_trees)
 	_build_explore_tooltip()
+	_build_yield_tooltip()
+	_panel = BuildingPanel.new()
+	$UI.add_child(_panel)
 
 # Hand drop handler: a card released over an empty grid cell becomes a tile, if the town's
 # resources cover its upkeep; otherwise it flashes red and returns to the hand.
@@ -98,6 +111,7 @@ func _process(_delta: float) -> void:
 		_grid.highlight_cell = explore_cell
 	_grid.show_lines = is_instance_valid(dragging)
 	_update_explore_tooltip(explore_cell)
+	_update_yield_tooltip(dragging if is_instance_valid(dragging) else null)
 
 # Explorable cell (unexplored, next to explored ground) under the mouse, or Grid.NO_CELL.
 func _explore_cell() -> Vector2i:
@@ -160,15 +174,84 @@ func _update_explore_tooltip(c: Vector2i) -> void:
 	var affordable := GameState.gold >= cost
 	_explore_cost_label.text = str(cost)
 	_explore_cost_label.add_theme_color_override("font_color", GOLD_COLOR if affordable else NO_GOLD_COLOR)
-	# Keep the tooltip on screen near the cursor.
+	_place_tooltip(_explore_tooltip)
+
+# Keeps a tooltip on screen near the cursor.
+func _place_tooltip(tip: Control) -> void:
 	var mouse := get_viewport().get_mouse_position()
-	var size := _explore_tooltip.get_combined_minimum_size()
+	var tip_size := tip.get_combined_minimum_size()
 	var view := get_viewport_rect().size
 	var pos := mouse + TOOLTIP_OFFSET
-	pos.x = minf(pos.x, view.x - size.x)
-	pos.y = minf(pos.y, view.y - size.y)
-	_explore_tooltip.position = pos
-	_explore_tooltip.size = size
+	pos.x = minf(pos.x, view.x - tip_size.x)
+	pos.y = minf(pos.y, view.y - tip_size.y)
+	tip.position = pos
+	tip.size = tip_size
+
+func _build_yield_tooltip() -> void:
+	_yield_tooltip = PanelContainer.new()
+	_yield_tooltip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_yield_tooltip.visible = false
+	_yield_row = HBoxContainer.new()
+	_yield_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_yield_row.add_theme_constant_override("separation", 4)
+	_yield_tooltip.add_child(_yield_row)
+	$UI.add_child(_yield_tooltip)
+
+# While a building card is over a cell it can go on, what it would add to the town's yields
+# there (its own yield, plus adjacency bonuses it gets or gives); hidden if nothing.
+func _update_yield_tooltip(card: Node2D) -> void:
+	var delta := {}
+	if card != null and CardData.get_type(card.card_id) == "Building":
+		var c := _drop_cell(card)
+		if c != Grid.NO_CELL:
+			delta = GameState.yield_delta(card.card_id, c)
+	_yield_tooltip.visible = not delta.is_empty()
+	if delta.is_empty():
+		return
+	if delta != _yield_shown:
+		_yield_shown = delta
+		for child in _yield_row.get_children():
+			_yield_row.remove_child(child)
+			child.queue_free()
+		for k: String in delta:
+			if _yield_row.get_child_count() > 0:
+				var gap := Control.new()
+				gap.custom_minimum_size = Vector2(YIELD_ENTRY_GAP, 0)
+				_yield_row.add_child(gap)
+			var amount: int = delta[k]
+			var color := YIELD_GAIN_COLOR if amount > 0 else YIELD_LOSS_COLOR
+			_yield_row.add_child(_tooltip_label("+" if amount > 0 else "-", color))
+			var icon := TextureRect.new()
+			icon.texture = RESOURCE_ICONS.get(k)
+			icon.custom_minimum_size = Vector2(YIELD_ICON_SIZE, YIELD_ICON_SIZE)
+			icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			_yield_row.add_child(icon)
+			_yield_row.add_child(_tooltip_label(str(absi(amount)), color))
+	_place_tooltip(_yield_tooltip)
+
+# Selects explored town cell c, outlining it and showing the stats panel: the building there,
+# or else the cell's terrain and the yield bonuses it offers. Anything else (NO_CELL, a cell
+# not explored) clears the selection.
+func _select_cell(c: Vector2i) -> void:
+	if c == Grid.NO_CELL or not _grid.is_explored(c):
+		_grid.selected_cell = Grid.NO_CELL
+		_panel.clear()
+		return
+	_grid.selected_cell = c
+	if _grid.tiles.has(c):
+		_panel.show_building(_grid.tiles[c].card_id, c)
+		return
+	var title := "Grassland"
+	if _grid.has_water(c):
+		title = "Water"
+	elif _grid.has_tree(c):
+		title = "Forest"
+	elif _grid.elevation_at(c) > 0:
+		title = "Hill"
+	_panel.show_cell(c, title, Grid.ground_texture(c, _grid.water),
+		Grid.TREE_TEX if _grid.has_tree(c) else null, _grid.can_build(c))
 
 # Adjacency bonuses while a building card is dragged: for a bonus building (e.g. Granary), the
 # cells around where it would go, marking the buildings there it would boost; for a building
@@ -193,15 +276,17 @@ func _update_effect_area(card: Node2D) -> void:
 					cells[t + d] = true
 	_grid.set_effect_area(cells, marks)
 
-# A click on an explorable cell spends gold to reveal it.
+# A click on an explorable cell spends gold to reveal it; on an explored cell, it selects it
+# (see _select_cell); anywhere else, it clears the selection.
 func _unhandled_input(event: InputEvent) -> void:
 	var mb := event as InputEventMouseButton
 	if mb == null or not mb.pressed or mb.button_index != MOUSE_BUTTON_LEFT:
 		return
-	if is_instance_valid(_hand._hand_card_dragging):
+	if is_instance_valid(_hand._hand_card_dragging) or _hand.hand_card_hovered != null:
 		return
 	var c := _explore_cell()
 	if c == Grid.NO_CELL:
+		_select_cell(_grid.cell_at(get_global_mouse_position()))
 		return
 	var cost := _explore_cost(c)
 	if GameState.gold < cost:

@@ -94,9 +94,50 @@ const ADJACENT_DIRS: Array[Vector2i] = [
 # Cell of a building placed nowhere in particular (lacking_resources without a cell).
 const NO_TILE_CELL := Vector2i(-1000, -1000)
 
-# Where each building's yield comes from: [{"cell", "card_id", "amounts"}], one entry for each
-# building's own yield (card_id is the building) and one for each adjacent bonus to it (card_id
-# is the bonus building, e.g. a Granary, at cell). Amounts use card data keys (gold is "coin").
+# Kinds of cell a "terrainBonus" (card data) can name, with the name a bonus from it shows
+# under: "hill" is raised ground, "water" is next to a water cell (diagonals count).
+const TERRAIN_NAMES: Dictionary[String, String] = {"hill": "Hill", "water": "Fresh Water"}
+
+var _water_cells := {}  # Vector2i -> true, built from town_water (see _is_water)
+var _water_cells_of: Array = []  # the town_water array _water_cells was built from
+
+func _is_water(c: Vector2i) -> bool:
+	if not is_same(_water_cells_of, town_water) or _water_cells.size() != town_water.size():
+		_water_cells_of = town_water
+		_water_cells.clear()
+		for w in town_water:
+			_water_cells[Vector2i(w["x"], w["y"])] = true
+	return _water_cells.has(c)
+
+func _elevation_at(c: Vector2i) -> int:
+	var i := c.y * Grid.GRID_COLS + c.x
+	if c.x < 0 or c.x >= Grid.GRID_COLS or i < 0 or i >= town_elevation.size():
+		return 0
+	return town_elevation[i]
+
+# Whether town cell c is the kind of cell a "terrainBonus" key names (see TERRAIN_NAMES).
+func cell_is(c: Vector2i, terrain: String) -> bool:
+	match terrain:
+		"hill":
+			return _elevation_at(c) > 0
+		"water":
+			return ADJACENT_DIRS.any(func(d: Vector2i) -> bool: return _is_water(c + d))
+	return false
+
+# The terrain bonuses card_id gets standing on town cell c: [[name, amount]] (see TERRAIN_NAMES).
+func terrain_bonuses(card_id: String, c: Vector2i) -> Array:
+	var bonuses := []
+	var terrain: Dictionary = CardData.get_all().get(card_id, {}).get("terrainBonus", {})
+	for t: String in terrain:
+		if cell_is(c, t):
+			bonuses.append([TERRAIN_NAMES.get(t, t), int(terrain[t])])
+	return bonuses
+
+# Where each building's yield comes from: [{"target", "cell", "card_id", "kind", "amounts"}]
+# for the building at target. Kind "own" is its base yield (cell and card_id are its own);
+# "adjacent" a bonus from a neighbor (card_id is the bonus building, e.g. a Granary, at cell);
+# "terrain" a bonus from the cell it stands on (card_id is the terrain's name, e.g. "Hill";
+# cell is its own). Amounts use card data keys (gold is "coin").
 func yield_sources() -> Array:
 	var all := CardData.get_all()
 	var at := {}  # Vector2i -> card_id
@@ -107,18 +148,94 @@ func yield_sources() -> Array:
 		var base: Dictionary = all.get(at[c], {}).get("yield", {})
 		if base.is_empty():
 			continue
-		sources.append({"cell": c, "card_id": at[c], "amounts": base})
+		sources.append({"target": c, "cell": c, "card_id": at[c], "kind": "own", "amounts": base})
 		for d in ADJACENT_DIRS:
 			var bonus: Dictionary = all.get(at.get(c + d, ""), {}).get("adjacentBonus", {})
-			if not bonus.get("targets", []).has(at[c]):
-				continue
-			var extra := {}
-			for r: String in base:
-				extra[r] = bonus["amount"]
-			sources.append({"cell": c + d, "card_id": at[c + d], "amounts": extra})
+			if bonus.get("targets", []).has(at[c]):
+				sources.append({"target": c, "cell": c + d, "card_id": at[c + d], "kind": "adjacent",
+					"amounts": _on_each(base, bonus["amount"])})
+		for tb: Array in terrain_bonuses(at[c], c):
+			sources.append({"target": c, "cell": c, "card_id": tb[0], "kind": "terrain",
+				"amounts": _on_each(base, tb[1])})
 	return sources
 
-# Per-resource sum of the yields of all buildings in town, adjacency bonuses included.
+# amount on each key of base.
+static func _on_each(base: Dictionary, amount: int) -> Dictionary:
+	var out := {}
+	for k: String in base:
+		out[k] = amount
+	return out
+
+# The yield bonuses a building would get on town cell c, from the cell itself (terrain) and the
+# buildings around it: {"totals": {card_id: bonus} for each building with a yield that gets
+# one there, "sources": names of what gives them (e.g. "Hill", "Granary")}.
+func cell_bonuses(c: Vector2i) -> Dictionary:
+	var all := CardData.get_all()
+	var at := {}
+	for t in tiles:
+		at[Vector2i(t["x"], t["y"])] = t["card_id"]
+	var totals := {}
+	var sources := {}
+	for id: String in CardData.BUILDINGS:
+		if CardData.BUILDINGS[id].get("yield", {}).is_empty():
+			continue
+		for tb: Array in terrain_bonuses(id, c):
+			totals[id] = totals.get(id, 0) + tb[1]
+			sources[tb[0]] = true
+		for d in ADJACENT_DIRS:
+			var src: String = at.get(c + d, "")
+			var bonus: Dictionary = all.get(src, {}).get("adjacentBonus", {})
+			if bonus.get("targets", []).has(id):
+				totals[id] = totals.get(id, 0) + int(bonus["amount"])
+				sources[all[src].get("name", src)] = true
+	return {"totals": totals, "sources": sources.keys()}
+
+# Every yield in town by card data key (resources, "coin", "science"), bonuses included.
+func all_yields() -> Dictionary:
+	var total := {}
+	for src: Dictionary in yield_sources():
+		for k: String in src["amounts"]:
+			total[k] = total.get(k, 0) + int(src["amounts"][k])
+	return total
+
+# How placing building card_id at cell would change all_yields(): its own yield with the bonuses
+# it gets there (terrain and neighbors), plus the bonuses it gives its neighbors. Only nonzero changes, by card data key.
+func yield_delta(card_id: String, cell: Vector2i) -> Dictionary:
+	var before := all_yields()
+	tiles.append({"x": cell.x, "y": cell.y, "card_id": card_id})
+	var after := all_yields()
+	tiles.pop_back()
+	var delta := {}
+	for k: String in after:
+		var d: int = after[k] - before.get(k, 0)
+		if d != 0:
+			delta[k] = d
+	return delta
+
+# The building at cell's part in the town's yields, by card data key: "own" (its base yield),
+# "received" (all bonuses to it), "bonuses" ({source name: amounts} for each neighbor or
+# terrain giving one) and "given" (bonuses it gives its neighbors).
+func building_yields(cell: Vector2i) -> Dictionary:
+	var all := CardData.get_all()
+	var info := {"own": {}, "received": {}, "bonuses": {}, "given": {}}
+	for src: Dictionary in yield_sources():
+		var parts: Array = []
+		if src["target"] == cell:
+			if src["kind"] == "own":
+				parts = [info["own"]]
+			else:
+				var source_name: String = all.get(src["card_id"], {}).get("name", src["card_id"])
+				if not info["bonuses"].has(source_name):
+					info["bonuses"][source_name] = {}
+				parts = [info["received"], info["bonuses"][source_name]]
+		elif src["cell"] == cell and src["kind"] == "adjacent":
+			parts = [info["given"]]
+		for part: Dictionary in parts:
+			for k: String in src["amounts"]:
+				part[k] = part.get(k, 0) + int(src["amounts"][k])
+	return info
+
+# Per-resource sum of the yields of all buildings in town, bonuses included.
 func total_yield() -> Dictionary:
 	var total := _zero_resources()
 	for src: Dictionary in yield_sources():
@@ -136,8 +253,7 @@ func available_resources() -> Dictionary:
 	return avail
 
 # Resources in card_id's upkeep that would go negative if it were placed, empty if it can be.
-# A building counts at `cell` in town, with its own yield and the adjacency bonuses it gives or
-# gets there.
+# A building counts at `cell` in town, with its own yield and the bonuses it gives or gets there.
 func lacking_resources(card_id: String, cell := NO_TILE_CELL) -> Array[String]:
 	var data: Dictionary = CardData.get_all().get(card_id, {})
 	var after: Dictionary
@@ -157,8 +273,9 @@ func lacking_resources(card_id: String, cell := NO_TILE_CELL) -> Array[String]:
 
 # Where resource r (or currency "gold"/"science") comes from and goes: {"yield": rows,
 # "upkeep": rows}, each row {"card_id", "count", "amount"} for one card type, largest amount
-# first. Yields are buildings in town, adjacency bonuses credited to the bonus building (count is
-# how many of them give one); upkeep is buildings in town and units on the battlefield.
+# first. Yields are buildings in town, with adjacency bonuses credited to the bonus building
+# (count: how many give one) and terrain bonuses to the terrain, e.g. "Hill" (count: how many
+# buildings get one); upkeep is buildings in town and units on the battlefield.
 func resource_breakdown(r: String) -> Dictionary:
 	r = CURRENCY_KEYS.get(r, r)  # gold yields are "coin" in card data
 	var all := CardData.get_all()

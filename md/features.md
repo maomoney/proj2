@@ -104,3 +104,15 @@ feature:
 - increment w tween + float text, before sell animations
 - add tooltips similar to other resources
 - add consts for base gold yield (+10), base science yield (+10)
+
+feature:
+- add tooltip when placing buildings with yield, showing "+ (icon) $amount"
+- can select buildings in town
+- when selected, display building stats panel to left, similar to unit stats panel
+
+feature:
+- building yields increased by cell type:
+  - mines +1 yield on hill cells
+  - farms +1 yield on cells adjacent to water
+- adjust tooltip and building stats panel
+- add 
