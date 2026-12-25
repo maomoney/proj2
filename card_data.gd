@@ -365,8 +365,8 @@ const WORKERS: Dictionary = {
 	"worker": {
 		"name":        "Worker",
 		"description": "Increases Yield. Consumes Food",
-		"cost":        12,
-		"upkeep": 		{"food": 1},
+		"cost":        7,
+		"upkeep": 		{"food": 2},
 		"sprite": 		"assets/units/worker_template.png",
 		"spriteRes": 	"64,80",
 		"spriteFPS": 	"4",

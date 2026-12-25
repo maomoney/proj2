@@ -13,7 +13,7 @@ var battle_speed := 1.0
 # In-memory state passed between scenes (not saved to disk automatically)
 var hand_cards: Array[String] = []
 # Gold and science a new game starts with (see MainMenu).
-const STARTING_GOLD := 10
+const STARTING_GOLD := 8
 const STARTING_SCIENCE := 10
 var gold := STARTING_GOLD
 var science := STARTING_SCIENCE

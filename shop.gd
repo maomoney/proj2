@@ -114,7 +114,8 @@ func _spawn_cards(count: int = _shop_size()) -> void:
 	var all_ids := CardData.get_all().keys()
 
 	# Build the pool: shuffle all ids, pick count with constraints.
-	# Constraint 1: at least 1 building and 1 unit (each if any are eligible).
+	# Constraint 1: at least 1 building or worker (50/50, the other if none of one is
+	# eligible).
 	# Constraint 2: no duplicate techs.
 	# Constraint 3: skip techs already researched.
 	# Constraint 4: skip cards whose requires[] aren't all in techs_researched.
@@ -129,10 +130,15 @@ func _spawn_cards(count: int = _shop_size()) -> void:
 		eligible_ids.append(id)
 
 	var pool: Array[String] = []
-	for type in ["Building", "Unit"]:
+	var town_types := ["Building", "Worker"]
+	if randi() % 2 == 1:
+		town_types.reverse()
+	for type: String in town_types:  # the first type with an eligible card
 		var of_type := eligible_ids.filter(func(id: String) -> bool: return CardData.get_type(id) == type)
-		if not of_type.is_empty() and pool.size() < count:
-			pool.append(of_type[randi() % of_type.size()])
+		if not of_type.is_empty():
+			if pool.size() < count:
+				pool.append(of_type[randi() % of_type.size()])
+			break
 	var used_techs: Dictionary = {}
 	var attempts := 0
 	while pool.size() < count and attempts < count * 20:
@@ -143,7 +149,7 @@ func _spawn_cards(count: int = _shop_size()) -> void:
 		if CardData.get_type(id) == "Tech":
 			used_techs[id] = true
 		pool.append(id)
-	# Shuffle so the building and unit aren't always first.
+	# Shuffle so the guaranteed card isn't always first.
 	pool.shuffle()
 
 	for i in count:
