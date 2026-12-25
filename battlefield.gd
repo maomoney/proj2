@@ -27,6 +27,8 @@ const SUMMARY_ICON_SIZE := 16.0
 const SUMMARY_GOLD_COLOR := Color(0.949, 0.761, 0.051, 1)
 const SUMMARY_DIM_COLOR := Color(0.65, 0.65, 0.65)
 const COIN_TEX := preload("res://assets/icons/coin.png")
+const SUMMARY_COLUMN_GAP := 24  # px between the summary's two columns
+const SUMMARY_ROW_GAP := 0      # px between rows in a summary column
 
 var _hand: HandManager
 var _top_layer: CanvasLayer
@@ -73,6 +75,7 @@ func _ready() -> void:
 	_hand.spawn()
 	_panel = UnitPanel.new()
 	_panel.grid = _grid
+	_panel.below = $UI/GoldRow
 	_panel.hold_changed.connect(_on_hold_changed)
 	$UI.add_child(_panel)
 	$UI.move_child(_panel, $UI/SummaryBlocker.get_index())  # under the battle summary
@@ -177,6 +180,7 @@ func _units_in(rect: Rect2) -> Array[Unit]:
 	return out
 
 func _update_drag() -> void:
+	_hand.external_drag = not _dragged.is_empty()
 	if _battle != null:
 		return
 	if not _dragged.is_empty():
@@ -434,7 +438,17 @@ func _on_done_button_pressed() -> void:
 	_battle = Battle.new()
 	add_child(_battle)
 	_battle.finished.connect(_on_battle_finished)
+	_battle.looted.connect(_on_gold_looted.bind(-1))
+	_battle.loot_returned.connect(_on_gold_looted.bind(1))
 	_battle.start(_grid, _grid.units.values(), _grid.enemies.values())
+
+# Gold an enemy looted (sign -1) or gave back on dying (sign 1): taken from or returned to the
+# player's gold at once, with a float text over the unit.
+func _on_gold_looted(u: Unit, amount: int, sign_: int) -> void:
+	var row: Node = $UI/GoldRow
+	row.count_gold(GameState.gold, GameState.gold + sign_ * amount, SELL_COUNT_T)
+	GameState.gold += sign_ * amount
+	_grid.add_effect(DamageText.create_gold(u.damage_text_pos(), sign_ * amount))
 
 func _on_battle_finished(victory: bool, player_left: int, enemy_left: int) -> void:
 	$UI/SummaryBlocker.show()
@@ -443,8 +457,9 @@ func _on_battle_finished(victory: bool, player_left: int, enemy_left: int) -> vo
 	(get_node(box + "ResultLabel") as Label).text = "Victory" if victory else "Defeat"
 	(get_node(box + "UnitsLabel") as Label).text = "Units remaining: %d" % player_left
 	(get_node(box + "EnemiesLabel") as Label).text = "Enemy units remaining: %d" % enemy_left
+	(get_node(box + "EscapedLabel") as Label).text = "Enemies escaped: %d" % _battle.escaped
 	var sales := GameState.surplus_sales()
-	_fill_summary(sales)
+	_fill_summary(sales, _battle.gold_looted, _battle.gold_returned, _battle.gold_lost())
 	# The summary opens first, then the turn's gold and science yields come in and the surplus
 	# sells; Continue waits for all that so nothing is skipped.
 	var cont: Button = get_node(box + "ReturnButton")
@@ -488,32 +503,57 @@ func _sell_surplus(sales: Array) -> void:
 	if not sales.is_empty() and FloatText.FLOAT_TEXT_T > SELL_INTERVAL:
 		await get_tree().create_timer(FloatText.FLOAT_TEXT_T - SELL_INTERVAL).timeout
 
-# Summary modal sections: each resource sold with its gold, then the turn's total gold (building
-# yields plus sales) and science.
-func _fill_summary(sales: Array) -> void:
+# Summary modal sections, in two columns so the modal fits on screen even with every resource
+# sold. Left: each resource sold with its gold. Right: gold enemies looted and the loot killed
+# enemies returned (both already settled during combat), then the turn's total gold (building
+# yields plus sales, less what the enemies kept: lost) and science.
+func _fill_summary(sales: Array, looted: int, returned: int, lost: int) -> void:
 	var box: VBoxContainer = $UI/SummaryModal/MarginContainer/VBox/SellBox
 	for child in box.get_children():
+		box.remove_child(child)
 		child.queue_free()
+	var columns := HBoxContainer.new()
+	columns.add_theme_constant_override("separation", SUMMARY_COLUMN_GAP)
+	box.add_child(columns)
+	var left := _summary_column()
+	var right := _summary_column()
+	columns.add_child(left)
+	columns.add_child(right)
 	var row: Node = $UI/GoldRow
 	var sold := 0
 	if sales.is_empty():
-		box.add_child(_summary_label("No surplus to sell", SUMMARY_DIM_COLOR))
+		left.add_child(_summary_label("No surplus to sell", SUMMARY_DIM_COLOR))
 	else:
-		box.add_child(_summary_label("Surplus sold", SUMMARY_DIM_COLOR))
+		left.add_child(_summary_label("Surplus sold", SUMMARY_DIM_COLOR))
 		for sale: Dictionary in sales:
 			sold += sale["gold"]
-			box.add_child(_summary_row([_summary_icon(row.resource_icon(sale["resource"]).texture),
+			left.add_child(_summary_row([_summary_icon(row.resource_icon(sale["resource"]).texture),
 				_summary_label("x%d" % sale["quantity"], Color.WHITE)], sale["gold"]))
-	box.add_child(_summary_label("Total yield", SUMMARY_DIM_COLOR))
+	if looted > 0:
+		right.add_child(_summary_label("Enemy Looting", SUMMARY_DIM_COLOR))
+		right.add_child(_summary_row([_summary_label("Looted", Color.WHITE)], -looted))
+		right.add_child(_summary_row([_summary_label("Returned", Color.WHITE)], returned))
+	right.add_child(_summary_label("Total yield", SUMMARY_DIM_COLOR))
 	for currency: String in GameState.CURRENCY_KEYS:
 		var science := currency == "science"
-		box.add_child(_summary_row([_summary_label(currency.capitalize(), Color.WHITE)],
-			GameState.turn_yield(currency) + (0 if science else sold), row.resource_icon(currency).texture,
+		right.add_child(_summary_row([_summary_label(currency.capitalize(), Color.WHITE)],
+			GameState.turn_yield(currency) + (0 if science else sold - lost), row.resource_icon(currency).texture,
 			FloatText.SCIENCE_COLOR if science else SUMMARY_GOLD_COLOR))
-	# Right-align the amounts in a shared width so the coins line up.
+	_align_amounts(left)
+	_align_amounts(right)
+
+func _summary_column() -> VBoxContainer:
+	var col := VBoxContainer.new()
+	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	col.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	col.add_theme_constant_override("separation", SUMMARY_ROW_GAP)
+	return col
+
+# Right-aligns a column's amounts (each row's last label) in a shared width so the icons line up.
+func _align_amounts(col: VBoxContainer) -> void:
 	var amounts: Array[Label] = []
 	var width := 0.0
-	for hb in box.get_children():
+	for hb in col.get_children():
 		if hb is HBoxContainer:
 			var amount := hb.get_child(-1) as Label
 			amounts.append(amount)
@@ -531,7 +571,7 @@ func _summary_row(left: Array, amount: int, icon: Texture2D = COIN_TEX, color :=
 	var fill := Control.new()
 	fill.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hb.add_child(fill)
-	hb.add_child(_summary_label("-" if amount < 0 else "+", color))
+	hb.add_child(_summary_label("" if amount == 0 else ("-" if amount < 0 else "+"), color))
 	hb.add_child(_summary_icon(icon))
 	hb.add_child(_summary_label(str(absi(amount)), color))
 	return hb

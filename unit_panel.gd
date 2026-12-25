@@ -1,26 +1,16 @@
-extends Control
+extends StatsPanel
 class_name UnitPanel
 
-# Selected units, pinned to the left edge of the screen. For one unit: its name, idle
-# sprite, combat stats and the elevation of the cell it stands on. For several: how many,
-# and their names. Lives on a CanvasLayer, so it doesn't follow the battlefield's zoom or
-# pan. Hidden while `units` is empty. While `hold_editable`, a slider along the bottom sets
+# The selected units' stats panel (see StatsPanel). For one unit: its name, idle sprite,
+# combat stats and the elevation of the cell it stands on. For several: how many, and their
+# names. Hidden while `units` is empty. While `hold_editable`, a slider along the bottom sets
 # the units' hold position time (for all of them at once when several are selected).
 
 signal hold_changed  # the slider changed the units' hold_position_seconds
 
-const PANEL_SIZE := Vector2(100, 220)
-const MARGIN_LEFT := 10.0
-const BG_COLOR := Color("d2b48c")  # tan
-const BORDER_COLOR := Color.BLACK
-const TEXT_COLOR := Color.BLACK
-const FONT := preload("res://assets/desc_font.tres")
-const FONT_SIZE := 16
-const NAME_Y := 13.0            # baseline of the unit's name
 const SPRITE_TOP := 16.0        # top of the sprite frame (drawn 1:1, centered across)
 const STATS_Y := 100.0          # top of the first stat line
 const LIST_Y := 28.0            # baseline of the first name in the multi-unit list
-const LIST_X := 8.0
 const LINE_H := 12.0
 const ICON_SIZE := Vector2(8, 8)
 const ICON_X := 10.0
@@ -31,9 +21,9 @@ const ELEVATION_ICON_COLOR := Grid.CLIFF_COLOR
 # Hold position slider: hourglass, track, then the value ("3"), along the panel's bottom.
 const HOLD_MAX := 15.0
 const HOLD_STEP := 1.0
-const SLIDER_Y := 184.0          # top of the slider row (an icon-high line)
+const SLIDER_BOTTOM := 36.0      # px from the slider row's top (an icon-high line) to the panel's bottom
 const HOLD_LABEL := "Hold position"
-const HOLD_LABEL_Y := SLIDER_Y - 3.0  # baseline of the label over the slider
+const HOLD_LABEL_RISE := 3.0     # px from the label's baseline (over the slider) up from the row's top
 const SLIDER_TRACK_X := 22.0     # track's left end (0 s)
 const SLIDER_TRACK_W := 50.0     # track length (0 s to HOLD_MAX)
 const SLIDER_TRACK_COLOR := Color(0.0, 0.0, 0.0, 0.35)
@@ -53,7 +43,7 @@ var units: Array[Unit] = []:
 		units = value.duplicate()
 		visible = not units.is_empty()
 		_slider_held = false
-		_load_sprite()
+		_load_unit_sprite()
 		queue_redraw()
 # Shows the hold position slider (set by the battlefield: player units before combat).
 var hold_editable := false:
@@ -68,49 +58,24 @@ var unit: Unit:
 		return units[0] if units.size() == 1 else null
 
 var _sprite := Control.new()  # own node so enemies' palette swap applies to the sprite only
-var _tex: Texture2D = null
-var _frame_size := Vector2i.ZERO
-var _frames := 1
-var _frame := 0
-var _accum := 0.0
 var _slider_held := false  # dragging the slider's knob
 
 func _ready() -> void:
-	anchor_top = 0.5
-	anchor_bottom = 0.5
-	offset_left = MARGIN_LEFT
-	offset_right = MARGIN_LEFT + PANEL_SIZE.x
-	offset_top = -PANEL_SIZE.y / 2.0
-	offset_bottom = PANEL_SIZE.y / 2.0
+	super()
 	visible = not units.is_empty()
 	_sprite.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_sprite.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_sprite.draw.connect(_draw_sprite)
+	_sprite.draw.connect(func() -> void: _draw_sprite(_sprite, SPRITE_TOP))  # first (idle) row, facing right
 	add_child(_sprite)
 
-# Whether the mouse is over the panel while it's shown.
-func has_mouse() -> bool:
-	return visible and get_global_rect().has_point(get_viewport().get_mouse_position())
-
-func _load_sprite() -> void:
-	_tex = null
-	_frames = 1
-	_frame = 0
-	_accum = 0.0
+# The only selected unit's idle animation, palette-swapped for enemies; none for several.
+func _load_unit_sprite() -> void:
+	_clear_sprite()
 	_sprite.material = null
 	if unit == null:
 		return
 	_sprite.material = ENEMIES.palette_material() if unit.enemy else null
-	var data: Dictionary = CardData.UNITS.get(unit.card_id, {})
-	var path: String = data.get("sprite", "")
-	if path.is_empty():
-		return
-	_tex = load(path if path.begins_with("res://") else "res://" + path)
-	if _tex == null:
-		return
-	_frame_size = CardData.sprite_res(data)
-	@warning_ignore("integer_division")  # whole frames only
-	_frames = maxi(1, _tex.get_width() / _frame_size.x)
+	_load_sprite(CardData.UNITS.get(unit.card_id, {}), Unit.SPRITE_FPS)
 
 # Redrawn every frame while shown: hp and elevation change during combat.
 func _process(delta: float) -> void:
@@ -123,17 +88,12 @@ func _process(delta: float) -> void:
 				valid.append(u)
 		units = valid
 		return
-	_accum += delta
-	var advance := int(_accum * Unit.SPRITE_FPS)
-	if advance > 0:
-		_accum -= float(advance) / Unit.SPRITE_FPS
-		_frame = (_frame + advance) % _frames
+	_advance_sprite(delta)
 	queue_redraw()
 	_sprite.queue_redraw()
 
 func _draw() -> void:
-	draw_rect(Rect2(Vector2.ZERO, size), BG_COLOR)
-	draw_rect(Rect2(Vector2(0.5, 0.5), size - Vector2.ONE), BORDER_COLOR, false, 1.0)
+	_draw_frame()
 	if hold_editable:
 		_draw_slider()
 	if units.size() > 1:
@@ -142,8 +102,7 @@ func _draw() -> void:
 	if unit == null or not is_instance_valid(unit):
 		return
 	var data: Dictionary = CardData.UNITS.get(unit.card_id, {})
-	var name_str := str(data.get("name", unit.card_id)).to_upper()
-	draw_string(FONT, Vector2(0.0, NAME_Y), name_str, HORIZONTAL_ALIGNMENT_CENTER, size.x, FONT_SIZE, TEXT_COLOR)
+	_draw_title(str(data.get("name", unit.card_id)))
 	var lines := [
 		[STAT_ICONS["hp"], _hp_str(unit)],
 		[STAT_ICONS["atk"], str(unit.atk)],
@@ -162,8 +121,8 @@ func _draw() -> void:
 
 # "N units selected", then each one's name and hp; "+N more" if they don't all fit.
 func _draw_list() -> void:
-	draw_string(FONT, Vector2(0.0, NAME_Y), "%d units selected" % units.size(), HORIZONTAL_ALIGNMENT_CENTER, size.x, FONT_SIZE, TEXT_COLOR)
-	var bottom := (HOLD_LABEL_Y - LINE_H) if hold_editable else (size.y - 6.0)
+	_draw_title("%d units selected" % units.size())
+	var bottom := (_slider_y() - HOLD_LABEL_RISE - LINE_H) if hold_editable else (size.y - 6.0)
 	var fit := int((bottom - LIST_Y) / LINE_H) + 1  # lines whose baseline is above `bottom`
 	var shown := units.size() if units.size() <= fit else fit - 1
 	var y := LIST_Y
@@ -172,7 +131,7 @@ func _draw_list() -> void:
 		if is_instance_valid(u):
 			var data: Dictionary = CardData.UNITS.get(u.card_id, {})
 			_line(str(data.get("name", u.card_id)), y)
-			var left := _draw_icon_value(STAT_ICONS["hp"], _hp_str(u), size.x - LIST_X, y)
+			var left := _draw_icon_value(STAT_ICONS["hp"], _hp_str(u), size.x - TEXT_X, y)
 			if u.hold_left > 0.0:
 				_draw_icon_value(HOURGLASS, _hold_str(u), left - LIST_ITEM_GAP, y)
 		y += LINE_H
@@ -197,16 +156,16 @@ static func _hp_str(u: Unit) -> String:
 	return "%d/%d" % [ceili(maxf(u.hp, 0.0)), roundi(u.max_hp)]
 
 func _line(s: String, baseline: float) -> void:
-	draw_string(FONT, Vector2(LIST_X, baseline), s, HORIZONTAL_ALIGNMENT_LEFT, size.x - LIST_X, FONT_SIZE, TEXT_COLOR)
+	draw_string(FONT, Vector2(TEXT_X, baseline), s, HORIZONTAL_ALIGNMENT_LEFT, size.x - TEXT_X, FONT_SIZE, TEXT_COLOR)
 
 func _value(s: String, line_top: float) -> void:
 	draw_string(FONT, Vector2(VALUE_X, line_top + ICON_SIZE.y), s, HORIZONTAL_ALIGNMENT_LEFT, -1, FONT_SIZE, TEXT_COLOR)
 
 # "Hold position" over the hourglass, track filled up to the value, knob, and the value. Several units with different
-# times: the knob sits at the first one's and the value reads "mix".
+# times: the knob sits at the first one's and the value reads "-".
 func _draw_slider() -> void:
-	draw_string(FONT, Vector2(ICON_X, HOLD_LABEL_Y), HOLD_LABEL, HORIZONTAL_ALIGNMENT_LEFT, -1, FONT_SIZE, TEXT_COLOR)
-	var y := SLIDER_Y
+	var y := _slider_y()
+	draw_string(FONT, Vector2(ICON_X, y - HOLD_LABEL_RISE), HOLD_LABEL, HORIZONTAL_ALIGNMENT_LEFT, -1, FONT_SIZE, TEXT_COLOR)
 	draw_texture_rect(HOURGLASS, Rect2(Vector2(ICON_X, y), ICON_SIZE), false)
 	var v := _hold_value()
 	var mid := y + ICON_SIZE.y / 2.0
@@ -217,8 +176,12 @@ func _draw_slider() -> void:
 	draw_rect(knob, SLIDER_KNOB_COLOR)
 	draw_rect(knob.grow(-0.5), BORDER_COLOR, false, 1.0)
 	var same := units.all(func(u: Unit) -> bool: return is_instance_valid(u) and u.hold_position_seconds == v)
-	var label := str(roundi(v)) if same else "mix"
-	draw_string(FONT, Vector2(0.0, y + ICON_SIZE.y), label, HORIZONTAL_ALIGNMENT_RIGHT, size.x - LIST_X, FONT_SIZE, TEXT_COLOR)
+	var label := str(roundi(v)) if same else "-"
+	draw_string(FONT, Vector2(0.0, y + ICON_SIZE.y), label, HORIZONTAL_ALIGNMENT_RIGHT, size.x - TEXT_X, FONT_SIZE, TEXT_COLOR)
+
+# Top of the slider row: SLIDER_BOTTOM up from the panel's bottom.
+func _slider_y() -> float:
+	return size.y - SLIDER_BOTTOM
 
 # The slider's value: the first unit's hold time.
 func _hold_value() -> float:
@@ -228,7 +191,7 @@ func _hold_value() -> float:
 
 # The slider's row, padded, in panel coordinates: pressing in it grabs the knob.
 func _slider_rect() -> Rect2:
-	var r := Rect2(SLIDER_TRACK_X, SLIDER_Y, SLIDER_TRACK_W, ICON_SIZE.y)
+	var r := Rect2(SLIDER_TRACK_X, _slider_y(), SLIDER_TRACK_W, ICON_SIZE.y)
 	return r.grow(SLIDER_GRAB_PAD)
 
 func _gui_input(event: InputEvent) -> void:
@@ -268,11 +231,3 @@ func _draw_elevation_icon(pos: Vector2) -> void:
 	draw_colored_polygon(PackedVector2Array([
 		pos + Vector2(0.0, s.y), pos + Vector2(s.x / 2.0, 1.0), pos + Vector2(s.x, s.y),
 	]), ELEVATION_ICON_COLOR)
-
-# First (idle) row, animated, facing right.
-func _draw_sprite() -> void:
-	if _tex == null:
-		return
-	var src := Rect2(_frame * _frame_size.x, 0, _frame_size.x, _frame_size.y)
-	var pos := Vector2(roundf((size.x - _frame_size.x) / 2.0), SPRITE_TOP)
-	_sprite.draw_texture_rect_region(_tex, Rect2(pos, Vector2(_frame_size)), src)

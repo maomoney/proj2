@@ -256,10 +256,12 @@ func _draw() -> void:
 		var sprite_x := 7 # 30.0 if _yield_empty else 50.0
 		var sprite_y := 7.0
 		var src_x := float(_sprite_frame * _sprite_frame_size.x)
-		if type_str == "Unit":
+		if type_str == "Unit" or type_str == "Worker":  # 64x80 character sprites
 			sprite_draw_size = Vector2(64.0, 80.0)
 			sprite_x = 12
 			sprite_y = 10
+			if type_str == "Worker":
+				sprite_x = 4  # the figure (x 24-46 of the frame) centered in the 78-wide card
 		# Only the preview plays the spriteRow animation; other cards show frame (0, 0).
 		var src_y := float(_sprite_row * _sprite_frame_size.y) if is_preview else 0.0
 		var src_rect := Rect2(src_x, src_y, float(_sprite_frame_size.x), float(_sprite_frame_size.y))

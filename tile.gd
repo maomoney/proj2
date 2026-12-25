@@ -2,6 +2,12 @@ extends Node2D
 class_name Tile
 
 const SPRITE_FPS := 8.0
+# Worker slots (see CardData.worker_slots): a row of worker icons centered on the building,
+# empty ones tinted black at half opacity.
+const WORKER_ICON := preload("res://assets/icons/worker.png")
+const WORKER_ICON_SCALE := 1.0  # tile px per icon px
+const WORKER_ICON_GAP := 2.0    # tile px between icons
+const WORKER_EMPTY_COLOR := Color(0.0, 0.0, 0.0, 0.5)  # black at half opacity
 
 var tile_size := 64.0
 var cell := Vector2i.ZERO
@@ -14,6 +20,15 @@ var card_id: String = "":
 	set(value):
 		card_id = value
 		_load_sprite()
+		queue_redraw()
+# Workers placed in the building, drawn as its worker slots while show_workers (the town map).
+var workers := 0:
+	set(value):
+		workers = value
+		queue_redraw()
+var show_workers := false:
+	set(value):
+		show_workers = value
 		queue_redraw()
 
 var _tex: Texture2D = null
@@ -61,3 +76,22 @@ func _draw() -> void:
 		return
 	var src := Rect2(_frame * _frame_size.x, 0, _frame_size.x, _frame_size.y)
 	draw_texture_rect_region(_tex, Rect2(Vector2(0.0, -lift), Vector2(tile_size, tile_size)), src)
+	if show_workers:
+		draw_worker_slots(self, Rect2(Vector2(0.0, -lift), Vector2(tile_size, tile_size)), card_id, workers)
+
+# Where slot i of building card_id's worker slots goes on a building drawn in rect (64 px
+# square, as on the map): a row centered on it.
+static func worker_slot_rect(rect: Rect2, card_id: String, i: int) -> Rect2:
+	var n := CardData.worker_slots(card_id)
+	var icon := Vector2(WORKER_ICON.get_size()) * WORKER_ICON_SCALE
+	var row_w := n * icon.x + (n - 1) * WORKER_ICON_GAP
+	var x := rect.position.x + roundf((rect.size.x - row_w) / 2.0) + i * (icon.x + WORKER_ICON_GAP)
+	var y := rect.position.y + roundf((rect.size.y - icon.y) / 2.0)
+	return Rect2(Vector2(x, y), icon)
+
+# Building card_id's worker slots on a building drawn in rect: an icon per worker, then the
+# empty slots tinted black at half opacity. Nothing for a building that takes no workers.
+static func draw_worker_slots(canvas: CanvasItem, rect: Rect2, card_id: String, n: int) -> void:
+	for i in CardData.worker_slots(card_id):
+		var color := Color.WHITE if i < n else WORKER_EMPTY_COLOR
+		canvas.draw_texture_rect(WORKER_ICON, worker_slot_rect(rect, card_id, i), false, color)

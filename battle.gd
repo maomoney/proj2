@@ -19,8 +19,19 @@ class_name Battle
 #
 # Units with a "projectile" (e.g. bowmen) shoot it at the end of each attack cycle; the
 # damage lands when it does.
+#
+# Enemies loot: one arriving on a cell of a building not yet looted this battle, and not
+# guarded (a player unit on it or on a cell next to it, diagonals included), takes
+# LOOT_FRACTION of the building's shop cost in gold (looted), and carries it (Unit.loot) until
+# it's killed, which gives it back (loot_returned). Once FLEE_THRESHOLD or less of the enemies
+# that started are left, the rest flee: they stop fighting and head for the battlefield's edge
+# (BattleGrid.is_escape_cell), escaping with what they carry. An enemy left standing idle (no
+# target or way forward) for IDLE_FLEE_THRESHOLD seconds flees too. The battle ends when either
+# side has no units left on the field.
 
 signal finished(victory: bool, player_left: int, enemy_left: int)
+signal looted(unit: Unit, amount: int)         # an enemy took amount gold from a building
+signal loot_returned(unit: Unit, amount: int)  # a killed enemy gave back the gold it carried
 
 const SPEED_PX := 60.0          # px/s per point of the unit's "speed" stat
 # A unit keeps its current target unless another is closer by more than this many cells,
@@ -37,6 +48,14 @@ const FOREST_SPEED := 0.75
 # Damage multiplier for a hit on a unit in a forest cell.
 const FOREST_DAMAGE := 0.75
 const DIRS: Array[Vector2i] = [Vector2i.RIGHT, Vector2i.LEFT, Vector2i.DOWN, Vector2i.UP]
+# Share of a building's shop cost an enemy loots from it, rounded down.
+const LOOT_FRACTION := 0.25
+# Enemies flee once this share (or less) of those that started the battle are left.
+const FLEE_THRESHOLD := 0.25
+# Seconds an enemy may stand idle (not walking, attacking or holding position) before it flees.
+const IDLE_FLEE_THRESHOLD := 30.0
+# Seconds an escaping enemy takes to fade from the field.
+const ESCAPE_FADE_T := 0.4
 
 class Fighter:
 	var unit: Unit
@@ -45,6 +64,8 @@ class Fighter:
 	var cell := Vector2i.ZERO  # the one cell it occupies: where it stands, or the one it's entering
 	var moving := false        # walking into `cell` from the neighbor it left
 	var from_cell := Vector2i.ZERO  # while moving: the neighbor it left
+	var fleeing := false       # an enemy heading for the edge to escape (see FLEE_THRESHOLD)
+	var idle_time := 0.0       # seconds an enemy has stood idle in a row (see IDLE_FLEE_THRESHOLD)
 
 	func center() -> Vector2:
 		return unit.center()
@@ -53,6 +74,12 @@ var _fighters: Array[Fighter] = []  # living units only
 var _occupant := {}  # Vector2i -> Fighter: the unit occupying each cell (see Fighter.cell)
 var _grid: BattleGrid = null
 var _done := false
+var _initial_enemies := 0
+var escaped := 0         # enemies that fled off the field
+var _escaped_loot := 0   # gold they took with them
+var gold_looted := 0     # all gold enemies looted this battle
+var gold_returned := 0   # what killed enemies gave back
+var _escape_cells: Array[Vector2i] = []  # the field's edge, where fleeing enemies leave it
 
 func start(grid: BattleGrid, players: Array, enemies: Array) -> void:
 	_grid = grid
@@ -60,7 +87,21 @@ func start(grid: BattleGrid, players: Array, enemies: Array) -> void:
 		_add(u, false)
 	for u in enemies:
 		_add(u, true)
+	_initial_enemies = enemies.size()
+	for x in BattleGrid.GRID_COLS:
+		for y in BattleGrid.GRID_ROWS:
+			if grid.is_escape_cell(Vector2i(x, y)):
+				_escape_cells.append(Vector2i(x, y))
 	_check_end()
+
+# Gold the enemies looted and kept: what escaped with them, plus what the ones still on the
+# field carry (all of it once the battle is over).
+func gold_lost() -> int:
+	var total := _escaped_loot
+	for f in _fighters:
+		if f.enemy:
+			total += f.unit.loot
+	return total
 
 # Surviving units of one side.
 func survivors(enemy: bool) -> Array[Unit]:
@@ -102,6 +143,7 @@ func _process(delta: float) -> void:
 	for f in _fighters.duplicate():
 		if f.unit.alive:
 			_step(f, delta)
+	_check_idle(delta)
 
 # Walks f for this frame's time. A unit on its way to a cell always finishes that step; on
 # arriving it decides again (and may set off for the next cell in the same frame). The
@@ -128,13 +170,111 @@ func _step(f: Fighter, delta: float) -> void:
 			time -= seg / v
 			if not leaving:
 				f.moving = false
+				if f.enemy:
+					_loot(f)
 			continue
 		if not _decide(f):
 			return
 
+# An enemy arriving on a building's cell loots it, if no one has this battle and no player unit
+# guards it (see _guarded): LOOT_FRACTION of its shop cost (no more than the player has),
+# carried until the enemy dies or escapes. A guarded building stays unlooted for later.
+func _loot(f: Fighter) -> void:
+	var card_id := _grid.building_at(f.cell)
+	if card_id.is_empty() or _grid.is_looted(f.cell) or _guarded(f.cell):
+		return
+	_grid.set_looted(f.cell)
+	var cost := int(CardData.get_all().get(card_id, {}).get("cost", 0))
+	var amount := mini(floori(cost * LOOT_FRACTION), GameState.gold)
+	if amount > 0:
+		f.unit.loot += amount
+		gold_looted += amount
+		looted.emit(f.unit, amount)
+
+# Times how long each enemy has stood idle; one idle for IDLE_FLEE_THRESHOLD seconds flees.
+func _check_idle(delta: float) -> void:
+	for f in _fighters:
+		if not f.enemy or f.fleeing:
+			continue
+		if f.moving or f.unit.anim != Unit.Anim.IDLE or f.unit.hold_left > 0.0:
+			f.idle_time = 0.0
+			continue
+		f.idle_time += delta
+		if f.idle_time >= IDLE_FLEE_THRESHOLD:
+			f.fleeing = true
+			f.target = null
+
+# Whether a player unit occupies a cell of the building on battle cell c (its map cell's
+# SUBDIV x SUBDIV cells) or one next to them, diagonals included.
+func _guarded(c: Vector2i) -> bool:
+	var area := Rect2i(BattleGrid.map_cell_of(c) * BattleGrid.SUBDIV, Vector2i.ONE * BattleGrid.SUBDIV).grow(1)
+	for o in _fighters:
+		if not o.enemy and area.has_point(o.cell):
+			return true
+	return false
+
+# Starts the retreat once FLEE_THRESHOLD or less of the enemies that started are left.
+func _check_flee() -> void:
+	var left := survivors(true).size()
+	if left == 0 or float(left) > FLEE_THRESHOLD * _initial_enemies:
+		return
+	for f in _fighters:
+		if f.enemy and not f.fleeing:
+			f.fleeing = true
+			f.target = null
+			f.unit.hold_left = 0.0
+
+# A fleeing enemy on its cell: escape if it's on the edge, else set off along the quickest way
+# to it (true), or wait for one to open up.
+func _flee(f: Fighter) -> bool:
+	if f.cell in _escape_cells:
+		_escape(f)
+		return false
+	var blocked := {}
+	var goals := {}
+	for o in _fighters:
+		if o != f and not o.moving:
+			blocked[o.cell] = true
+	for c in _escape_cells:
+		if _occupant.get(c, f) == f:
+			goals[c] = true
+	var path := _route(f.cell, goals, blocked, _dir_vec(f.unit.dir))
+	var next := path[1] if path.size() >= 2 else BattleGrid.NO_CELL
+	if next == BattleGrid.NO_CELL or _occupant.has(next) or f.unit.speed <= 0:
+		f.unit.play(Unit.Anim.IDLE, f.unit.dir)
+		return false
+	_set_off(f, next)
+	return true
+
+# Leaves the battle off the field's edge, keeping its loot; fades out.
+func _escape(f: Fighter) -> void:
+	escaped += 1
+	_escaped_loot += f.unit.loot
+	_fighters.erase(f)
+	_occupant.erase(f.cell)
+	f.unit.play(Unit.Anim.IDLE, f.unit.dir)
+	f.unit.alive = false  # out of the fight (hides its bars)
+	var u := f.unit
+	var tw := u.create_tween()
+	tw.tween_property(u, "modulate:a", 0.0, ESCAPE_FADE_T)
+	tw.tween_callback(func() -> void: u.visible = false)
+	_check_end()
+
+# Starts f walking into the neighboring cell next.
+func _set_off(f: Fighter, next: Vector2i) -> void:
+	var dir := _dir_of(next - f.cell)
+	_occupant.erase(f.cell)
+	f.from_cell = f.cell
+	f.cell = next
+	f.moving = true
+	_occupant[next] = f
+	f.unit.play(Unit.Anim.MOVE, dir)
+
 # For a unit standing on its cell: attack, wait, or set off for the next cell. True if it
 # set off.
 func _decide(f: Fighter) -> bool:
+	if f.fleeing:
+		return _flee(f)
 	if f.unit.hold_left > 0.0:
 		f.target = _target_in_range(f)
 		if f.target == null:
@@ -154,13 +294,7 @@ func _decide(f: Fighter) -> bool:
 	if next == BattleGrid.NO_CELL or _occupant.has(next) or f.unit.speed <= 0:
 		f.unit.play(Unit.Anim.IDLE, f.unit.dir)
 		return false
-	var dir := _dir_of(next - f.cell)
-	_occupant.erase(f.cell)
-	f.from_cell = f.cell
-	f.cell = next
-	f.moving = true
-	_occupant[next] = f
-	f.unit.play(Unit.Anim.MOVE, dir)
+	_set_off(f, next)
 	return true
 
 # Walking distance: 4-directional steps.
@@ -355,6 +489,13 @@ func _kill(f: Fighter) -> void:
 	f.unit.play(Unit.Anim.DEATH, f.unit.dir)
 	_fighters.erase(f)
 	_occupant.erase(f.cell)
+	if f.unit.loot > 0:
+		var amount := f.unit.loot
+		f.unit.loot = 0
+		gold_returned += amount
+		loot_returned.emit(f.unit, amount)
+	if f.enemy:
+		_check_flee()
 	_check_end()
 
 func _check_end() -> void:

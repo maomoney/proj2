@@ -40,6 +40,15 @@ var card_filter: Callable = show_all
 var drop_handler: Callable = Callable()
 # Card ids still waiting to be dealt by deal(); not yet in hand_cards.
 var _deal_queue: Array[String] = []
+# Set while something that isn't a hand card is dragged (e.g. a unit or worker on its way back
+# to the hand): hand cards don't hover or show their preview meanwhile.
+var external_drag := false:
+	set(value):
+		external_drag = value
+		if value and hand_card_hovered != null:
+			var hc := hand_card_hovered
+			hand_card_hovered = null
+			unhover(hc)
 # While dragging a hand card above the top of the hand, fade out everything but its main sprite (used by town).
 var strip_card_above_hand := false
 var _deal_tween: Tween = null
@@ -247,6 +256,11 @@ func flash_reject(card: Node2D) -> void:
 	for ch in ["r", "g", "b"]:
 		tw.tween_property(card, "modulate:" + ch, 1.0, REJECT_FLASH_T)
 
+# Tweens a card back to its place in the hand, at its normal size.
+func return_to_slot(card: Node2D) -> void:
+	var tw := _tween_to_slot(card, HAND_TWEEN_T)
+	tw.tween_property(card, "scale", Vector2(HAND_BASE_SCALE, HAND_BASE_SCALE), HAND_TWEEN_T)
+
 func _tween_to_slot(card: Node2D, t: float) -> Tween:
 	var tw := _parent.create_tween().set_parallel(true)
 	tw.tween_property(card, "position", slot_position(card), t)
@@ -347,14 +361,13 @@ func _connect_hover(card: Node2D, base_z: int) -> void:
 			return
 		card.set_chrome_visible(true)
 		var drop_y: float = card.global_position.y + card_h / 2.0
-		if drop_y <= _parent.get_viewport_rect().size.y / 3.0:
+		if drop_y <= _parent.get_viewport_rect().size.y / 3.0 and sell_requested.has_connections():
 			sell_requested.emit(card)
 		else:
-			var tw := _tween_to_slot(card, HAND_TWEEN_T)
-			tw.tween_property(card, "scale", Vector2(HAND_BASE_SCALE, HAND_BASE_SCALE), HAND_TWEEN_T)
+			return_to_slot(card)
 	)
 	card.mouse_entered.connect(func() -> void:
-		if hand_card_hovered == card or not hand_nodes.has(card):
+		if hand_card_hovered == card or not hand_nodes.has(card) or external_drag:
 			return
 		if _hand_card_dragging != null and _hand_card_dragging != card:
 			return

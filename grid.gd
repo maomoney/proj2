@@ -286,11 +286,13 @@ func has_water(c: Vector2i) -> bool:
 func can_build(c: Vector2i) -> bool:
 	return is_explored(c) and not has_tile(c) and not has_water(c) and not has_tree(c)
 
-func place_tile(c: Vector2i, card_id: String) -> void:
+func place_tile(c: Vector2i, card_id: String, workers := 0) -> void:
 	var tile := Tile.new()
 	tile.tile_size = CELL_SIZE
 	tile.cell = c
 	tile.card_id = card_id
+	tile.workers = workers
+	tile.show_workers = true
 	tile.position = _cell_pos(c)
 	tile.lift = lift_of(c)
 	_object_layer.add_child(tile)
@@ -299,13 +301,25 @@ func place_tile(c: Vector2i, card_id: String) -> void:
 
 func load_tiles(data: Array) -> void:
 	for t in data:
-		place_tile(Vector2i(t["x"], t["y"]), t["card_id"])
+		place_tile(Vector2i(t["x"], t["y"]), t["card_id"], int(t.get("workers", 0)))
 
 func tiles_to_state() -> Array:
 	var out: Array = []
 	for c in tiles:
-		out.append({"x": c.x, "y": c.y, "card_id": tiles[c].card_id})
+		out.append({"x": c.x, "y": c.y, "card_id": tiles[c].card_id, "workers": tiles[c].workers})
 	return out
+
+# Workers in the building on cell c (0 if none, or no building).
+func workers_at(c: Vector2i) -> int:
+	return tiles[c].workers if tiles.has(c) else 0
+
+# Whether the building on cell c has room for another worker.
+func has_worker_slot(c: Vector2i) -> bool:
+	return tiles.has(c) and tiles[c].workers < CardData.worker_slots(tiles[c].card_id)
+
+func set_workers(c: Vector2i, n: int) -> void:
+	if tiles.has(c):
+		tiles[c].workers = n
 
 func elevation_at(c: Vector2i) -> int:
 	return elevation[c.y * GRID_COLS + c.x]
@@ -797,10 +811,11 @@ func _draw_cliff_fog(ci: CanvasItem, c: Vector2i, max_cliff := INF) -> void:
 		ci.draw_rect(Rect2(surface.position.x, surface.end.y, CELL_SIZE, minf(lift_of(c), max_cliff)), _fog)
 
 # Fog over a cell's ground and cliff face (cut to its top `max_cliff` px), if it isn't
-# explored yet.
+# explored yet. Trimmed like the ground (see ridge_trimmed), so the lower ground showing past
+# a far cliff edge isn't fogged.
 func _draw_fog(ci: CanvasItem, c: Vector2i, max_cliff := INF) -> void:
 	if not explored.has(c):
-		var rect := _surface_rect(c)
+		var rect := ridge_trimmed(_surface_rect(c), elevation_at(c), _level_or_flat(c + Vector2i.UP))
 		rect.size.y += minf(lift_of(c), max_cliff)
 		ci.draw_rect(rect, _fog)
 
@@ -884,6 +899,50 @@ static func ridge_trimmed(rect: Rect2, level: int, up: int) -> Rect2:
 static func draw_texture_part(ci: CanvasItem, tex: Texture2D, rect: Rect2, part: Rect2) -> void:
 	var k := tex.get_size() / rect.size
 	ci.draw_texture_rect_region(tex, part, Rect2((part.position - rect.position) * k, part.size * k))
+
+# Cell c drawn on its own onto ci in `rect` (e.g. in a stats panel), as the map draws it: its
+# ground (trimmed under a far cliff edge); shores along sides that border dry ground (water); cliff edges where the ground
+# drops to a neighbor (strips inside the top, left and right sides, the cliff face below the
+# bottom); a grass edge on every other side, unless it's water; then `tree` over it (null for
+# none). Returns how far the cliff face or bottom grass edge reaches below rect (0 if neither).
+func draw_cell_alone(ci: CanvasItem, c: Vector2i, rect: Rect2, tree: Texture2D = null) -> float:
+	var level := elevation_at(c)
+	# Short of a far cliff edge, as on the map (see ridge_trimmed).
+	draw_texture_part(ci, ground_texture(c, water), rect, ridge_trimmed(rect, level, _level_or_flat(c + Vector2i.UP)))
+	var wet := has_water(c)
+	draw_shores(ci, Transform2D.IDENTITY, c, rect, water)
+	var edged := {}  # sides with a cliff edge, cliff face or shore
+	for d: Vector2i in EDGE_DIRS:
+		var n := c + d
+		if level > _level_or_flat(n) or (wet and in_bounds(n) and not has_water(n)):
+			edged[d] = true
+	# Cliff edge strips, in the same frames as _draw_ridges.
+	if level > _level_or_flat(c + Vector2i.UP):
+		_draw_ridge(ci, Transform2D(Vector2(0, 1), Vector2(1, 0), rect.position), _ridge_for(c, 0), Color.WHITE)
+	if level > _level_or_flat(c + Vector2i.LEFT):
+		_draw_ridge(ci, Transform2D(Vector2(1, 0), Vector2(0, 1), rect.position), _ridge_for(c, 1), Color.WHITE, RIDGE_SIDE_OUTSET)
+	if level > _level_or_flat(c + Vector2i.RIGHT):
+		_draw_ridge(ci, Transform2D(Vector2(-1, 0), Vector2(0, 1), Vector2(rect.end.x, rect.position.y)), _ridge_for(c, 2), Color.WHITE, RIDGE_SIDE_OUTSET)
+	# Grass edges, as _draw_edge (outside the cell).
+	var half := CELL_SIZE / 2.0
+	var strip := Rect2(half, -half, GRASS_EDGE_TEX.get_width(), CELL_SIZE)
+	for d: Vector2i in EDGE_DIRS:
+		if not edged.has(d) and not wet:
+			ci.draw_set_transform(rect.get_center(), EDGE_DIRS[d][0], EDGE_DIRS[d][1])
+			ci.draw_texture_rect(GRASS_EDGE_TEX, strip, false)
+	ci.draw_set_transform_matrix(Transform2D.IDENTITY)
+	var below_h := 0.0
+	if not edged.has(Vector2i.DOWN) and not wet:
+		below_h = GRASS_EDGE_TEX.get_width()  # the bottom grass edge hangs below rect
+	# Cliff face: down to the ground below, with its foot.
+	var below := _level_or_flat(c + Vector2i.DOWN)
+	if level > below:
+		var drop := (level - below) * ELEVATION_STEP
+		draw_cliff_face(ci, rect, level, drop, _level_or_flat(c + Vector2i.LEFT) < level, _level_or_flat(c + Vector2i.RIGHT) < level)
+		below_h = drop + CLIFF_FACE_TEX.get_height() - ELEVATION_STEP
+	if tree != null:
+		ci.draw_texture_rect(tree, rect, false)
+	return below_h
 
 # One edge strip in its own frame (outer side on x = -outset, inner side toward +x, running
 # CELL_SIZE down y), at 1:1 across and stretched along.

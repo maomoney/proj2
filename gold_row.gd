@@ -167,7 +167,8 @@ func _fill_tooltip(r: String, breakdown: Dictionary, avail: int, total: int) -> 
 # Gold or science: what's gained per turn, from the base yield and buildings, less upkeep.
 func _fill_currency_tooltip(r: String, breakdown: Dictionary) -> void:
 	_clear_tooltip()
-	_tooltip_row(r.capitalize(), TOOLTIP_TITLE_COLOR, "%+d per turn" % GameState.turn_yield(r), TOOLTIP_TITLE_COLOR)
+	var per_turn := GameState.turn_yield(r)
+	_tooltip_row(r.capitalize(), TOOLTIP_TITLE_COLOR, ("%+d" if per_turn != 0 else "%d") % per_turn + " per turn", TOOLTIP_TITLE_COLOR)
 	_tooltip_sections(breakdown, GameState.base_yield(r))
 
 func _clear_tooltip() -> void:

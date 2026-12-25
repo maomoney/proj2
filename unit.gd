@@ -45,6 +45,11 @@ const HOLD_OUTLINE_SIZE := 4
 const HOLD_OUTLINE_COLOR := Color.BLACK
 const HOLD_TEXT_COLOR := Color.WHITE
 const HOLD_BAR_H := 1.0
+# Gold an enemy carries from looting (see loot): a coin and the amount over the health bar
+# (over the hourglass too, while holding), at a fixed on-screen size like the hourglass.
+const LOOT_ICON := preload("res://assets/icons/coin8.png")
+const LOOT_TEXT_COLOR := Color(0.949, 0.761, 0.051)
+const LOOT_GAP := 1.0  # grid px between the marker's bottom and what's under it
 const HOLD_BAR_COLOR := Color.WHITE
 # Hit flash: the sprite turns white, then fades back over FLASH_T seconds.
 const FLASH_T := 0.2
@@ -120,6 +125,11 @@ var alive := true:
 	set(value):
 		alive = value
 		_refresh_health_bar()
+# Gold looted in combat and carried (enemies; see Battle), shown over the unit while above 0.
+var loot := 0:
+	set(value):
+		loot = value
+		_refresh_health_bar()
 
 var anim := Anim.IDLE
 var dir := Dir.RIGHT
@@ -137,6 +147,8 @@ var _accum := 0.0
 var _health_bar: Node2D = null
 # Child of the health bar node: the hourglass and seconds, counter-scaled against the zoom.
 var _hold_marker: Node2D = null
+# Child of the health bar node: the carried loot, counter-scaled against the zoom.
+var _loot_marker: Node2D = null
 # Child that redraws the sprite as a white silhouette over it, shown only while flashing.
 # Its own material, so enemies' palette swap underneath is untouched.
 var _flash: Node2D = null
@@ -151,6 +163,9 @@ func _ready() -> void:
 	_hold_marker = Node2D.new()
 	_hold_marker.draw.connect(_draw_hold_marker)
 	_health_bar.add_child(_hold_marker)
+	_loot_marker = Node2D.new()
+	_loot_marker.draw.connect(_draw_loot_marker)
+	_health_bar.add_child(_loot_marker)
 	_flash = Node2D.new()
 	_flash.material = _get_flash_material()
 	_flash.visible = false
@@ -162,22 +177,41 @@ func _ready() -> void:
 func _refresh_health_bar() -> void:
 	if _health_bar == null:
 		return
-	_health_bar.visible = alive and (show_health or hold_left > 0.0)
+	_health_bar.visible = alive and (show_health or hold_left > 0.0 or loot > 0)
 	_health_bar.queue_redraw()
 	_hold_marker.visible = hold_left > 0.0
+	# Bottom center: just above the bars in combat; before combat, where they will be.
+	var bar_top := roundf(cell_size / 2.0 - HEALTH_BAR_RISE - HEALTH_BAR_SIZE.y / 2.0) - 1.0
+	var y := bar_top - HOURGLASS_GAP if show_health else bar_top + HEALTH_BAR_SIZE.y + 2.0
 	if _hold_marker.visible:
-		# Bottom center: just above the bars in combat; before combat, where they will be.
-		var bar_top := roundf(cell_size / 2.0 - HEALTH_BAR_RISE - HEALTH_BAR_SIZE.y / 2.0) - 1.0
-		var y := bar_top - HOURGLASS_GAP if show_health else bar_top + HEALTH_BAR_SIZE.y + 2.0
 		_hold_marker.position = Vector2(cell_size / 2.0, y)
-		_update_hold_marker_scale()
 		_hold_marker.queue_redraw()
+	_loot_marker.visible = loot > 0
+	if _loot_marker.visible:
+		# Over the hourglass, if any: its height is screen px, so convert to grid px.
+		var above := HOURGLASS.get_size().y * _hold_marker.scale.y + LOOT_GAP if _hold_marker.visible else 0.0
+		_loot_marker.position = Vector2(cell_size / 2.0, y - above - (0.0 if _hold_marker.visible else LOOT_GAP))
+		_loot_marker.queue_redraw()
+	_update_hold_marker_scale()
 
-# Undo the grid's zoom so the marker is drawn 1:1 on screen.
+# Undo the grid's zoom so the markers (hourglass, loot) are drawn 1:1 on screen.
 func _update_hold_marker_scale() -> void:
 	var s := _health_bar.get_global_transform().get_scale()
 	if s.x != 0.0 and s.y != 0.0:
 		_hold_marker.scale = Vector2.ONE / s
+		_loot_marker.scale = Vector2.ONE / s
+
+# Coin, then the gold carried, centered on the marker's origin (the shared bottom of the icon
+# and the text's baseline), like the hold marker.
+func _draw_loot_marker() -> void:
+	var text := str(loot)
+	var icon := Vector2(LOOT_ICON.get_size())
+	var text_w := HOLD_FONT.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, HOLD_FONT_SIZE).x
+	var x := -roundf((icon.x + HOLD_TEXT_GAP + text_w) / 2.0)
+	_loot_marker.draw_texture(LOOT_ICON, Vector2(x, -icon.y))
+	var text_pos := Vector2(x + icon.x + HOLD_TEXT_GAP, 0.0)
+	_loot_marker.draw_string_outline(HOLD_FONT, text_pos, text, HORIZONTAL_ALIGNMENT_LEFT, -1, HOLD_FONT_SIZE, HOLD_OUTLINE_SIZE, HOLD_OUTLINE_COLOR)
+	_loot_marker.draw_string(HOLD_FONT, text_pos, text, HORIZONTAL_ALIGNMENT_LEFT, -1, HOLD_FONT_SIZE, LOOT_TEXT_COLOR)
 
 # Hourglass, then the whole seconds left (rounded up), centered on the marker's origin, which
 # is the shared bottom of the icon and the text's baseline.
@@ -331,7 +365,7 @@ func _cycle_len() -> int:
 	return _frames if _frames > 1 else FALLBACK_CYCLE_FRAMES
 
 func _process(delta: float) -> void:
-	if _hold_marker.visible:
+	if _hold_marker.visible or _loot_marker.visible:
 		_update_hold_marker_scale()  # follows zoom changes
 	var fps: float = ANIM_FPS[anim] * (move_anim_scale if anim == Anim.MOVE else 1.0)
 	_accum += delta

@@ -15,8 +15,15 @@ const RISE := 12.0     # grid px risen over DURATION
 const FADE_START := 0.5  # fraction of DURATION after which it fades out
 const JITTER := 3.0    # max random sideways offset (grid px), so stacked hits don't overlap exactly
 
+# Gold looted or returned in combat (create_gold): "- (coin) 4" / "+ (coin) 4".
+const GOLD_ICON := preload("res://assets/icons/coin8.png")
+const GOLD_COLOR := Color(0.949, 0.761, 0.051)
+const ICON_GAP := 1.0  # screen px on each side of the coin
+
 var _text := ""
 var _color := Color.WHITE
+var _sign := ""  # with an icon (create_gold): drawn before it, _text after it
+var _icon: Texture2D = null
 var _t := 0.0
 
 # pos: grid-local point the text is centered above. modifier: total minus the base damage,
@@ -31,6 +38,17 @@ static func create(pos: Vector2, total: float, modifier: float, color: Color) ->
 		d._text += " (+%s)" % _fmt(m)
 	elif m < 0.0:
 		d._text += " (-%s)" % _fmt(-m)
+	return d
+
+# Gold taken (amount < 0) or given back (amount > 0), e.g. by looting enemies: "- (coin) 4".
+# pos: grid-local point the text is centered above.
+static func create_gold(pos: Vector2, amount: int) -> DamageText:
+	var d := DamageText.new()
+	d._color = GOLD_COLOR
+	d.position = pos
+	d._sign = "-" if amount < 0 else "+"
+	d._icon = GOLD_ICON
+	d._text = str(absi(amount))
 	return d
 
 # Whole numbers without a decimal point, others to one decimal.
@@ -61,6 +79,18 @@ func _update_scale() -> void:
 
 func _draw() -> void:
 	var w := FONT.get_string_size(_text, HORIZONTAL_ALIGNMENT_LEFT, -1, FONT_SIZE).x
-	var pos := Vector2(-roundf(w / 2.0), 0.0)
-	draw_string_outline(FONT, pos, _text, HORIZONTAL_ALIGNMENT_LEFT, -1, FONT_SIZE, OUTLINE_SIZE, OUTLINE_COLOR)
-	draw_string(FONT, pos, _text, HORIZONTAL_ALIGNMENT_LEFT, -1, FONT_SIZE, _color)
+	if _icon == null:
+		_draw_text(Vector2(-roundf(w / 2.0), 0.0), _text)
+		return
+	# Sign, coin, amount: the coin's bottom on the baseline.
+	var sign_w := FONT.get_string_size(_sign, HORIZONTAL_ALIGNMENT_LEFT, -1, FONT_SIZE).x
+	var icon := Vector2(_icon.get_size())
+	var x := -roundf((sign_w + ICON_GAP + icon.x + ICON_GAP + w) / 2.0)
+	_draw_text(Vector2(x, 0.0), _sign)
+	x += sign_w + ICON_GAP
+	draw_texture(_icon, Vector2(x, -icon.y))
+	_draw_text(Vector2(x + icon.x + ICON_GAP, 0.0), _text)
+
+func _draw_text(pos: Vector2, s: String) -> void:
+	draw_string_outline(FONT, pos, s, HORIZONTAL_ALIGNMENT_LEFT, -1, FONT_SIZE, OUTLINE_SIZE, OUTLINE_COLOR)
+	draw_string(FONT, pos, s, HORIZONTAL_ALIGNMENT_LEFT, -1, FONT_SIZE, _color)

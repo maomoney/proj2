@@ -115,4 +115,32 @@ feature:
   - mines +1 yield on hill cells
   - farms +1 yield on cells adjacent to water
 - adjust tooltip and building stats panel
-- add 
+- can select empty cells: display yield bonuses in stats panel
+
+feature:
+- enemies loot during combat
+- on enemy entering an unlooted tile:
+  - subtract gold = 20% building shop value, rounded down
+  - flag building as looted - display visibly
+  - add float text - (icon) $amount using desc font, assets/icons/coin8.png
+  - add (icon) $total_looted_amount above each unit sprite
+- when enemy <= 20% units left, remaining units attempt to flee
+  - set flee_threshold const
+- killed enemies return looted gold
+- add to battle summary: total enemies escaped + total gold lost to looting - subtract from total gold yield
+
+feature:
+- can place workers in buildings 
+  - by drag + drop
+  - by clicking a + button in building stats panel
+- can remove workers from buildings
+  - by drag + drop 
+  - by clicking a - button in building stats panel
+- max 3 workers per building (if yieldPerWorker defined)
+- visibly indicate workers in building:
+  - draw icons on top of building sprites on grid
+  - use assets/icons/worker.png
+  - indicate empty worker slots by tinting icon 100% black
+- implement yieldPerWorker
+ - adjusted visible in building stats panel
+ - effects that adjust yield also adjust yieldPerWorker

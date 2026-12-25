@@ -36,6 +36,8 @@ const ELEVATION_STEP := Grid.ELEVATION_STEP
 const SORT_NUDGE := 0.01
 # A building's opacity while a unit stands (or walks, or is dragged) on its map cell.
 const BUILDING_UNDER_UNIT_ALPHA := 0.5
+# A building enemies have looted this battle (see set_looted) is drawn darkened with this.
+const LOOTED_TINT := Color(0.45, 0.38, 0.35)
 const DIRS4: Array[Vector2i] = [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]
 const ENEMIES := preload("res://enemies.gd")
 const ZOOM_MIN := 1.0 / 3.0
@@ -55,6 +57,7 @@ var _elevation: Array[int] = []
 var _water: Dictionary = {}  # map cell -> true
 var _trees: Dictionary = {}  # map cell -> Node2D: its tree (in _unit_layer)
 var _buildings: Dictionary = {}  # map cell -> Tile (in _unit_layer)
+var _looted: Dictionary = {}  # map cell -> true for each building looted this battle
 var _player_land: Dictionary = {}  # map cell -> true: explored
 var _enemy_land: Dictionary = {}  # map cell -> true: explorable
 var _unit_layer := Node2D.new()
@@ -297,12 +300,36 @@ func _process(_delta: float) -> void:
 		if u != null and u.alive and u.visible:
 			occupied[map_cell_of(_cell_under(u.center()))] = true
 	for m in _buildings:
-		_buildings[m].modulate.a = BUILDING_UNDER_UNIT_ALPHA if occupied.has(m) else 1.0
+		var tint := LOOTED_TINT if _looted.has(m) else Color.WHITE
+		_buildings[m].modulate = Color(tint, BUILDING_UNDER_UNIT_ALPHA if occupied.has(m) else 1.0)
 
 func _redraw_ground() -> void:
 	queue_redraw()
 	for lip in _lips:
 		lip.queue_redraw()
+
+# The card id of the building on battle cell c's map cell, or "" if none.
+func building_at(c: Vector2i) -> String:
+	var tile: Tile = _buildings.get(map_cell_of(c)) if in_bounds(c) else null
+	return tile.card_id if tile != null else ""
+
+# Whether the building on battle cell c's map cell has been looted this battle.
+func is_looted(c: Vector2i) -> bool:
+	return in_bounds(c) and _looted.has(map_cell_of(c))
+
+# Marks the building on battle cell c's map cell looted: it's drawn darkened (LOOTED_TINT).
+func set_looted(c: Vector2i) -> void:
+	_looted[map_cell_of(c)] = true
+
+# A passable cell on the battlefield's outer edge (next to ground that isn't drawn, or the map
+# border): fleeing enemies escape through these.
+func is_escape_cell(c: Vector2i) -> bool:
+	if not is_passable(c):
+		return false
+	for d in DIRS4:
+		if not is_drawn(c + d):
+			return true
+	return false
 
 # Whether a cell is on the battlefield (its map cell is explored or explorable).
 func is_drawn(c: Vector2i) -> bool:

@@ -82,6 +82,12 @@ text = "Enemy units remaining: 0"
 horizontal_alignment = 1
 theme_override_fonts/font = ExtResource("3")
 
+[node name="EscapedLabel" type="Label" parent="UI/SummaryModal/MarginContainer/VBox"]
+layout_mode = 2
+text = "Enemies escaped: 0"
+horizontal_alignment = 1
+theme_override_fonts/font = ExtResource("3")
+
 [node name="SellBox" type="VBoxContainer" parent="UI/SummaryModal/MarginContainer/VBox"]
 layout_mode = 2
 

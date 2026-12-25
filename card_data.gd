@@ -94,7 +94,7 @@ const BUILDINGS: Dictionary = {
 		"cost":        	5,
 		"upkeep": 		{},
 		"yield": 			{"food": 2},
-		"yieldPerWorker":	{"food": 3},
+		"yieldPerWorker":	{"food": 2},
 		"terrainBonus":		{"water": WATER_FARM_YIELD_BONUS},  # see GameState.TERRAIN_NAMES
 		"sprite": 			"assets/buildings/farm4.png",
 		"spriteFPS": 		"4",
@@ -369,8 +369,19 @@ const WORKERS: Dictionary = {
 		"description": "Increases Yield. Consumes Food",
 		"cost":        5,
 		"upkeep": 		{"food": 1},
+		"sprite": 		"assets/units/worker_template.png",
+		"spriteRes": 	"64,80",
+		"spriteFPS": 	"4",
 	},
 }
+# Workers a building can hold, if it has a "yieldPerWorker" (others hold none).
+const MAX_WORKERS := 3
+const WORKER_ID := "worker"  # the worker card placed in buildings
+
+# How many workers building card_id can hold: MAX_WORKERS if it has a yieldPerWorker, else 0.
+static func worker_slots(card_id: String) -> int:
+	return MAX_WORKERS if not BUILDINGS.get(card_id, {}).get("yieldPerWorker", {}).is_empty() else 0
+
 static func get_all() -> Dictionary:
 	var all := {}
 	all.merge(UNITS)
