@@ -985,6 +985,7 @@ static func draw_shores(ci: CanvasItem, xf: Transform2D, c: Vector2i, rect: Rect
 
 # The shore frame showing now (see WATER_EDGE_TEX), going by the clock.
 static func water_edge_frame() -> int:
+	@warning_ignore("integer_division")  # whole frames only
 	var frames: int = WATER_EDGE_TEX.get_width() / WATER_EDGE_WIDTH
 	return int(Time.get_ticks_msec() / 1000.0 * WATER_EDGE_FPS) % frames
 

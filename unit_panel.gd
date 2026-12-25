@@ -109,6 +109,7 @@ func _load_sprite() -> void:
 	if _tex == null:
 		return
 	_frame_size = CardData.sprite_res(data)
+	@warning_ignore("integer_division")  # whole frames only
 	_frames = maxi(1, _tex.get_width() / _frame_size.x)
 
 # Redrawn every frame while shown: hp and elevation change during combat.

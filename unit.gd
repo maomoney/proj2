@@ -277,6 +277,7 @@ func _load_data() -> void:
 		return
 	_tex = tex
 	_frame_size = CardData.sprite_res(data)
+	@warning_ignore("integer_division")  # whole frames only
 	_frames = maxi(1, tex.get_width() / _frame_size.x)
 	# Random start (frame and time into it) so units of the same type don't idle in lockstep.
 	_frame = randi() % _cycle_len()

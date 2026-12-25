@@ -171,8 +171,8 @@ func _max_lift_rows() -> int:
 	return ceili(float(MAX_ELEVATION * ELEVATION_STEP) / CELL_SIZE)
 
 # The map cell (Grid cell) a battle cell is part of. c must be in bounds.
-@warning_ignore("integer_division")
 static func map_cell_of(c: Vector2i) -> Vector2i:
+	@warning_ignore("integer_division")
 	return c / SUBDIV
 
 static func _map_in_bounds(m: Vector2i) -> bool:

@@ -443,6 +443,7 @@ func _load_sprite() -> void:
 		return
 	_sprite_tex = tex
 	_sprite_frame_size = CardData.sprite_res(data)
+	@warning_ignore("integer_division")  # whole frames only
 	_sprite_frames = maxi(1, tex.get_width() / _sprite_frame_size.x)
 	_sprite_row = CardData.sprite_row(data)
 	_sprite_fps = float(data.get("spriteFPS", SPRITE_FPS))

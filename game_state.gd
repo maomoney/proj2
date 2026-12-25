@@ -196,11 +196,11 @@ static func _zero_resources() -> Dictionary:
 		d[r] = 0
 	return d
 
-# Adds sign * amounts into into, for the tracked RESOURCES only.
-static func _add_resources(into: Dictionary, amounts: Dictionary, sign: int) -> void:
+# Adds factor * amounts into into (factor -1 subtracts), for the tracked RESOURCES only.
+static func _add_resources(into: Dictionary, amounts: Dictionary, factor: int) -> void:
 	for r: String in amounts:
 		if into.has(r):
-			into[r] += sign * int(amounts[r])
+			into[r] += factor * int(amounts[r])
 
 func save_game(p_cards: Array, p_hand_cards: Array[String], p_gold: int, p_science: int = 0, p_scene: String = "shop") -> void:
 	var data := {

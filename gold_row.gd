@@ -148,11 +148,11 @@ func _update_tooltip(avail: Dictionary, total: Dictionary) -> void:
 		else:
 			_fill_tooltip(r, breakdown, avail[r], total[r])
 	# Keep it on screen near the cursor.
-	var size := _tooltip.get_combined_minimum_size()
+	var tip_size := _tooltip.get_combined_minimum_size()
 	var view := get_viewport_rect().size
 	var pos := get_global_mouse_position() + TOOLTIP_OFFSET
-	_tooltip.position = Vector2(minf(pos.x, view.x - size.x), minf(pos.y, view.y - size.y))
-	_tooltip.size = size
+	_tooltip.position = Vector2(minf(pos.x, view.x - tip_size.x), minf(pos.y, view.y - tip_size.y))
+	_tooltip.size = tip_size
 
 func _fill_tooltip(r: String, breakdown: Dictionary, avail: int, total: int) -> void:
 	_clear_tooltip()
