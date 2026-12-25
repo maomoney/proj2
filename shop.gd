@@ -39,6 +39,10 @@ var _science_tween: Tween
 var refresh_cost := REFRESH_COST_INITIAL
 # Free refreshes left this turn (from Temples); used before paid ones, and don't raise the cost.
 var free_refreshes := 0
+# Refresh button contents: "Refresh", then a coin and the cost (or "Refresh (N free)" alone).
+var _refresh_label: Label
+var _refresh_coin: TextureRect
+var _refresh_cost: Label
 var _top_layer: CanvasLayer
 var _sell_drop_zone: ColorRect
 
@@ -62,6 +66,7 @@ func _ready() -> void:
 	_hand.sell_requested.connect(_sell_hand_card)
 	_hand.card_drag_started.connect(func() -> void: $UI/TitleRow/RefreshButton.disabled = true)
 	_hand.card_drag_ended.connect(func() -> void: $UI/TitleRow/RefreshButton.disabled = false)
+	_build_refresh_button()
 
 	# Load from GameState (set by town or save/load)
 	free_refreshes    = GameState.free_refreshes()
@@ -298,11 +303,55 @@ func _sell_hand_card(card: Node2D) -> void:
 	_update_gold_label()
 
 func _update_gold_label() -> void:
-	if free_refreshes > 0:
-		$UI/TitleRow/RefreshButton.text = "Refresh (%d free)" % free_refreshes
-	else:
-		$UI/TitleRow/RefreshButton.text = "Refresh (%dg)" % refresh_cost
+	var free := free_refreshes > 0
+	_refresh_label.text = "Refresh (%d free)" % free_refreshes if free else "Refresh"
+	_refresh_cost.text = str(refresh_cost)
+	_refresh_coin.visible = not free
+	_refresh_cost.visible = not free
 	_update_cost_label_colors()
+
+# Replaces the button's text with a row of label, coin icon and cost label, and keeps the
+# button sized to fit that row.
+func _build_refresh_button() -> void:
+	var button: Button = $UI/TitleRow/RefreshButton
+	button.text = ""
+	var style := button.get_theme_stylebox("normal")
+	var row := HBoxContainer.new()
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", 3)
+	row.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	row.offset_left = style.get_margin(SIDE_LEFT)
+	row.offset_top = style.get_margin(SIDE_TOP)
+	row.offset_right = -style.get_margin(SIDE_RIGHT)
+	row.offset_bottom = -style.get_margin(SIDE_BOTTOM)
+	button.add_child(row)
+	_refresh_label = _refresh_button_label(button)
+	row.add_child(_refresh_label)
+	_refresh_coin = TextureRect.new()
+	_refresh_coin.texture = COIN_TEXTURE
+	_refresh_coin.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_refresh_coin.stretch_mode = TextureRect.STRETCH_KEEP_CENTERED
+	row.add_child(_refresh_coin)
+	_refresh_cost = _refresh_button_label(button)
+	_refresh_cost.add_theme_color_override("font_color", COST_LABEL_COLOR)
+	row.add_child(_refresh_cost)
+	var fit := func() -> void:
+		button.custom_minimum_size = row.get_combined_minimum_size() + style.get_minimum_size()
+	row.minimum_size_changed.connect(fit)
+	fit.call()
+	# Dim the contents with the button while it's disabled (during card drags).
+	var dim := func() -> void:
+		row.modulate = button.get_theme_color("font_disabled_color") if button.disabled else Color.WHITE
+	button.draw.connect(dim)
+
+func _refresh_button_label(button: Button) -> Label:
+	var label := Label.new()
+	label.add_theme_font_override("font", button.get_theme_font("font"))
+	label.add_theme_font_size_override("font_size", button.get_theme_font_size("font_size"))
+	label.add_theme_color_override("font_color", button.get_theme_color("font_color"))
+	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	return label
 
 # Cost labels turn red when the card's currency (gold, or science for techs) can't cover it.
 func _update_cost_label_colors() -> void:

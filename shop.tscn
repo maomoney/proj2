@@ -39,7 +39,7 @@ label_settings = SubResource("LabelSettings_shop")
 
 [node name="RefreshButton" type="Button" parent="UI/TitleRow"]
 layout_mode = 2
-text = "Refresh (2g)"
+text = "Refresh"
 theme_override_fonts/font = ExtResource("3")
 label_settings = SubResource("LabelSettings_shop")
 
