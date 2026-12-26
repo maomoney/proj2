@@ -315,7 +315,6 @@ func _draw() -> void:
 			sy += stat_icon_size.y 
 	elif type_str == "Building":
 		var icon_size := Vector2(16.0, 16.0)
-		var gap := 2.0
 		var by := 100.0
 		var bx := 47.0
 		var yld: Dictionary = data.get("yield", {})
@@ -401,7 +400,7 @@ func _draw() -> void:
 		var start_x := (card_size.x - total_w) / 2.0
 		var coin_y := -(coin_size.y + 3.0)
 		var coin_center_y := coin_y + coin_size.y * 0.5
-		var font_size := 16.0
+		var font_size := 16
 		# _text(Vector2(start_x - 20.0, coin_center_y + 5.0), "Sell", 14, GOLD_COLOR)
 		_tex(COIN_TEXTURE, Vector2(start_x, coin_y), coin_size)
 		_text(Vector2(start_x + coin_size.x + 3.0, coin_center_y + 5.0), num_str, font_size, GOLD_COLOR)
