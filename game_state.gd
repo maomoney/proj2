@@ -17,6 +17,20 @@ const STARTING_GOLD := 8
 const STARTING_SCIENCE := 10
 var gold := STARTING_GOLD
 var science := STARTING_SCIENCE
+# HP a new game starts with (see MainMenu). Losing a combat costs one per enemy left standing,
+# at most MAX_HP_LOSS (see hp_loss).
+const STARTING_HP := 21
+const MAX_HP_LOSS := 7
+var hp := STARTING_HP
+# Launch progress: buildings' "launchProgress" (Launch Sites) add to it after each combat;
+# reaching LAUNCH_GOAL wins the game (see Battlefield).
+const LAUNCH_GOAL := 21
+var launch_progress := 0
+# Whether the run ended by launching (for the game over screen); set when it ends.
+var run_won := false
+# Tallies for the game over screen, counted as each combat's summary is closed.
+const NEW_RUN_STATS := {"wins": 0, "losses": 0, "draws": 0, "enemies_defeated": 0}
+var run_stats: Dictionary = NEW_RUN_STATS.duplicate()
 # Card ids in the hand a new game starts with (see MainMenu).
 const STARTING_HAND: Array[String] = ["clubman", "clubman", "clubman", "farm"]
 # Current turn; advances each time the player returns to the shop from the battlefield.
@@ -440,8 +454,12 @@ static func _add_resources(into: Dictionary, amounts: Dictionary, factor: int) -
 		if into.has(r):
 			into[r] += factor * int(amounts[r])
 
-func save_game(p_cards: Array, p_hand_cards: Array[String], p_gold: int, p_science: int = 0, p_scene: String = "shop") -> void:
+# p_hp, p_launch: the HP and launch progress to save, or -1 for the current ones.
+func save_game(p_cards: Array, p_hand_cards: Array[String], p_gold: int, p_science: int = 0, p_scene: String = "shop", p_hp := -1, p_launch := -1) -> void:
 	var data := {
+		"hp":               hp if p_hp < 0 else p_hp,
+		"run_stats":        run_stats,
+		"launch_progress":  launch_progress if p_launch < 0 else p_launch,
 		"gold":             p_gold,
 		"science":          p_science,
 		"hand_cards":       p_hand_cards,
@@ -478,6 +496,12 @@ func load_game() -> Dictionary:
 		tiles.append({"x": int(t["x"]), "y": int(t["y"]), "card_id": str(t["card_id"]),
 				"workers": int(t.get("workers", 0))})
 	turn = int(raw.get("turn", 1))
+	hp = int(raw.get("hp", STARTING_HP))
+	launch_progress = int(raw.get("launch_progress", 0))
+	run_stats = NEW_RUN_STATS.duplicate()
+	var saved_stats: Dictionary = raw.get("run_stats", {})
+	for k: String in run_stats:
+		run_stats[k] = int(saved_stats.get(k, 0))
 	battle_enemies = []
 	for u in raw.get("battle_enemies", []):
 		battle_enemies.append({"x": int(u["x"]), "y": int(u["y"]), "card_id": str(u["card_id"])})
@@ -538,8 +562,21 @@ func finish_chops() -> Array[Vector2i]:
 	gold += CHOP_GOLD * done.size()
 	return done
 
+# HP lost to a combat: none for a win or draw, else one per enemy left, at most MAX_HP_LOSS.
+static func hp_loss(victory: bool, enemy_left: int) -> int:
+	return 0 if victory else mini(enemy_left, MAX_HP_LOSS)
+
 func has_save() -> bool:
 	return FileAccess.file_exists(SAVE_PATH)
+
+# Launch progress gained each turn: the "launchProgress" of every building (Launch Sites).
+func launch_yield() -> int:
+	return building_bonus("launchProgress")
+
+# Removes the save file (the run is over).
+func delete_save() -> void:
+	if has_save():
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(SAVE_PATH))
 
 # Swaps the current scene synchronously. change_scene_to_file removes the old scene
 # immediately but adds the new one deferred, which renders an empty frame when called

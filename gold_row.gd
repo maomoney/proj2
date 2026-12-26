@@ -27,13 +27,19 @@ const TOOLTIP_UPKEEP_COLOR  := Color(0.95, 0.4, 0.4)
 const TOOLTIP_GOLD_COLOR    := Color(0.949, 0.761, 0.051, 1)
 const COIN_TEX := preload("res://assets/icons/coin.png")
 
+var launch_bar: LaunchBar  # down the right side of the screen, on its own layer
 var _tooltip: PanelContainer
 var _tooltip_grid: GridContainer
 var _tooltip_shown := []  # [resource, breakdown, available, total] the tooltip was built for
 
 func _ready() -> void:
 	_build_tooltip()
+	var launch_layer := CanvasLayer.new()
+	add_child(launch_layer)
+	launch_bar = LaunchBar.new()
+	launch_layer.add_child(launch_bar)
 	# Scenes that track their own totals (e.g. shop) overwrite these in their _ready.
+	$HpLabel.text      = str(GameState.hp)
 	$GoldLabel.text    = str(GameState.gold)
 	$ScienceLabel.text = str(GameState.science)
 	for child in get_children():
@@ -82,6 +88,10 @@ func count_down_resource(r: String, duration: float) -> Tween:
 # Counts the gold label from one value to another over duration seconds.
 func count_gold(from: int, to: int, duration: float) -> Tween:
 	return _count_label($GoldLabel, from, to, duration)
+
+# Counts the HP label from one value to another over duration seconds.
+func count_hp(from: int, to: int, duration: float) -> Tween:
+	return _count_label($HpLabel, from, to, duration)
 
 # Counts the science label from one value to another over duration seconds.
 func count_science(from: int, to: int, duration: float) -> Tween:

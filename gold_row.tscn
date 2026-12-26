@@ -12,6 +12,7 @@
 [ext_resource type="Texture2D" path="res://assets/icons/coal.png" id="10"]
 [ext_resource type="Script" path="res://gold_row.gd" id="11"]
 [ext_resource type="PackedScene" path="res://menu_overlay.tscn" id="12"]
+[ext_resource type="Texture2D" path="res://assets/icons/hp16.png" id="13"]
 
 [sub_resource type="LabelSettings" id="LabelSettings_gold"]
 font = ExtResource("2")
@@ -27,6 +28,27 @@ offset_top = 10.0
 offset_right = 240.0
 offset_bottom = 36.0
 alignment = 1
+
+[node name="HpIcon" type="TextureRect" parent="."]
+layout_mode = 2
+texture = ExtResource("13")
+expand_mode = 1
+stretch_mode = 4
+
+[node name="HpGap" type="Control" parent="."]
+custom_minimum_size = Vector2(3, 0)
+layout_mode = 2
+
+[node name="HpLabel" type="Label" parent="."]
+layout_mode = 2
+theme_override_colors/font_outline_color = Color(0, 0, 0, 1)
+theme_override_constants/outline_size = 8
+theme_override_colors/font_color = Color(0.95, 0.35, 0.35, 1)
+theme_override_fonts/font = ExtResource("2")
+text = "0"
+
+[node name="SpacerHp" type="Control" parent="."]
+layout_mode = 2
 
 [node name="CoinIcon" type="TextureRect" parent="."]
 layout_mode = 2

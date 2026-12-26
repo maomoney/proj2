@@ -27,6 +27,10 @@ const SUMMARY_ICON_SIZE := 16.0
 const SUMMARY_GOLD_COLOR := Color(0.949, 0.761, 0.051, 1)
 const SUMMARY_DIM_COLOR := Color(0.65, 0.65, 0.65)
 const COIN_TEX := preload("res://assets/icons/coin.png")
+const HP_TEX := preload("res://assets/icons/hp16.png")
+const ROCKET_TEX := preload("res://assets/icons/rocket.png")
+const LAUNCH_COLOR := LaunchBar.FILL_COLOR
+const HP_COLOR := Color(0.95, 0.35, 0.35, 1)
 const SUMMARY_COLUMN_GAP := 24  # px between the summary's two columns
 const SUMMARY_ROW_GAP := 0      # px between rows in a summary column
 
@@ -49,6 +53,12 @@ var _battle: Battle = null
 # looting, loot returned, the turn's yields and sales have made of them since.
 var _gold_at_start := 0
 var _science_at_start := 0
+var _hp_at_start := 0
+var _enemies_at_start := 0
+var _launch_at_start := 0
+# The finished combat's tallies for GameState.run_stats, added once its summary is closed (so a
+# save during the summary, which goes back to the combat's start, doesn't count it twice).
+var _result_stats := {}
 # Shows the selection: one unit's stats, or several units' names.
 var _panel: UnitPanel = null
 # Units chosen by left click (one, any side) or selection box (player units), any phase.
@@ -461,7 +471,9 @@ func quick_save() -> void:
 	GameState.hand_cards.assign(_hand.hand_cards)
 	var gold := _gold_at_start if _battle != null else GameState.gold
 	var science := _science_at_start if _battle != null else GameState.science
-	GameState.save_game([], _hand.hand_cards, gold, science, "battlefield")
+	var hp := _hp_at_start if _battle != null else GameState.hp
+	var launch := _launch_at_start if _battle != null else GameState.launch_progress
+	GameState.save_game([], _hand.hand_cards, gold, science, "battlefield", hp, launch)
 
 # Done ends placement and starts combat.
 func _on_done_button_pressed() -> void:
@@ -470,6 +482,9 @@ func _on_done_button_pressed() -> void:
 	$UI/DoneButton.disabled = true
 	_gold_at_start = GameState.gold
 	_science_at_start = GameState.science
+	_hp_at_start = GameState.hp
+	_enemies_at_start = _grid.enemies.size()
+	_launch_at_start = GameState.launch_progress
 	GameState.hand_cards.assign(_hand.hand_cards)
 	# Slide the hand away: nothing can be placed during combat.
 	_hand.set_filter(func(_id: String) -> bool: return false)
@@ -495,11 +510,16 @@ func _on_battle_finished(victory: bool, player_left: int, enemy_left: int) -> vo
 	$UI/SummaryBlocker.show()
 	GameState.input_blocked = true
 	var box := "UI/SummaryModal/MarginContainer/VBox/"
-	var result := "Draw" if player_left == 0 and enemy_left == 0 else ("Victory" if victory else "Defeat")
+	var result := "Draw" if player_left == 0 and enemy_left == 0 else ("Battle Won" if victory else "Battle Lost")
 	(get_node(box + "ResultLabel") as Label).text = result
 	(get_node(box + "UnitsLabel") as Label).text = "Units remaining: %d" % player_left
 	(get_node(box + "EnemiesLabel") as Label).text = "Enemy units remaining: %d" % enemy_left
 	(get_node(box + "EscapedLabel") as Label).text = "Enemies escaped: %d" % _battle.escaped
+	var outcome := "draws" if result == "Draw" else ("wins" if victory else "losses")
+	_result_stats = {outcome: 1,
+		"enemies_defeated": maxi(_enemies_at_start - enemy_left - _battle.escaped, 0)}
+	var hp_lost := GameState.hp_loss(victory, enemy_left)
+	_show_hp_loss(box, hp_lost)
 	var sales := GameState.surplus_sales()
 	_fill_summary(sales, _battle.gold_looted, _battle.gold_returned, _battle.gold_lost())
 	# The summary opens first, then the turn's gold and science yields come in and the surplus
@@ -507,9 +527,53 @@ func _on_battle_finished(victory: bool, player_left: int, enemy_left: int) -> vo
 	var cont: Button = get_node(box + "ReturnButton")
 	cont.disabled = true
 	$UI/SummaryModal.show()
+	await _lose_hp(hp_lost)
 	await _collect_turn_yields()
+	await _add_launch_progress()
 	await _sell_surplus(sales)
 	cont.disabled = false
+
+# "Lost (heart) 3" in red under the result, for a defeat; hidden otherwise.
+func _show_hp_loss(box: String, amount: int) -> void:
+	var row := get_node_or_null(box + "HpLossRow") as HBoxContainer
+	if row == null:
+		row = HBoxContainer.new()
+		row.name = "HpLossRow"
+		row.alignment = BoxContainer.ALIGNMENT_CENTER
+		var vbox := get_node(box)
+		vbox.add_child(row)
+		vbox.move_child(row, get_node(box + "ResultLabel").get_index() + 1)
+	for child in row.get_children():
+		row.remove_child(child)
+		child.queue_free()
+	row.visible = amount > 0
+	row.add_child(_summary_label("Lost", HP_COLOR))
+	row.add_child(_summary_icon(HP_TEX))
+	row.add_child(_summary_label(str(amount), HP_COLOR))
+
+# Takes the HP a defeat costs, counting down on the gold row with a float text.
+func _lose_hp(amount: int) -> void:
+	if amount <= 0:
+		return
+	var row: Node = $UI/GoldRow
+	var label: Label = row.resource_label("hp")
+	var pos := label.get_global_rect().get_center() + Vector2(0, SELL_TEXT_DROP)
+	FloatText.spawn_parts(_top_layer, pos, [["-", HP_COLOR], HP_TEX, [str(amount), HP_COLOR]])
+	row.count_hp(GameState.hp, GameState.hp - amount, SELL_COUNT_T)
+	GameState.hp -= amount
+	await get_tree().create_timer(SELL_INTERVAL).timeout
+
+# Adds this turn's launch progress, counting up on the launch bar with a float text by it.
+func _add_launch_progress() -> void:
+	var amount := GameState.launch_yield()
+	if amount <= 0:
+		return
+	var bar: LaunchBar = $UI/GoldRow.launch_bar
+	var pos := bar.rocket_screen_center() + Vector2(-FloatText.FLOAT_ICON_SIZE, SELL_TEXT_DROP)
+	FloatText.spawn_parts(_top_layer, pos, [["+", LAUNCH_COLOR], ROCKET_TEX, [str(amount), LAUNCH_COLOR]])
+	bar.count_to(GameState.launch_progress, GameState.launch_progress + amount, SELL_COUNT_T)
+	GameState.launch_progress += amount
+	await get_tree().create_timer(SELL_INTERVAL).timeout
 
 # Adds this turn's gold and science yields, each counting up on the gold row with a float text.
 func _collect_turn_yields() -> void:
@@ -581,6 +645,9 @@ func _fill_summary(sales: Array, looted: int, returned: int, lost: int) -> void:
 		right.add_child(_summary_row([_summary_label(currency.capitalize(), Color.WHITE)],
 			GameState.turn_yield(currency) + (0 if science else sold - lost), row.resource_icon(currency).texture,
 			FloatText.SCIENCE_COLOR if science else SUMMARY_GOLD_COLOR))
+	var launch := GameState.launch_yield()
+	if launch > 0:
+		right.add_child(_summary_row([_summary_label("Launch", Color.WHITE)], launch, ROCKET_TEX, LAUNCH_COLOR))
 	_align_amounts(left)
 	_align_amounts(right)
 
@@ -637,8 +704,19 @@ func _summary_icon(tex: Texture2D) -> TextureRect:
 # Next turn: every placed player unit, fallen or not, comes back on its cell
 # (GameState.battle_units still holds the pre-combat placement). Enemies don't carry over:
 # clearing them makes the next battle spawn a fresh set from get_enemies(turn).
+# At full launch progress or 0 HP the run is over: the save is deleted and the game over
+# screen shown instead.
 func _on_return_to_shop_pressed() -> void:
+	for k: String in _result_stats:
+		GameState.run_stats[k] = int(GameState.run_stats.get(k, 0)) + _result_stats[k]
+	_result_stats = {}
+	GameState.input_blocked = false
+	# The run ends: launched (a win, even if the same combat took the last HP), or out of HP.
+	if GameState.launch_progress >= GameState.LAUNCH_GOAL or GameState.hp <= 0:
+		GameState.run_won = GameState.launch_progress >= GameState.LAUNCH_GOAL
+		GameState.delete_save()
+		get_tree().change_scene_to_file("res://game_over.tscn")
+		return
 	GameState.turn += 1
 	GameState.battle_enemies.clear()
-	GameState.input_blocked = false
 	get_tree().change_scene_to_file("res://shop.tscn")

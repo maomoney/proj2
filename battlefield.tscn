@@ -66,7 +66,7 @@ layout_mode = 2
 
 [node name="ResultLabel" type="Label" parent="UI/SummaryModal/MarginContainer/VBox"]
 layout_mode = 2
-text = "Victory"
+text = "Battle Won"
 horizontal_alignment = 1
 label_settings = SubResource("LabelSettings_summary_title")
 

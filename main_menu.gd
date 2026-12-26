@@ -18,6 +18,10 @@ func _start_new_game() -> void:
 	GameState.should_load_save = false
 	GameState.gold = GameState.STARTING_GOLD
 	GameState.science = GameState.STARTING_SCIENCE
+	GameState.hp = GameState.STARTING_HP
+	GameState.run_stats = GameState.NEW_RUN_STATS.duplicate()
+	GameState.launch_progress = 0
+	GameState.run_won = false
 	GameState.hand_cards.assign(GameState.STARTING_HAND)
 	GameState.techs_researched.clear()
 	GameState.tiles.clear()

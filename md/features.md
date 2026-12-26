@@ -147,7 +147,35 @@ feature:
 
  - ensure cannot remove worker if would result in negative available
  - draw worker icons 8x8, 16px higher
- - empty worker slot icons 50% alpha, keep black tint
  
 
- 
+ feature:
+- can remove forests - takes 2 turns + gives 12 gold
+- add "(Axe icon) Chop" button to stats panel for forests
+  - use assets/icons/axe.png
+- when clicked:
+  - draw "(axe icon) + (turns remaining)" on map cell
+  - update on subsequent turn when entering town
+  - increment gold, remove forest when entering town 2 turns later
+
+feature:
+- add HP to gold row - use assets/icons/hp16.png
+  - place left of gold 
+- HP starts at 21
+- on losing combat, lose HP = # enemies remaining, capped at 7
+  - display visibly in combat summary
+- when HP reaches 0, game ends
+  - create game over screen:
+    - summarize run stats
+    - exit button to main menu
+
+feature:
+- vertical progress bar to the right side - visible in all scenes
+- show rocket icon - assets/icon/rocket.png
+- launch progress starts at 0/21
+- display launch progress yield by number of launch_sites in town
+- increment launch progress at end of combat
+  - create float_text
+- if launch progress reaches 21, game ends in victory:
+  - go to run summary screen, display "Victory"
+  - re-use game_over.gd
