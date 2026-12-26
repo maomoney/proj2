@@ -13,8 +13,8 @@ var battle_speed := 1.0
 # In-memory state passed between scenes (not saved to disk automatically)
 var hand_cards: Array[String] = []
 # Gold and science a new game starts with (see MainMenu).
-const STARTING_GOLD := 8
-const STARTING_SCIENCE := 10
+const STARTING_GOLD := 8000
+const STARTING_SCIENCE := 10000
 var gold := STARTING_GOLD
 var science := STARTING_SCIENCE
 # HP a new game starts with (see MainMenu). Losing a combat costs one per enemy left standing,
@@ -36,6 +36,10 @@ const STARTING_HAND: Array[String] = ["clubman", "clubman", "clubman", "farm"]
 # Current turn; advances each time the player returns to the shop from the battlefield.
 var turn := 1
 var techs_researched: Array[String] = []
+# The shop's refresh state, saved so reloading mid-shop doesn't reset it: the next paid
+# refresh's cost (0 = the shop's starting cost) and free refreshes left (-1 = this turn's full count).
+var shop_refresh_cost := 0
+var shop_free_refreshes := -1
 # Placed town tiles: [{"x": int, "y": int, "card_id": String, "workers": int}], workers being
 # how many worker cards are placed in the building (see CardData.worker_slots).
 var tiles: Array = []
@@ -475,9 +479,11 @@ func save_game(p_cards: Array, p_hand_cards: Array[String], p_gold: int, p_scien
 		"battle_units":     battle_units,
 		"battle_enemies":   battle_enemies,
 		"turn":             turn,
+		"refresh_cost":     shop_refresh_cost,
+		"free_refreshes":   shop_free_refreshes,
 	}
 	for card in p_cards:
-		data["cards"].append({"x": card.position.x, "y": card.position.y, "card_id": card.card_id})
+		data["cards"].append(card.card_id)  # just the id: the shop lays its cards out by index
 	var file := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
 	file.store_string(JSON.stringify(data))
 
@@ -488,9 +494,10 @@ func load_game() -> Dictionary:
 	var json := JSON.new()
 	json.parse(file.get_as_text())
 	var raw = json.get_data()
-	var card_states: Array = []
+	var card_ids: Array[String] = []
 	for c in raw.get("cards", []):
-		card_states.append({"position": Vector2(c["x"], c["y"]), "card_id": c.get("card_id", "")})
+		# Older saves stored {"x", "y", "card_id"} per card; only the id is used.
+		card_ids.append(str(c.get("card_id", "")) if c is Dictionary else str(c))
 	tiles = []
 	for t in raw.get("tiles", []):
 		tiles.append({"x": int(t["x"]), "y": int(t["y"]), "card_id": str(t["card_id"]),
@@ -525,13 +532,15 @@ func load_game() -> Dictionary:
 	for t in raw.get("town_chops", []):
 		town_chops.append({"x": int(t["x"]), "y": int(t["y"]), "turn": int(t["turn"])})
 	saved_scene = raw.get("scene", "shop")
+	shop_refresh_cost = int(raw.get("refresh_cost", 0))
+	shop_free_refreshes = int(raw.get("free_refreshes", -1))
 	techs_researched = Array(raw.get("techs_researched", []), TYPE_STRING, "", null)
 	return {
 		"gold":             int(raw.get("gold", 10)),
 		"science":          int(raw.get("science", 0)),
 		"hand_cards":       raw.get("hand_cards", []),
 		"techs_researched": techs_researched,
-		"cards":            card_states,
+		"cards":            card_ids,
 		"scene":            raw.get("scene", "shop"),
 	}
 

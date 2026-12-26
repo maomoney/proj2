@@ -3,11 +3,12 @@ extends Node2D
 const CARD_SCRIPT := preload("res://card.gd")
 const REFRESH_COST_INITIAL = 2
 # Each paid refresh multiplies the cost by this, rounded down (2, 3, 4, 6, 9, 13, ...).
-const REFRESH_COST_GROWTH := 2
+const REFRESH_COST_GROWTH := 1
 
 
 const CARD_WIDTH := 78.0
 const CARD_SPACING    := 79.0
+const CARD_ROW_Y      := 50.0  # top of the shop's cards
 
 const SHOP_TWEEN_T  := 0.1
 const SHOP_HOVER_ALPHA := 0.5
@@ -24,7 +25,7 @@ const BEAKER_TEXTURE      := preload("res://assets/icons/beaker.png")
 const LABEL_FONT          := preload("res://assets/game_font.tres")
 const SCIENCE_LABEL_COLOR := Color(0.4, 0.78, 1.0, 1)
 
-var card_count := 3  # cards offered in the shop each turn, before techs' additionalCards (see _shop_size)
+var card_count := 3 # cards offered in the shop each turn, before techs' additionalCards (see _shop_size)
 var cards: Array[Node2D] = []
 var _hand: HandManager
 var _leaving := false
@@ -68,6 +69,7 @@ func _ready() -> void:
 	_hand.card_drag_started.connect(func() -> void: $UI/TitleRow/RefreshButton.disabled = true)
 	_hand.card_drag_ended.connect(func() -> void: $UI/TitleRow/RefreshButton.disabled = false)
 	_build_refresh_button()
+	$UI/GoldRow.launch_bar.collapsible = true  # opens on hover, clear of the shop's cards
 
 	# Load from GameState (set by town or save/load)
 	free_refreshes    = GameState.free_refreshes()
@@ -83,12 +85,16 @@ func _ready() -> void:
 		science = state.get("science", science)
 		_hand.hand_cards.assign(state.get("hand_cards", _hand.hand_cards))
 		techs_researched.assign(GameState.techs_researched)
-		var card_states: Array = state.get("cards", [])
-		_spawn_cards(card_states.size() if card_states.size() > 0 else _shop_size())
+		if GameState.shop_refresh_cost > 0:
+			refresh_cost = GameState.shop_refresh_cost
+		if GameState.shop_free_refreshes >= 0:
+			free_refreshes = GameState.shop_free_refreshes
+		# The saved shop's card ids, in order; spawned cards are laid out by index.
+		var card_ids: Array = state.get("cards", [])
+		_spawn_cards(card_ids.size() if card_ids.size() > 0 else _shop_size())
 		for i in cards.size():
-			if i < card_states.size():
-				cards[i].position = card_states[i]["position"]
-				cards[i].card_id  = card_states[i].get("card_id", cards[i].card_id)
+			if i < card_ids.size():
+				cards[i].card_id  = card_ids[i]
 				cards[i].queue_redraw()
 				# Cost label was built with the random pool id; update it to match the saved card.
 				if cards[i].has_meta("cost_label"):
@@ -261,7 +267,7 @@ func _shop_card_position(index: int, count: int = -1) -> Vector2:
 	var n := count if count >= 0 else cards.size()
 	var total_span := (n - 1) * CARD_SPACING + CARD_WIDTH
 	var start_x    := (get_viewport_rect().size.x - total_span) / 2.0
-	return Vector2(int(start_x + index * CARD_SPACING), 50)
+	return Vector2(int(start_x + index * CARD_SPACING), CARD_ROW_Y)
 
 func _connect_shop_hover(card: Node2D) -> void:
 	card.mouse_entered.connect(func() -> void:
@@ -451,6 +457,8 @@ func _on_refresh_pressed() -> void:
 
 func quick_save() -> void:
 	GameState.techs_researched.assign(techs_researched)
+	GameState.shop_refresh_cost = refresh_cost
+	GameState.shop_free_refreshes = free_refreshes
 	GameState.save_game(cards, _hand.all_cards(), gold, science)
 
 func _on_done_button_pressed() -> void:
