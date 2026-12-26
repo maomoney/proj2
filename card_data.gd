@@ -16,6 +16,8 @@ const SCOUT_CAMP_EXPLORE_DISCOUNT := 5
 # a hill (raised ground); farms next to water (sharing a side).
 const HILL_MINE_YIELD_BONUS := 1
 const WATER_FARM_YIELD_BONUS := 1
+# Launch progress added after each combat by each Launch Site in town.
+const LAUNCH_SITE_PROGRESS := 1
 
 const UNITS: Dictionary = {
 	"clubman": {
@@ -192,7 +194,7 @@ const UNITS: Dictionary = {
 		"cost":        7,
 		"requires":	   ["machinery"],
 		"icon":    	 	Vector2i(5, 0),
-		"upkeep": 		{"food": 1},
+		"upkeep": 		{"copper": 2},
 		"atk":			2,
 		"hp":			10,
 		"def":          0,
@@ -207,11 +209,11 @@ const UNITS: Dictionary = {
 	},
 	"cannon": {
 		"name":        "Cannon",
-		"description": "Stronger than ballistia",
+		"description": "Stronger than ballista",
 		"cost":        7,
 		"requires":	   ["ballistics"],
 		"icon":    	 	Vector2i(5, 0),
-		"upkeep": 		{"food": 1},
+		"upkeep": 		{"iron": 2},
 		"atk":			2,
 		"hp":			10,
 		"def":          0,
@@ -230,7 +232,7 @@ const UNITS: Dictionary = {
 		"cost":        7,
 		"requires":	   ["assembly_line"],
 		"icon":    	 	Vector2i(5, 0),
-		"upkeep": 		{"food": 1},
+		"upkeep": 		{"steel": 2},
 		"atk":			2,
 		"hp":			10,
 		"def":          0,
@@ -245,7 +247,7 @@ const UNITS: Dictionary = {
 	},
 	"musketman": {
 		"name":        "Musketman",
-		"description": "Early Gunpowder unit",
+		"description": "Early gunpowder unit",
 		"cost":        7,
 		"requires":	   ["chemistry"],
 		"icon":    	 	Vector2i(5, 0),
@@ -264,7 +266,7 @@ const UNITS: Dictionary = {
 	},
 	"rifleman": {
 		"name":        "Rifleman",
-		"description": "Intermediate Gunpowder unit",
+		"description": "Intermediate gunpowder unit",
 		"cost":        7,
 		"requires":	   ["rifling"],
 		"icon":    	 	Vector2i(5, 0),
@@ -287,7 +289,7 @@ const UNITS: Dictionary = {
 		"cost":        7,
 		"requires":	   ["combustion"],
 		"icon":    	 	Vector2i(5, 0),
-		"upkeep": 		{"food": 1},
+		"upkeep": 		{"steel": 1, "oil": 2},
 		"atk":			2,
 		"hp":			10,
 		"def":          0,
@@ -376,7 +378,7 @@ const BUILDINGS: Dictionary = {
 		"name":        	"Copper Mine",
 		"description": 	"Produces Copper. Consumes Food",
 		"cost":        	15,
-		"requires":	   	["copper_working"],
+		"requires":	   	["bronze_working"],
 		"upkeep": 		{"food": 1},
 		"terrainBonus":		{"hill": HILL_MINE_YIELD_BONUS},  # see GameState.TERRAIN_NAMES
 		"icon":    	 	Vector2i(10, 3),
@@ -456,7 +458,7 @@ const BUILDINGS: Dictionary = {
 	},
 	"crane": {
 		"name":        	"Treadwheel Crane",
-		"description": 	"Adjacent mines +%d Yield" % CRANE_YIELD_BONUS,
+		"description": 	"Adjacent Mines +%d Yield" % CRANE_YIELD_BONUS,
 		"cost":        	15,
 		"requires":	   	["engineering"],
 		"adjacentBonus":	{"targets": ["copper_mine", "iron_mine", "coal_mine"], "amount": CRANE_YIELD_BONUS},
@@ -494,7 +496,7 @@ const BUILDINGS: Dictionary = {
 		"name":        	"Factory",
 		"description": 	"Gunpowder units +1 atk, +1 def",
 		"cost":        	15,
-		"requires":	   	["aseembly_line"],
+		"requires":	   	["assembly_line"],
 		"upkeep": 		{"steel": 2},
 		"icon":    	 	Vector2i(10, 3),
 		"sprite": 			"assets/buildings/factory.png",
@@ -514,7 +516,7 @@ const BUILDINGS: Dictionary = {
 	},
 	"train": {
 		"name":        	"Train Station",
-		"description": 	"Adjacent farms, mines +%d Yield" % TRAIN_YIELD_BONUS,
+		"description": 	"Adjacent Farms, Mines +%d Yield" % TRAIN_YIELD_BONUS,
 		"cost":        	15,
 		"requires":	   	["steel_working"],
 		"adjacentBonus":	{"targets": ["farm", "copper_mine", "iron_mine", "coal_mine"], "amount": TRAIN_YIELD_BONUS},
@@ -549,8 +551,8 @@ const BUILDINGS: Dictionary = {
 	},
 	"launch_site": {
 		"name":        	"Launch Site",
-		"description": 	"+1 Launch Progress / turn",
-		"launchProgress": 1,
+		"description": 	"+%d Launch Progress / turn" % LAUNCH_SITE_PROGRESS,
+		"launchProgress": LAUNCH_SITE_PROGRESS,
 		"cost":        	1,
 		"requires":	   	["rocketry"],
 		# "upkeep": 		{"copper": 1, "steel": 1, "oil": 1},
@@ -613,7 +615,7 @@ const TECHS: Dictionary = {
 		"requires":	   ["steel_working","rifling"]
 	},
 	"rocketry": {
-		"name":        "rocketry",
+		"name":        "Rocketry",
 		"cost":        20,
 		"requires":	   ["combustion","assembly_line"]
 	},
