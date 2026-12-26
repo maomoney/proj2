@@ -71,7 +71,7 @@ func turn_yield(currency: String) -> int:
 
 # Base gold each surplus unit of a resource sells for after combat.
 const RESOURCE_SELL_VALUES: Dictionary[String, int] = {
-	"food": 3, "horse": 5, "copper": 5, "iron": 7, "coal": 10, "steel": 30, "oil": 20,
+	"food": 2, "horse": 5, "copper": 5, "iron": 7, "coal": 10, "steel": 30, "oil": 20,
 }
 
 # Gold one unit of resource r sells for: its base value plus the "sellBonus" of every building

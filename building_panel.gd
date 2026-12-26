@@ -14,7 +14,7 @@ signal worker_remove_requested(cell: Vector2i)  # the - button: take one out to 
 # Layout shared with CellPanel: the cell drawn as on the map, then sections of text under it.
 const SPRITE_TOP := 26.0           # top of the cell and sprite frame (drawn 1:1, centered across)
 const SPRITE_H := 64.0
-const SECTIONS_Y := 100.0          # baseline of the first section heading
+const SECTIONS_Y := 104.0          # baseline of the first section heading (below the tile and its edges)
 const HEADING_H := 12.0            # heading baseline to the top of its first line
 const LINE_H := 16.0               # one icon line
 const BONUS_LINE_H := 10.0         # one text line (bonus sources, buildings in a cell's list)
