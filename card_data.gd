@@ -16,6 +16,13 @@ const SCOUT_CAMP_EXPLORE_DISCOUNT := 5
 # a hill (raised ground); farms next to water (sharing a side).
 const HILL_MINE_YIELD_BONUS := 1
 const WATER_FARM_YIELD_BONUS := 1
+# Stats added to the player's units of the target types by each of these buildings in town
+# (enemies get none): Blacksmith, Armorer (melee, cavalry), Fletcher (ranged), Factory (gunpowder).
+const BLACKSMITH_ATK_BONUS := 1
+const ARMORER_DEF_BONUS := 1
+const FLETCHER_ATK_BONUS := 1
+const FACTORY_ATK_BONUS := 1
+const FACTORY_DEF_BONUS := 1
 # Launch progress added after each combat by each Launch Site in town.
 const LAUNCH_SITE_PROGRESS := 1
 
@@ -428,9 +435,10 @@ const BUILDINGS: Dictionary = {
 	},
 	"blacksmith": {
 		"name":        	"Blacksmith",
-		"description": 	"Melee, Cav units +1 atk",
+		"description": 	"Melee, Cav units +%d atk" % BLACKSMITH_ATK_BONUS,
 		"cost":        	20,
 		"requires":	   	["iron_working"],
+		"unitBonus":		{"types": ["melee", "cavalry"], "atk": BLACKSMITH_ATK_BONUS},
 		"upkeep": 		{"iron": 3},
 		"sprite": 			"assets/buildings/blacksmith.png",
 		"spriteFPS": 		"4",
@@ -438,9 +446,10 @@ const BUILDINGS: Dictionary = {
 	},
 	"fletcher": {
 		"name":        	"Fletcher",
-		"description": 	"Ranged units +1 atk",
+		"description": 	"Ranged units +%d atk" % FLETCHER_ATK_BONUS,
 		"cost":        	20,
 		"requires":	   	["engineering"],
+		"unitBonus":		{"types": ["ranged"], "atk": FLETCHER_ATK_BONUS},
 		"upkeep": 		{"iron": 3},
 		"sprite": 			"assets/buildings/fletcher.png",
 		"spriteFPS": 		"4",
@@ -448,9 +457,10 @@ const BUILDINGS: Dictionary = {
 	},
 	"armorer": {
 		"name":        	"Armorer",
-		"description": 	"Melee, Cav units +1 def",
+		"description": 	"Melee, Cav units +%d def" % ARMORER_DEF_BONUS,
 		"cost":        	10,
 		"requires":	   	["feudalism"],
+		"unitBonus":		{"types": ["melee", "cavalry"], "def": ARMORER_DEF_BONUS},
 		"upkeep": 		{"iron": 2},
 		"sprite": 			"assets/buildings/armorer.png",
 		"spriteFPS": 		"4",
@@ -495,9 +505,10 @@ const BUILDINGS: Dictionary = {
 	},
 	"factory": {
 		"name":        	"Factory",
-		"description": 	"Gunpowder units +1 atk, +1 def",
+		"description": 	"Gunpowder units +%d atk, +%d def" % [FACTORY_ATK_BONUS, FACTORY_DEF_BONUS],
 		"cost":        	15,
 		"requires":	   	["assembly_line"],
+		"unitBonus":		{"types": ["gunpowder"], "atk": FACTORY_ATK_BONUS, "def": FACTORY_DEF_BONUS},
 		"upkeep": 		{"steel": 2},
 		"icon":    	 	Vector2i(10, 3),
 		"sprite": 			"assets/buildings/factory.png",

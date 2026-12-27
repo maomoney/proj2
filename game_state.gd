@@ -109,6 +109,19 @@ func building_bonus(field: String) -> int:
 		total += int(all.get(t["card_id"], {}).get(field, 0))
 	return total
 
+# Stats the town's buildings add to the player's units of card_id's "type": the summed
+# "unitBonus" {"types", "atk", "def"} of every building targeting it, as {"atk", "def"}.
+func unit_bonus(card_id: String) -> Dictionary:
+	var bonus := {"atk": 0, "def": 0}
+	var all := CardData.get_all()
+	var type: String = CardData.UNITS.get(card_id, {}).get("type", "")
+	for t in tiles:
+		var ub: Dictionary = all.get(t["card_id"], {}).get("unitBonus", {})
+		if ub.get("types", []).has(type):
+			for k in bonus:
+				bonus[k] += int(ub.get(k, 0))
+	return bonus
+
 # Surplus resources (available after upkeep, above 0) and what they sell for, in RESOURCES
 # order: [{"resource": String, "quantity": int, "gold": int}].
 func surplus_sales() -> Array:

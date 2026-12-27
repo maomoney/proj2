@@ -306,6 +306,10 @@ func _load_data() -> void:
 	hp    = float(data.get("hp", 0))
 	max_hp = hp
 	def   = int(data.get("def", 0))
+	if not enemy:  # town buildings (Blacksmith, ...) boost only the player's units
+		var bonus := GameState.unit_bonus(card_id)
+		atk += bonus["atk"]
+		def += bonus["def"]
 	speed = int(data.get("speed", 0))
 	attack_range = int(data.get("range", MELEE_RANGE))
 	projectile_tex = _load_tex(data.get("projectile", ""))
