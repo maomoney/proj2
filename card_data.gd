@@ -40,7 +40,7 @@ const UNITS: Dictionary = {
 		"description": "Bronze age melee unit",
 		"cost":        5,
 		"requires":	   ["bronze_working"],
-		"upkeep": 		{"food": 1 },
+		"upkeep": 		{"food": 1, "copper": 1},
 		"atk":			2,
 		"hp":			20,
 		"def":          0,
@@ -56,7 +56,7 @@ const UNITS: Dictionary = {
 		"description": "Bronze age melee unit",
 		"cost":        5,
 		"requires":	   ["bronze_working"],
-		"upkeep": 		{"food": 1 },
+		"upkeep": 		{"food": 1, "copper": 1},
 		"atk":			2,
 		"hp":			20,
 		"def":          0,
@@ -72,7 +72,7 @@ const UNITS: Dictionary = {
 		"description": "Iron age melee unit",
 		"cost":        5,
 		"requires":	   ["iron_working"],
-		"upkeep": 		{"food": 1 },
+		"upkeep": 		{"food": 1, "iron": 1},
 		"atk":			2,
 		"hp":			20,
 		"def":          0,
@@ -88,7 +88,7 @@ const UNITS: Dictionary = {
 		"description": "Medieval melee unit",
 		"cost":        5,
 		"requires":	   ["engineering"],
-		"upkeep": 		{"food": 1 },
+		"upkeep": 		{"food": 1, "iron": 1},
 		"atk":			2,
 		"hp":			20,
 		"def":          0,
@@ -124,7 +124,7 @@ const UNITS: Dictionary = {
 		"cost":        7,
 		"requires":	   ["engineering"],
 		"icon":    	 	Vector2i(5, 0),
-		"upkeep": 		{"food": 1},
+		"upkeep": 		{"food": 1, "iron": 1},
 		"atk":			2,
 		"hp":			10,
 		"def":          0,
@@ -205,7 +205,7 @@ const UNITS: Dictionary = {
 		"spriteFPS": 	"8",
 		"spriteRow": 	"1",
 		"projectile": 	"assets/units/arrow.png",
-		"type": 		"siege"
+		"type": 		"ranged"
 	},
 	"cannon": {
 		"name":        "Cannon",
@@ -224,7 +224,7 @@ const UNITS: Dictionary = {
 		"spriteFPS": 	"8",
 		"spriteRow": 	"1",
 		"projectile": 	"assets/units/arrow.png",
-		"type": 		"siege"
+		"type": 		"gunpowder"
 	},
 	"artillery": {
 		"name":        "Artillery",
@@ -243,7 +243,7 @@ const UNITS: Dictionary = {
 		"spriteFPS": 	"8",
 		"spriteRow": 	"1",
 		"projectile": 	"assets/units/arrow.png",
-		"type": 		"siege"
+		"type": 		"gunpowder"
 	},
 	"musketman": {
 		"name":        "Musketman",
@@ -488,6 +488,7 @@ const BUILDINGS: Dictionary = {
 		"upkeep": 		{"iron": 2, "coal": 1},
 		"icon":    	 	Vector2i(10, 3),
 		"yield": 			{"steel": 3},
+		"yieldPerWorker":	{"steel": 1},
 		"sprite": 			"assets/buildings/foundry.png",
 		"spriteFPS": 		"4",
 		"spriteRes": 		"64,64" 
@@ -510,6 +511,7 @@ const BUILDINGS: Dictionary = {
 		"requires":	   	["combustion"],
 		"icon":    	 	Vector2i(10, 3),
 		"yield": 			{"oil": 1},
+		"yieldPerWorker":	{"oil": 1},
 		"sprite": 			"assets/buildings/pumpjack.png",
 		"spriteFPS": 		"4",
 		"spriteRes": 		"64,64" 

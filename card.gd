@@ -98,6 +98,16 @@ const CARD_BG_TEXTURES := {
 }
 const CARD_BG_DEFAULT  := preload("res://assets/cards/card3.png")
 const CARD_BG_SPRITE   := preload("res://assets/cards/cardbg.png")
+# Unit cards' type badge (card data "type"), drawn over the frame at UNIT_TYPE_ICON_POS.
+const UNIT_TYPE_ICONS := {
+	"melee":     preload("res://assets/cards/melee.png"),
+	"ranged":    preload("res://assets/cards/ranged.png"),
+	"siege":     preload("res://assets/cards/siege.png"),
+	"gunpowder": preload("res://assets/cards/gunpowder.png"),
+	"cavalry":   preload("res://assets/cards/cavalry.png"),
+}
+const UNIT_TYPE_ICON_POS  := Vector2(5.0, 70.0)
+const UNIT_TYPE_ICON_SIZE := Vector2(12.0, 13.0)
 
 const STAT_ICONS := {
 	"atk":   preload("res://assets/icons/atk.png"),
@@ -313,6 +323,9 @@ func _draw() -> void:
 			# _icon_outline(STAT_ICONS[key], Vector2(sx, sy), stat_icon_size)
 			_text(Vector2(sx + stat_icon_size.x + 3.0, sy + 8.0), str(data[key]), FONT_SIZE, TEXT_COLOR, -1, false, DESC_FONT)
 			sy += stat_icon_size.y 
+		var type_icon: Texture2D = UNIT_TYPE_ICONS.get(data.get("type", ""))
+		if type_icon != null:
+			_tex(type_icon, UNIT_TYPE_ICON_POS, UNIT_TYPE_ICON_SIZE)
 	elif type_str == "Building":
 		var icon_size := Vector2(16.0, 16.0)
 		var by := 100.0
