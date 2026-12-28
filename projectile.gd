@@ -3,9 +3,11 @@ class_name Projectile
 
 # A missile (e.g. an arrow) flying in an arc from a shooter to its target, pointing along
 # its flight. It follows the target if it moves, lands after a time set by the distance at
-# launch, emits `landed`, then frees itself. The texture points right.
+# launch, emits `landed`, then frees itself. The texture points right. A straight one
+# (create_straight, e.g. a ballista bolt) flies flat to a fixed point instead.
 
 signal landed
+signal moved(from: Vector2, to: Vector2)  # each step of the flight (grid-local), the last one included
 
 const SPEED := 200.0     # grid px/s, over the distance at launch
 const MIN_TIME := 0.15   # seconds, even point-blank
@@ -35,6 +37,14 @@ static func create(tex: Texture2D, from: Vector2, aim: Callable) -> Projectile:
 	p.rotation = (p._at(0.05) - from).angle()
 	return p
 
+# A flat flight from `from` to `to` (grid-local) at speed px/s.
+static func create_straight(tex: Texture2D, from: Vector2, to: Vector2, speed := SPEED) -> Projectile:
+	var p := create(tex, from, func() -> Vector2: return to)
+	p._height = 0.0
+	p._time = maxf(MIN_TIME, from.distance_to(to) / speed)
+	p.rotation = (to - from).angle()
+	return p
+
 func _ready() -> void:
 	z_index = 1  # above units, with the health bars
 
@@ -52,14 +62,15 @@ func advance(delta: float) -> void:
 	if is_queued_for_deletion():
 		return
 	_t += delta
+	var pos := _at(minf(1.0, _t / _time))
+	if pos != position:
+		rotation = (pos - position).angle()
+		var prev := position
+		position = pos
+		moved.emit(prev, pos)
 	if _t >= _time:
 		landed.emit()
 		queue_free()
-		return
-	var pos := _at(_t / _time)
-	if pos != position:
-		rotation = (pos - position).angle()
-	position = pos
 
 func _draw() -> void:
 	draw_texture(_tex, -Vector2(_tex.get_size()) / 2.0)

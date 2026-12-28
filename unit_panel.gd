@@ -108,7 +108,7 @@ func _draw() -> void:
 		[STAT_ICONS["atk"], str(unit.atk)],
 		[STAT_ICONS["def"], str(unit.def)],
 		[STAT_ICONS["range"], str(unit.attack_range)],
-		[STAT_ICONS["speed"], str(unit.speed)],
+		[STAT_ICONS["speed"], String.num(unit.speed)],
 	]
 	var y := STATS_Y
 	for line in lines:

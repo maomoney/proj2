@@ -15,8 +15,6 @@ const CARD_SPACING    := 79.0
 const CARD_ROW_Y      := 50.0  # top of the shop's cards
 
 const SHOP_TWEEN_T  := 0.1
-const SHOP_HOVER_ALPHA := 0.5
-const SHOP_HOVER_LIFT  := 15.0
 const COST_LABEL_OFFSET_Y := 120.0  # below the card's bottom edge 
 const COST_LABEL_HEIGHT   := 20.0
 const COST_LABEL_WIDTH    := 50.0   # background rect width, centered under the card
@@ -288,18 +286,12 @@ func _shop_card_position(index: int, count: int = -1) -> Vector2:
 func _connect_shop_hover(card: Node2D) -> void:
 	card.mouse_entered.connect(func() -> void:
 		_shop_card_hovered = card
-		var base := _shop_card_position(card.get_meta("shop_index") as int)
-		var tw := create_tween().set_parallel(true)
-		tw.tween_property(card, "modulate:a", SHOP_HOVER_ALPHA, SHOP_TWEEN_T)
-		tw.tween_property(card, "position", base - Vector2(0, SHOP_HOVER_LIFT), SHOP_TWEEN_T)
+		card.highlighted = true
 	)
 	card.mouse_exited.connect(func() -> void:
 		if _shop_card_hovered == card:
 			_shop_card_hovered = null
-		var base := _shop_card_position(card.get_meta("shop_index") as int)
-		var tw := create_tween().set_parallel(true)
-		tw.tween_property(card, "modulate:a", 1.0, SHOP_TWEEN_T)
-		tw.tween_property(card, "position", base, SHOP_TWEEN_T)
+		card.highlighted = false
 	)
 
 func _reindex_shop_cards() -> void:
@@ -439,11 +431,10 @@ func _on_card_purchased(card: Node2D) -> void:
 	var is_tech := CardData.get_type(card.card_id) == "Tech"
 	var currency := science if is_tech else gold
 	if currency < cost:
-		# Can't afford it: flash red, keeping the hover fade.
-		var a: float = card.modulate.a
+		# Can't afford it: flash red.
 		var tw := create_tween()
-		tw.tween_property(card, "modulate", Color(1.0, 0.0, 0.0, a), SHOP_TWEEN_T)
-		tw.tween_property(card, "modulate", Color(1.0, 1.0, 1.0, a), SHOP_TWEEN_T * 2)
+		tw.tween_property(card, "modulate", Color(1.0, 0.0, 0.0), SHOP_TWEEN_T)
+		tw.tween_property(card, "modulate", Color.WHITE, SHOP_TWEEN_T * 2)
 		return
 	if is_tech:
 		_change_science(-cost)

@@ -1,9 +1,9 @@
 class_name CardData
 
 # Gold added to every resource's sell value by each Market in town.
-const MARKET_SELL_BONUS := 2
+const MARKET_SELL_BONUS := 1
 # Free shop refreshes each turn from each Temple in town.
-const TEMPLE_FREE_REFRESHES := 1
+const TEMPLE_FREE_REFRESHES := 2
 # Yield added to each adjacent target building (sharing a side) by each Granary (farms,
 # pastures), Treadwheel Crane (mines) and Train Station (farms, mines): +amount on every
 # resource the target yields.
@@ -23,6 +23,8 @@ const ARMORER_DEF_BONUS := 1
 const FLETCHER_ATK_BONUS := 1
 const FACTORY_ATK_BONUS := 1
 const FACTORY_DEF_BONUS := 1
+# Extra attack a unit deals to units of a type (its "atkBonus"): Spearman vs cavalry.
+const SPEARMAN_CAV_ATK_BONUS := 5
 # Launch progress added after each combat by each Launch Site in town.
 const LAUNCH_SITE_PROGRESS := 1
 
@@ -32,7 +34,7 @@ const UNITS: Dictionary = {
 		"description": "Ancient melee unit",
 		"cost":        5,
 		"upkeep": 		{"food": 1 },
-		"atk":			2,
+		"atk":			3,
 		"hp":			20,
 		"def":          0,
 		"speed": 		1,
@@ -48,9 +50,9 @@ const UNITS: Dictionary = {
 		"cost":        5,
 		"requires":	   ["bronze_working"],
 		"upkeep": 		{"food": 1, "copper": 1},
-		"atk":			2,
-		"hp":			20,
-		"def":          0,
+		"atk":			5,
+		"hp":			30,
+		"def":          1,
 		"speed": 		1,
 		"sprite": 		"assets/units/clubman.png",
 		"spriteRes": 	"64,80",
@@ -60,18 +62,19 @@ const UNITS: Dictionary = {
 	},
 	"spearman": {
 		"name":        "Spearman",
-		"description": "Bronze age melee unit",
+		"description": "Bronze age melee unit. +%d atk vs cav units" % SPEARMAN_CAV_ATK_BONUS,
 		"cost":        5,
 		"requires":	   ["bronze_working"],
 		"upkeep": 		{"food": 1, "copper": 1},
-		"atk":			2,
-		"hp":			20,
-		"def":          0,
+		"atk":			3,
+		"hp":			30,
+		"def":          1,
 		"speed": 		1,
 		"sprite": 		"assets/units/clubman.png",
 		"spriteRes": 	"64,80",
 		"spriteFPS": 	"8",
 		"spriteRow": 	"1",
+		"atkBonus":		{"cavalry": SPEARMAN_CAV_ATK_BONUS},  # unit type -> extra atk against it
 		"type":			"melee"
 	},
 	"swordsman": {
@@ -80,9 +83,9 @@ const UNITS: Dictionary = {
 		"cost":        5,
 		"requires":	   ["iron_working"],
 		"upkeep": 		{"food": 1, "iron": 1},
-		"atk":			2,
-		"hp":			20,
-		"def":          0,
+		"atk":			7,
+		"hp":			50,
+		"def":          2,
 		"speed": 		1,
 		"sprite": 		"assets/units/clubman.png",
 		"spriteRes": 	"64,80",
@@ -92,18 +95,19 @@ const UNITS: Dictionary = {
 	},
 	"pikeman": {
 		"name":        "Pikeman",
-		"description": "Medieval melee unit",
+		"description": "Medieval melee unit. +%d atk vs cav units",
 		"cost":        5,
 		"requires":	   ["engineering"],
 		"upkeep": 		{"food": 1, "iron": 1},
-		"atk":			2,
-		"hp":			20,
-		"def":          0,
+		"atk":			6,
+		"hp":			40,
+		"def":          2,
 		"speed": 		1,
 		"sprite": 		"assets/units/clubman.png",
 		"spriteRes": 	"64,80",
 		"spriteFPS": 	"8",
 		"spriteRow": 	"1",
+		"atkBonus":		{"cavalry": SPEARMAN_CAV_ATK_BONUS},
 		"type":			"melee"
 	},
 	"bowman": {
@@ -113,8 +117,8 @@ const UNITS: Dictionary = {
 		"requires":	   ["archery"],
 		"icon":    	 	Vector2i(5, 0),
 		"upkeep": 		{"food": 1},
-		"atk":			2,
-		"hp":			10,
+		"atk":			3,
+		"hp":			12,
 		"def":          0,
 		"range":		4,  # cells
 		"speed": 		1,
@@ -123,6 +127,7 @@ const UNITS: Dictionary = {
 		"spriteFPS": 	"8",
 		"spriteRow": 	"1",
 		"projectile": 	"assets/units/arrow.png",
+		"projectileFrame": 5,  # attack frame (1-based) the projectile leaves on
 		"type": 		"ranged"
 	},
 	"crossbowman": {
@@ -132,34 +137,18 @@ const UNITS: Dictionary = {
 		"requires":	   ["engineering"],
 		"icon":    	 	Vector2i(5, 0),
 		"upkeep": 		{"food": 1, "iron": 1},
-		"atk":			2,
-		"hp":			10,
+		"atk":			7,
+		"hp":			20,
 		"def":          0,
-		"range":		4,  # cells
+		"range":		6,  # cells
 		"speed": 		1,
 		"sprite": 		"assets/units/templates_archer.png",
 		"spriteRes": 	"64,80",
 		"spriteFPS": 	"8",
 		"spriteRow": 	"1",
 		"projectile": 	"assets/units/arrow.png",
+		"projectileFrame": 5,  # attack frame (1-based) the projectile leaves on
 		"type": 		"ranged"
-	},
-	"horseman": {
-		"name":        "Horseman",
-		"description": "Cavalry unit",
-		"cost":        5,
-		"requires":	   ["saddle"],
-		"icon":    	 	Vector2i(10, 0),
-		"upkeep": 		{"food": 1, "horse": 1},
-		"atk":			5,
-		"hp":			50,
-		"def":          1,
-		"speed": 		2,
-		"sprite": 		"assets/units/horseman.png",
-		"spriteRes": 	"64,80",
-		"spriteFPS": 	"8",
-		"spriteRow": 	"1",
-		"type":			"cavalry"
 	},
 	"chariot": {
 		"name":        "Chariot",
@@ -168,13 +157,30 @@ const UNITS: Dictionary = {
 		"requires":	   ["herding"],
 		"icon":    	 	Vector2i(10, 0),
 		"upkeep": 		{"food": 1, "horse": 1},
-		"atk":			2,
-		"hp":			20,
+		"atk":			5,
+		"hp":			40,
 		"def":          1,
 		"speed": 		2,
 		"sprite": 		"assets/units/horseman.png",
 		"spriteRes": 	"64,80",
 		"spriteFPS": 	"12",
+		"spriteRow": 	"1",
+		"type":			"cavalry"
+	},
+	"horseman": {
+		"name":        "Horseman",
+		"description": "Cavalry unit",
+		"cost":        5,
+		"requires":	   ["saddle"],
+		"icon":    	 	Vector2i(10, 0),
+		"upkeep": 		{"food": 1, "horse": 1},
+		"atk":			8,
+		"hp":			80,
+		"def":          2,
+		"speed": 		2,
+		"sprite": 		"assets/units/horseman.png",
+		"spriteRes": 	"64,80",
+		"spriteFPS": 	"8",
 		"spriteRow": 	"1",
 		"type":			"cavalry"
 	},
@@ -185,9 +191,9 @@ const UNITS: Dictionary = {
 		"icon":    	 	Vector2i(10, 0),
 		"requires":	   ["feudalism"],
 		"upkeep": 		{"food": 1, "iron": 1, "horse": 1},
-		"atk":			2,
-		"hp":			20,
-		"def":          1,
+		"atk":			12,
+		"hp":			100,
+		"def":          4,
 		"speed": 		2,
 		"sprite": 		"assets/units/horseman.png",
 		"spriteRes": 	"64,80",
@@ -202,16 +208,19 @@ const UNITS: Dictionary = {
 		"requires":	   ["machinery"],
 		"icon":    	 	Vector2i(5, 0),
 		"upkeep": 		{"copper": 2},
-		"atk":			2,
-		"hp":			10,
+		"atk":			8,
+		"hp":			5,
 		"def":          0,
-		"range":		4,  # cells
-		"speed": 		1,
-		"sprite": 		"assets/units/templates_archer.png",
+		"range":		6,  # cells
+		"speed": 		0.5,
+		"sprite": 		"assets/units/templates_ballista.png",
 		"spriteRes": 	"64,80",
 		"spriteFPS": 	"8",
 		"spriteRow": 	"1",
-		"projectile": 	"assets/units/arrow.png",
+		"projectile": 	"assets/units/ballista-bolt.png",
+		"projectileFrame": 5,  # attack frame (1-based) the projectile leaves on
+		"piercing":		true,  # flies straight through its whole range, hitting every opponent in its path
+		"fireRate":		0.5,   # attacks this many times as often as the default (one per 0.75 s)
 		"type": 		"ranged"
 	},
 	"cannon": {
@@ -221,16 +230,17 @@ const UNITS: Dictionary = {
 		"requires":	   ["ballistics"],
 		"icon":    	 	Vector2i(5, 0),
 		"upkeep": 		{"iron": 2},
-		"atk":			2,
+		"atk":			8,
 		"hp":			10,
 		"def":          0,
 		"range":		4,  # cells
 		"speed": 		1,
-		"sprite": 		"assets/units/templates_archer.png",
+		"sprite": 		"assets/units/templates_ballista.png",
 		"spriteRes": 	"64,80",
 		"spriteFPS": 	"8",
 		"spriteRow": 	"1",
 		"projectile": 	"assets/units/arrow.png",
+		"projectileFrame": 5,  # attack frame (1-based) the projectile leaves on
 		"type": 		"gunpowder"
 	},
 	"artillery": {
@@ -240,16 +250,17 @@ const UNITS: Dictionary = {
 		"requires":	   ["assembly_line"],
 		"icon":    	 	Vector2i(5, 0),
 		"upkeep": 		{"steel": 2},
-		"atk":			2,
+		"atk":			8,
 		"hp":			10,
 		"def":          0,
 		"range":		4,  # cells
 		"speed": 		1,
-		"sprite": 		"assets/units/templates_archer.png",
+		"sprite": 		"assets/units/templates_ballista.png",
 		"spriteRes": 	"64,80",
 		"spriteFPS": 	"8",
 		"spriteRow": 	"1",
 		"projectile": 	"assets/units/arrow.png",
+		"projectileFrame": 5,  # attack frame (1-based) the projectile leaves on
 		"type": 		"gunpowder"
 	},
 	"musketman": {
@@ -269,6 +280,7 @@ const UNITS: Dictionary = {
 		"spriteFPS": 	"8",
 		"spriteRow": 	"1",
 		"projectile": 	"assets/units/arrow.png",
+		"projectileFrame": 5,  # attack frame (1-based) the projectile leaves on
 		"type": 		"gunpowder"
 	},
 	"rifleman": {
@@ -288,6 +300,7 @@ const UNITS: Dictionary = {
 		"spriteFPS": 	"8",
 		"spriteRow": 	"1",
 		"projectile": 	"assets/units/arrow.png",
+		"projectileFrame": 5,  # attack frame (1-based) the projectile leaves on
 		"type": 		"gunpowder"
 	},
 	"tank": {
@@ -307,6 +320,7 @@ const UNITS: Dictionary = {
 		"spriteFPS": 	"8",
 		"spriteRow": 	"1",
 		"projectile": 	"assets/units/arrow.png",
+		"projectileFrame": 5,  # attack frame (1-based) the projectile leaves on
 		"type": 		"gunpowder"
 	},
 }

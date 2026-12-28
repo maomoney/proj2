@@ -39,6 +39,30 @@ var is_preview := false:
 				_sprite_frame = 0
 				_sprite_accum = 0.0
 			queue_redraw()
+# Hand stacks (see HandManager): a card under another of its kind isn't drawn and takes no
+# input; the top one (or a card standing for several, e.g. a group of units dragged off the
+# field) shows how many in an "xN" badge on its top-right corner.
+# Hovered in the hand or shop: drawn with CARD_OUTLINE around it.
+var highlighted := false:
+	set(value):
+		if highlighted != value:
+			highlighted = value
+			queue_redraw()
+var stacked := false:
+	set(value):
+		if stacked != value:
+			stacked = value
+			queue_redraw()
+var stack_count := 1:
+	set(value):
+		if stack_count != value:
+			stack_count = value
+			queue_redraw()
+const COUNT_FONT_SIZE := 16
+const COUNT_BG := Color(0.1, 0.1, 0.1)
+const COUNT_TEXT := Color.WHITE
+const COUNT_H := 14.0
+const COUNT_INSET := 4.0  # badge center's distance in from the card's corner
 # Draws the sell value (half the cost) above the card. Shop toggles this for hovered/dragged hand cards.
 var show_cost := false:
 	set(value):
@@ -98,6 +122,8 @@ const CARD_BG_TEXTURES := {
 }
 const CARD_BG_DEFAULT  := preload("res://assets/cards/card3.png")
 const CARD_BG_SPRITE   := preload("res://assets/cards/cardbg.png")
+# Drawn around a hovered card (hand and shop): 1px bigger than the card on each side.
+const CARD_OUTLINE     := preload("res://assets/cards/card_outline.png")
 # Unit cards' type badge (card data "type"), drawn over the frame at UNIT_TYPE_ICON_POS.
 const UNIT_TYPE_ICONS := {
 	"melee":     preload("res://assets/cards/melee.png"),
@@ -248,7 +274,9 @@ func _tex_region(t: Texture2D, pos: Vector2, size: Vector2, region: Rect2) -> vo
 	draw_texture_rect_region(t, Rect2((pos * _k()).round(), (size * _k()).round()), region)
 
 func _draw() -> void:
-	
+	if stacked:
+		return
+
 	_tex(CARD_BG_SPRITE, Vector2(4,17), Vector2(70.0, 65.0))
 
 	if card_id.is_empty():
@@ -441,6 +469,28 @@ func _draw() -> void:
 		_tex(icon, Vector2(start_x, icon_y), coin_size)
 		_text(Vector2(start_x + coin_size.x + 2.0, icon_center_y + 2.0), num_str, font_size, cost_color)
 
+	if highlighted:
+		var k := scaled_size() / card_size  # the card's draw scale
+		var grow: Vector2 = (CARD_OUTLINE.get_size() - card_size) / 2.0
+		draw_texture_rect(CARD_OUTLINE, Rect2(-grow * k, CARD_OUTLINE.get_size() * k), false, _chrome(Color.WHITE))
+	if stack_count > 1:
+		_draw_stack_count()
+
+# "xN" in a dark box with a white border, centered COUNT_INSET in from the top-right corner;
+# fades with the chrome.
+func _draw_stack_count() -> void:
+	var s := "x%d" % stack_count
+	var text_w := LABEL_FONT.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, COUNT_FONT_SIZE).x
+	var w := maxf(text_w + 6.0, COUNT_H)
+	var center := Vector2(scaled_size().x - COUNT_INSET, COUNT_INSET)
+	var r := Rect2((center - Vector2(w, COUNT_H) / 2.0).round(), Vector2(w, COUNT_H).round())
+	draw_rect(r, _chrome(COUNT_BG))
+	draw_rect(r.grow(-0.5), _chrome(COUNT_TEXT), false, 1.0)
+	var asc := LABEL_FONT.get_ascent(COUNT_FONT_SIZE)
+	var desc := LABEL_FONT.get_descent(COUNT_FONT_SIZE)
+	var baseline := roundf(center.y + (asc - desc) / 2.0)
+	draw_string(LABEL_FONT, Vector2(r.position.x, baseline), s, HORIZONTAL_ALIGNMENT_CENTER, r.size.x, COUNT_FONT_SIZE, _chrome(COUNT_TEXT))
+
 func _load_sprite() -> void:
 	_sprite_tex = null
 	_sprite_frames = 0
@@ -478,7 +528,7 @@ func _process(delta: float) -> void:
 
 func _input(event: InputEvent) -> void:
 	# A card freed this frame (e.g. just sold) can still get events before deletion
-	if preview_only or is_queued_for_deletion() or not is_visible_in_tree():
+	if preview_only or stacked or is_queued_for_deletion() or not is_visible_in_tree():
 		return
 	if GameState.input_blocked:
 		if _hovered:
@@ -498,7 +548,7 @@ func _input(event: InputEvent) -> void:
 			mouse_exited.emit()
 
 func _unhandled_input(event: InputEvent) -> void:
-	if preview_only or is_queued_for_deletion() or not is_visible_in_tree() or GameState.input_blocked:
+	if preview_only or stacked or is_queued_for_deletion() or not is_visible_in_tree() or GameState.input_blocked:
 		return
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 		var local := to_local(event.position)

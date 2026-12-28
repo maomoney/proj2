@@ -10,13 +10,6 @@ const CARD_SCRIPT := preload("res://card.gd")
 const DRAG_THRESHOLD := 4.0
 const BOX_FILL := Color(1.0, 1.0, 1.0, 0.1)
 const BOX_LINE := Color.WHITE
-# "xN" badge on the dragged card's top-right corner while a group is over the hand.
-const COUNT_FONT := preload("res://assets/game_font.tres")
-const COUNT_FONT_SIZE := 16
-const COUNT_BG := Color(0.1, 0.1, 0.1)
-const COUNT_TEXT := Color.WHITE
-const COUNT_H := 14.0
-const COUNT_INSET := 4.0  # badge center's distance in from the card's corner
 # After combat, surplus resources sell one at a time, each with a float text rising toward its
 # gold row label from this far below it, before the summary opens.
 const SELL_INTERVAL := 0.5
@@ -43,10 +36,9 @@ var _top_layer: CanvasLayer
 var _dragged: Array[Unit] = []
 # Where the grabbed unit is held, relative to its position (grid-local).
 var _drag_grab := Vector2.ZERO
-# Card shown in place of the dragged units while they are over the hand (the grabbed one's).
+# Card shown in place of the dragged units while they are over the hand (the grabbed one's),
+# its "xN" badge (Card.stack_count) counting them when there are several.
 var _drag_card: Node2D = null
-# Its "xN" badge (a child, so it moves with it) when dragging several units; else null.
-var _drag_count: Node2D = null
 # Running combat, or null during placement.
 var _battle: Battle = null
 # Gold and science when combat started. A save during or after combat reloads to before it
@@ -212,8 +204,6 @@ func _update_drag() -> void:
 		_drag_card.position = get_viewport().get_mouse_position() - _drag_card.drag_offset
 		var card_shown: bool = _drag_card.chrome_alpha > 0.0
 		_drag_card.visible = card_shown
-		if _drag_count != null:
-			_drag_count.modulate.a = _drag_card.chrome_alpha  # fades in with the card
 		for u in _dragged:
 			u.visible = not card_shown
 		_grid.show_lines = true
@@ -332,25 +322,7 @@ func _pick_up(group: Array[Unit]) -> void:
 	_drag_card.chrome_alpha = 0.0
 	_drag_card.set_chrome_visible(false)
 	_drag_card.drag_offset = _drag_card.scaled_size() / 2.0
-	_drag_count = null
-	if _dragged.size() > 1:
-		_drag_count = Node2D.new()
-		_drag_count.position = Vector2(_drag_card.scaled_size().x - COUNT_INSET, COUNT_INSET)
-		_drag_count.draw.connect(_draw_count.bind(_drag_count, _dragged.size()))
-		_drag_card.add_child(_drag_count)
-
-# "xN" in a dark box with a white border, centered on the badge's origin.
-func _draw_count(badge: Node2D, n: int) -> void:
-	var s := "x%d" % n
-	var text_w := COUNT_FONT.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, COUNT_FONT_SIZE).x
-	var w := maxf(text_w + 6.0, COUNT_H)
-	var r := Rect2(Vector2(-w / 2.0, -COUNT_H / 2.0).round(), Vector2(w, COUNT_H).round())
-	badge.draw_rect(r, COUNT_BG)
-	badge.draw_rect(r.grow(-0.5), COUNT_TEXT, false, 1.0)
-	var asc := COUNT_FONT.get_ascent(COUNT_FONT_SIZE)
-	var desc := COUNT_FONT.get_descent(COUNT_FONT_SIZE)
-	var baseline := roundf((asc - desc) / 2.0)
-	badge.draw_string(COUNT_FONT, Vector2(r.position.x, baseline), s, HORIZONTAL_ALIGNMENT_CENTER, r.size.x, COUNT_FONT_SIZE, COUNT_TEXT)
+	_drag_card.stack_count = _dragged.size()
 
 # Released over the hand: each unit back to a card. Where every unit lands on a player cell
 # that's free or holds another player unit: they move there, the units they land on swapping
@@ -362,13 +334,14 @@ func _drop_units() -> void:
 	var card_pos := _drag_card.position
 	_drag_card.queue_free()
 	_drag_card = null
-	_drag_count = null
 	if _over_hand():
+		# Into the hand from where the dragged card was, not from below the screen: one card
+		# per kind, badged with how many, joining its stack on arrival.
+		var ids: Array[String] = []
 		for u in units:
-			_hand.add_card(u.card_id)
-			# Slide into the hand from where the dragged card was, not from below the screen.
-			_hand.hand_nodes[-1].position = card_pos
+			ids.append(u.card_id)
 			u.queue_free()
+		_hand.add_cards(ids, card_pos)
 	else:
 		var cells := _drop_cells(units)
 		var swaps := _swaps(units, cells)

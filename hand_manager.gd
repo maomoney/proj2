@@ -15,6 +15,12 @@ const TRANSITION_T     := 0.3
 const DEAL_INTERVAL    := 0.12
 # strip_card_above_hand: the card strips once its top edge rises this far above the top of the hand (negative = below).
 const STRIP_THRESHOLD_Y := 60.0
+# Cards of the same kind share one slot, as a stack: only its top card (the first of them in
+# hand_nodes that has settled) is drawn and takes input, with an "xN" badge for the stack's
+# size (Card.stacked, Card.stack_count). Each card is still its own node in hand_nodes and
+# hand_cards, so saves and removal are unchanged, and dragging takes one card at a time. A
+# card that's dragged, or on its way into its slot (dealt, added, returned after a drag), is
+# loose: drawn on its own, it joins its stack when it arrives (see _settle).
 
 signal sell_requested(card: Node2D)
 signal card_drag_started
@@ -81,16 +87,8 @@ func spawn() -> void:
 	if hand_cards.is_empty():
 		return
 	for i in hand_cards.size():
-		var card := Node2D.new()
-		card.set_script(CARD_SCRIPT)
-		card.name    = "Hand%d" % i
-		card.card_id = hand_cards[i] as String
-		_parent.add_child(card)
-		card.z_index = i
-		card.set_meta("hand_index", i)
-		card.scale = Vector2(HAND_BASE_SCALE, HAND_BASE_SCALE)
-		_connect_hover(card, i)
-		hand_nodes.append(card)
+		hand_nodes.append(_new_card(hand_cards[i] as String, i))
+	_reindex()
 	for card in hand_nodes:
 		if _is_shown(card):
 			card.position = slot_position(card)
@@ -110,6 +108,7 @@ func set_filter(filter: Callable) -> Tween:
 		unhover(hc)
 	_free_preview()
 	card_filter = filter
+	_restack()
 	var tw := _parent.create_tween().set_parallel(true)
 	tw.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN_OUT)
 	tw.tween_interval(TRANSITION_T)  # keeps the tween valid when nothing moves
@@ -132,56 +131,82 @@ func process_drag() -> void:
 		return
 	if strip_card_above_hand:
 		card.set_chrome_visible(card.global_position.y >= hand_top_y() - STRIP_THRESHOLD_Y)
-	var shown := _shown_nodes()
-	if shown.size() <= 1:
+	var ids := _slot_ids()
+	if ids.size() <= 1:
 		return
+	# The card's whole stack moves with it (the rest of it tweens to the new slot), so stacks
+	# rearrange like single cards; the card rejoins it there.
+	var shown := _shown_nodes()
 	var card_w := 100.0 * HAND_BASE_SCALE
 	var drag_center_x := card.position.x + card_w / 2.0
 	var target_slot := 0
 	var min_dist    := INF
-	for j in shown.size():
+	for j in ids.size():
 		var slot_cx := card_position(j).x + card_w / 2.0
 		var d       := absf(drag_center_x - slot_cx)
 		if d < min_dist:
 			min_dist    = d
 			target_slot = j
-	if target_slot == shown.find(card):
+	if target_slot == ids.find(card.card_id):
 		return
-	shown.erase(card)
-	shown.insert(target_slot, card)
-	# Shown cards permute among the hand indices they already occupy; hidden cards stay put.
+	ids.erase(card.card_id)
+	ids.insert(target_slot, card.card_id)
+	# Shown cards, grouped in the new slot order, permute among the hand indices they already
+	# occupy; hidden cards stay put.
+	var ordered: Array[Node2D] = []
+	for id in ids:
+		for n in shown:
+			if n.card_id == id:
+				ordered.append(n)
 	var k := 0
 	for i in hand_nodes.size():
 		if _is_shown(hand_nodes[i]):
-			hand_nodes[i] = shown[k]
+			hand_nodes[i] = ordered[k]
 			k += 1
 	_reindex()
 	for n in shown:
 		if n != card:
 			_tween_to_slot(n, HAND_TWEEN_T)
 
-func add_card(card_id: String) -> void:
-	hand_cards.append(card_id)
-	var i := hand_cards.size() - 1
-	var card := Node2D.new()
-	card.set_script(CARD_SCRIPT)
-	card.name    = "Hand%d" % i
-	card.card_id = card_id
-	_parent.add_child(card)
-	card.z_index = i
-	card.set_meta("hand_index", i)
-	card.scale = Vector2(HAND_BASE_SCALE, HAND_BASE_SCALE)
-	_connect_hover(card, i)
-	hand_nodes.append(card)
-	if not _is_shown(card):
-		card.position = _below_viewport(card_position(0))
-		card.visible  = false
-		return
-	# Start below the viewport, then tween all shown cards to their updated slots
-	card.position = _below_viewport(slot_position(card))
-	card.rotation = slot_rotation(card)
+# Adds a card to the hand. It slides in from below the viewport, or from `from` (a position
+# in the parent, e.g. where a card dragged from the field was let go), and joins its stack
+# when it arrives. Returns the card.
+func add_card(card_id: String, from: Variant = null) -> Node2D:
+	return add_cards([card_id], from)[0]
+
+# Adds several cards at once, all from the same place: each kind flies in as one card, its
+# badge showing how many, and joins its stack on arrival. Returns the cards, in order.
+func add_cards(card_ids: Array[String], from: Variant = null) -> Array[Node2D]:
+	var added: Array[Node2D] = []
+	var leads := {}  # card_id -> the card of that kind drawn while they fly in
+	for card_id in card_ids:
+		var card := _new_card(card_id, hand_nodes.size())
+		hand_nodes.append(card)
+		added.append(card)
+		if not _is_shown(card):
+			card.position = _below_viewport(card_position(0))
+			card.visible  = false
+			continue
+		card.set_meta("loose", true)
+		if leads.has(card_id):
+			card.set_meta("carried_by", leads[card_id])
+		else:
+			leads[card_id] = card
+	_reindex()
+	for card in added:
+		if not card.visible:
+			continue
+		var slot := slot_position(card)
+		card.position = (from as Vector2) if from != null else _below_viewport(slot)
+		card.rotation = slot_rotation(card)
+	# Tween all shown cards to their updated slots; the leads settle when they arrive.
 	for n in _shown_nodes():
-		_tween_to_slot(n, HAND_TWEEN_T * 3)
+		if n.has_meta("carried_by"):
+			continue
+		var tw := _tween_to_slot(n, HAND_TWEEN_T * 3)
+		if leads.values().has(n):
+			tw.chain().tween_callback(_settle.bind(n))
+	return added
 
 # Clears the hand and slides the given cards in one at a time via add_card.
 func deal(card_ids: Array[String]) -> void:
@@ -213,6 +238,11 @@ func remove_card(card: Node2D) -> void:
 
 func remove_and_reindex(card: Node2D) -> void:
 	hand_nodes.erase(card)
+	for n in hand_nodes:  # cards it carried in join their stack now
+		if _carrier(n) == card:
+			n.remove_meta("carried_by")
+			n.remove_meta("loose")
+			n.position = slot_position(n)
 	if hand_card_hovered == card:
 		hand_card_hovered = null
 	_free_preview()
@@ -232,12 +262,20 @@ func _shown_nodes() -> Array[Node2D]:
 	out.assign(hand_nodes.filter(_is_shown))
 	return out
 
-func _shown_count() -> int:
-	return _shown_nodes().size()
+# The card ids that have a slot, in hand order: one per kind among the shown cards (a stack).
+func _slot_ids() -> Array[String]:
+	var out: Array[String] = []
+	for n in hand_nodes:
+		if _is_shown(n) and not out.has(n.card_id):
+			out.append(n.card_id)
+	return out
 
-# Index of the card among shown cards (its layout slot).
+func _shown_count() -> int:
+	return _slot_ids().size()
+
+# Index of the card's stack among the slots (its layout slot).
 func _slot(card: Node2D) -> int:
-	return _shown_nodes().find(card)
+	return _slot_ids().find(card.card_id)
 
 func slot_position(card: Node2D) -> Vector2:
 	return card_position(_slot(card))
@@ -250,16 +288,19 @@ func _below_viewport(pos: Vector2) -> Vector2:
 
 # Tints a card red and fades it back; for a drop that's refused, before it returns to the hand.
 func flash_reject(card: Node2D) -> void:
-	# Only the color channels, so hover's alpha changes during the fade still apply.
+	# Only the color channels, leaving the card's alpha as it is.
 	card.modulate = Color(REJECT_FLASH_COLOR, card.modulate.a)
 	var tw := _parent.create_tween().set_parallel(true).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
 	for ch in ["r", "g", "b"]:
 		tw.tween_property(card, "modulate:" + ch, 1.0, REJECT_FLASH_T)
 
-# Tweens a card back to its place in the hand, at its normal size.
+# Tweens a card back to its place in the hand, at its normal size; it rejoins its stack there.
 func return_to_slot(card: Node2D) -> void:
+	card.set_meta("loose", true)
+	_restack()
 	var tw := _tween_to_slot(card, HAND_TWEEN_T)
 	tw.tween_property(card, "scale", Vector2(HAND_BASE_SCALE, HAND_BASE_SCALE), HAND_TWEEN_T)
+	tw.chain().tween_callback(_settle.bind(card))
 
 func _tween_to_slot(card: Node2D, t: float) -> Tween:
 	var tw := _parent.create_tween().set_parallel(true)
@@ -267,13 +308,102 @@ func _tween_to_slot(card: Node2D, t: float) -> Tween:
 	tw.tween_property(card, "rotation", slot_rotation(card), t)
 	return tw
 
-# Syncs hand_cards, hand_index and z order to hand_nodes.
+# Syncs hand_cards, hand_index and z order to hand_nodes, after grouping each kind's shown
+# cards together (in slot order, among the indices shown cards hold); then restacks.
 func _reindex() -> void:
+	var shown := _shown_nodes()
+	var ordered: Array[Node2D] = []
+	for id in _slot_ids():
+		for n in shown:
+			if n.card_id == id:
+				ordered.append(n)
+	var k := 0
+	for i in hand_nodes.size():
+		if _is_shown(hand_nodes[i]):
+			hand_nodes[i] = ordered[k]
+			k += 1
 	hand_cards.clear()
 	for i in hand_nodes.size():
 		hand_nodes[i].set_meta("hand_index", i)
 		hand_nodes[i].z_index = i
 		hand_cards.append(hand_nodes[i].card_id)
+	_restack()
+
+# Dragged, or on its way into its slot: drawn on its own, not part of its stack.
+func _is_loose(card: Node2D) -> bool:
+	return card.dragging or card == _hand_card_dragging or card.has_meta("loose")
+
+# Marks each stack's top card (the first settled one of its kind) and its count, hides the
+# cards under it, and keeps loose cards above the stacks; cards carried in by a loose one
+# (add_cards) are hidden under it and counted on its badge.
+func _restack() -> void:
+	var tops := {}    # card_id -> top card
+	var counts := {}  # card_id -> settled shown cards of that kind
+	for n in hand_nodes:
+		if not _is_shown(n) or _is_loose(n):
+			continue
+		if not tops.has(n.card_id):
+			tops[n.card_id] = n
+		counts[n.card_id] = int(counts.get(n.card_id, 0)) + 1
+	for i in hand_nodes.size():
+		var n := hand_nodes[i]
+		if _is_loose(n):
+			n.stacked = n.has_meta("carried_by")
+			n.stack_count = 1 + hand_nodes.filter(func(o: Node2D) -> bool:
+				return _carrier(o) == n).size()
+			n.z_index = hand_nodes.size() + i  # above the stacks it flies over
+			continue
+		var top: Node2D = tops.get(n.card_id)
+		n.stacked = top != null and top != n
+		n.stack_count = int(counts.get(n.card_id, 1)) if top == n else 1
+		if n.stacked and n._hovered:
+			n._hovered = false
+			if hand_card_hovered == n:
+				hand_card_hovered = null
+				unhover(n)
+
+# A loose card (and any it carried in) arrived at its slot: it joins the end of its stack.
+func _settle(card: Node2D) -> void:
+	if not is_instance_valid(card) or not hand_nodes.has(card):
+		return
+	var group: Array[Node2D] = [card]
+	for n in hand_nodes:
+		if _carrier(n) == card:
+			group.append(n)
+	var at := hand_nodes.find(card)  # where it was, if it's the only one of its kind
+	for n in group:
+		n.remove_meta("loose")
+		n.remove_meta("carried_by")
+		hand_nodes.erase(n)
+	at = mini(at, hand_nodes.size())
+	# Else after the last other card of its kind.
+	for i in range(hand_nodes.size() - 1, -1, -1):
+		if hand_nodes[i].card_id == card.card_id:
+			at = i + 1
+			break
+	for j in group.size():
+		hand_nodes.insert(at + j, group[j])
+	for n in group:
+		if n != card:
+			n.position = slot_position(n)
+			n.rotation = slot_rotation(n)
+	_reindex()
+
+# The loose card a card is being carried in under (add_cards), or null.
+static func _carrier(card: Node2D) -> Node2D:
+	return card.get_meta("carried_by") if card.has_meta("carried_by") else null
+
+func _new_card(card_id: String, i: int) -> Node2D:
+	var card := Node2D.new()
+	card.set_script(CARD_SCRIPT)
+	card.name    = "Hand%d" % i
+	card.card_id = card_id
+	_parent.add_child(card)
+	card.z_index = i
+	card.set_meta("hand_index", i)
+	card.scale = Vector2(HAND_BASE_SCALE, HAND_BASE_SCALE)
+	_connect_hover(card, i)
+	return card
 
 func card_angle(index: int) -> float:
 	var n := _shown_count()
@@ -318,7 +448,7 @@ func drop_card(card: Node2D) -> void:
 func unhover(card: Node2D) -> void:
 	if not card.dragging:
 		card.show_cost = false
-	card.modulate.a = 1.0
+	card.highlighted = false
 	_free_preview()
 	drop_card(card)
 	var tw := _parent.create_tween().set_parallel(true)
@@ -343,6 +473,7 @@ func _connect_hover(card: Node2D, base_z: int) -> void:
 			hc.drag_started.emit()
 			return
 		_hand_card_dragging = card
+		_restack()  # the next card of its kind tops the stack
 		card.rotation = 0.0
 		card.show_cost = show_sell_value
 		lift_card(card)
@@ -405,7 +536,7 @@ func _free_preview() -> void:
 func _hover(card: Node2D) -> void:
 	hand_card_hovered = card
 	_free_preview()
-	card.modulate.a = 0.5
+	card.highlighted = true
 	_parent.create_tween().tween_property(card, "position", slot_position(card) + Vector2(0.0, -HAND_LIFT), HAND_TWEEN_T)
 	if suppress_preview:
 		return

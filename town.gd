@@ -276,9 +276,8 @@ func _drop_worker() -> void:
 	if changes.is_empty() or not _change_workers(changes):
 		return
 	if over_hand:
-		_hand.add_card(CardData.WORKER_ID)
 		# Slide into the hand from where the dragged card was, not from below the screen.
-		_hand.hand_nodes[-1].position = card_pos
+		_hand.add_card(CardData.WORKER_ID, card_pos)
 		GameState.hand_cards.assign(_hand.hand_cards)
 	else:
 		_select_cell(to)

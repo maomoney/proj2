@@ -3,6 +3,7 @@ class_name Unit
 
 signal cycle_finished   # a looping animation (idle/move/attack) completed one cycle
 signal death_finished   # the death animation reached its last frame
+signal released         # the attack animation reached release_frame: a ranged unit lets fly
 
 enum Anim { IDLE, ATTACK, MOVE, DEATH }
 enum Dir { RIGHT, LEFT, UP, DOWN }
@@ -106,10 +107,16 @@ var hp := 0.0:
 		_refresh_health_bar()
 var max_hp := 0.0
 var def := 0
-var speed := 0
+var speed := 0.0  # card "speed": walking pace (see Battle.SPEED_PX), may be fractional (e.g. 1.5)
 # How many cells away (diagonals counting as 1) the unit can hit: its "range" stat, else melee.
 var attack_range := MELEE_RANGE
 var projectile_tex: Texture2D = null  # card "projectile": shot at the target instead of a melee hit
+# Attack frame (0-based) a ranged unit lets its projectile fly on, emitting `released`: card
+# "projectileFrame" (1-based, as the sprite editor counts), or -1 for the end of the cycle.
+var release_frame := -1
+# Card "piercing": the projectile flies straight to the end of the unit's range, hitting every
+# opponent in its path (see Battle._shoot_piercing).
+var piercing := false
 # Set before combat: seconds the unit stays put once combat starts (it still attacks
 # anything that comes within range). 0: moves right away.
 var hold_position_seconds := 0.0:
@@ -136,8 +143,15 @@ var anim := Anim.IDLE
 # attack cycles time the hits, so they must follow the battle's clock, not the frame rate.
 var sim_clock := false
 var dir := Dir.RIGHT
-# Walk animation speed multiplier, matching the walking speed (e.g. slowed in forest).
+# Walk animation speed multiplier, matching the walking speed (unit speed, forest, fleeing).
 var move_anim_scale := 1.0
+# Card "fireRate": attack animation speed multiplier, so attacks (one per cycle) come this many
+# times as often as the default (e.g. 0.5: half as often, a cycle twice as long).
+var fire_rate := 1.0
+# Card "type" (melee, ranged, cavalry, ...), and card "atkBonus": unit type -> extra atk this
+# unit deals to units of that type (see atk_against).
+var unit_type := ""
+var atk_bonus := {}
 
 var _tex: Texture2D = null
 var _frame_size := CardData.DEFAULT_SPRITE_RES
@@ -310,9 +324,14 @@ func _load_data() -> void:
 		var bonus := GameState.unit_bonus(card_id)
 		atk += bonus["atk"]
 		def += bonus["def"]
-	speed = int(data.get("speed", 0))
+	speed = float(data.get("speed", 0.0))
 	attack_range = int(data.get("range", MELEE_RANGE))
 	projectile_tex = _load_tex(data.get("projectile", ""))
+	release_frame = int(data.get("projectileFrame", 0)) - 1 if projectile_tex != null else -1
+	piercing = projectile_tex != null and bool(data.get("piercing", false))
+	fire_rate = maxf(0.01, float(data.get("fireRate", 1.0)))
+	unit_type = str(data.get("type", ""))
+	atk_bonus = data.get("atkBonus", {})
 	var tex := _load_tex(data.get("sprite", ""))
 	if tex == null:
 		return
@@ -368,11 +387,33 @@ func _update_row() -> void:
 	_row = row
 	flip_h = facing_left and row in MIRRORED_ROWS
 
+# Seconds until the current attack's blow: its release frame for a ranged unit with one (INF
+# once it's passed this cycle: the shot is already away), else the end of the cycle.
+func strike_time_left() -> float:
+	if anim != Anim.ATTACK or release_frame < 0:
+		return cycle_time_left()
+	if _frame >= release_frame:
+		return INF
+	return maxf(0.0, float(release_frame - _frame) / _anim_fps() - _accum)
+
 # Seconds until the current looping animation (idle, move, attack) next completes a cycle,
 # i.e. emits cycle_finished.
 func cycle_time_left() -> float:
-	var fps: float = ANIM_FPS[anim] * (move_anim_scale if anim == Anim.MOVE else 1.0)
-	return maxf(0.0, float(_cycle_len() - _frame) / fps - _accum)
+	return maxf(0.0, float(_cycle_len() - _frame) / _anim_fps() - _accum)
+
+# Attack against other: atk plus any bonus against other's type (e.g. a Spearman vs cavalry).
+func atk_against(other: Unit) -> int:
+	return atk + int(atk_bonus.get(other.unit_type, 0))
+
+# Frames per second the current animation plays at: walking scaled by move_anim_scale,
+# attacking by fire_rate.
+func _anim_fps() -> float:
+	var fps: float = ANIM_FPS[anim]
+	if anim == Anim.MOVE:
+		fps *= move_anim_scale
+	elif anim == Anim.ATTACK:
+		fps *= fire_rate
+	return fps
 
 func _cycle_len() -> int:
 	return _frames if _frames > 1 else FALLBACK_CYCLE_FRAMES
@@ -386,7 +427,7 @@ func _process(delta: float) -> void:
 # Moves the animation on by delta seconds, emitting cycle_finished / death_finished as they
 # come up. Called every frame, unless sim_clock (then by the battle, in its fixed steps).
 func advance_anim(delta: float) -> void:
-	var fps: float = ANIM_FPS[anim] * (move_anim_scale if anim == Anim.MOVE else 1.0)
+	var fps := _anim_fps()
 	_accum += delta
 	var advance := int(_accum * fps)
 	if advance <= 0:
@@ -401,10 +442,13 @@ func advance_anim(delta: float) -> void:
 			death_finished.emit()
 			create_tween().tween_property(self, "modulate:a", 0.0, DEATH_FADE_T)
 	else:
-		_frame += advance
-		while _frame >= cycle:
-			_frame -= cycle
-			cycle_finished.emit()
+		for i in advance:  # frame by frame, so none of the signals' frames is skipped
+			_frame += 1
+			if _frame >= cycle:
+				_frame = 0
+				cycle_finished.emit()
+			if anim == Anim.ATTACK and _frame == release_frame:
+				released.emit()
 	queue_redraw()
 
 # Drawn 1:1 (no resizing). The center of the frame's top square, e.g. (32, 32) in a

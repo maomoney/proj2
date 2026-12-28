@@ -18,10 +18,11 @@ class_name Battle
 # once combat starts, attacking any opponent that comes within range.
 #
 # Units with a "projectile" (e.g. bowmen) shoot it at the end of each attack cycle; the
-# damage lands when it does.
+# damage lands when it does. A "piercing" one (e.g. the ballista's bolt) flies straight past
+# its target to the end of the shooter's range, hitting every opponent it passes.
 #
-# Enemies loot: one arriving on a cell of a building not yet looted this battle, and not
-# guarded (a player unit on it or on a cell next to it, diagonals included), takes
+# Enemies loot, each at most once a battle: one that hasn't looted yet, arriving on a cell of
+# a building not yet looted this battle, and not guarded (a player unit on it or on a cell next to it, diagonals included), takes
 # LOOT_FRACTION of the building's shop cost in gold (looted), and carries it (Unit.loot) until
 # it's killed, which gives it back (loot_returned). Once FLEE_THRESHOLD or less of the enemies
 # that started are left, the rest flee: they stop fighting and head for the battlefield's edge
@@ -65,6 +66,23 @@ const LAST_STRIKE_T := 0.3
 # what happens: units' attack cycles and projectiles are stepped with it (sim_clock).
 const TICK := 1.0 / 60.0
 const MAX_TICKS := 16
+# A swing (attack cycle) started on a target in range is finished, and lands, as long as the
+# target is within this many cells beyond the attacker's range when it ends: a target stepping
+# away mid-swing (e.g. fleeing) still takes the blow instead of the attacker giving chase.
+const SWING_GRACE := 1
+# Walking speed (and walk animation speed) of fleeing enemies, so they can be caught: at this
+# pace a step outlasts an attack cycle, so one stepping away mid-swing stays within SWING_GRACE.
+const FLEE_SPEED := 0.8
+# Seconds a unit that found no way forward (no route, or its next cell taken) waits before
+# looking for a route again. It still re-targets and attacks every tick meanwhile; only the
+# path search, the battle's costliest step, is throttled.
+const REPLAN_DELAY := 0.15
+# Cells beyond the fighters' bounding box a route may use (see _route_bounds): it keeps a
+# search for a boxed-in target from flooding the whole field.
+const ROUTE_MARGIN := 6
+# A piercing projectile's speed (px/s), and how close (px) it must pass to a unit's body to hit it.
+const PIERCE_SPEED := 400.0
+const PIERCE_RADIUS := BattleGrid.CELL_SIZE * 0.5
 # Seconds an escaping enemy takes to fade from the field.
 const ESCAPE_FADE_T := 0.4
 
@@ -77,6 +95,8 @@ class Fighter:
 	var from_cell := Vector2i.ZERO  # while moving: the neighbor it left
 	var fleeing := false       # an enemy heading for the edge to escape (see FLEE_THRESHOLD)
 	var idle_time := 0.0       # seconds an enemy has stood idle in a row (see IDLE_FLEE_THRESHOLD)
+	var replan_left := 0.0     # seconds until it may search for a route again (see REPLAN_DELAY)
+	var has_looted := false    # an enemy that took gold from a building: it loots no more (see _loot)
 	# Killed mid-swing (see LAST_STRIKE_T): seconds until it dies anyway if its last strike
 	# hasn't landed by then; -1 while it isn't dying. A dying unit no longer moves or decides.
 	var dying_left := -1.0
@@ -96,6 +116,7 @@ var gold_returned := 0   # what killed enemies gave back
 var _escape_cells: Array[Vector2i] = []  # the field's edge, where fleeing enemies leave it
 var _projectiles: Array[Projectile] = []  # in flight, stepped with the battle
 var _clock := 0.0  # real time scaled by the playback speed, not yet stepped through
+var _route_bounds := Rect2i()  # where routes may go this tick: the fighters' box plus ROUTE_MARGIN
 
 func start(grid: BattleGrid, players: Array, enemies: Array) -> void:
 	_grid = grid
@@ -143,6 +164,8 @@ func _add(u: Unit, enemy: bool) -> void:
 	u.show_health = true
 	u.hold_left = u.hold_position_seconds
 	u.cycle_finished.connect(_on_cycle_finished.bind(f))
+	if u.release_frame >= 0:
+		u.released.connect(_on_released.bind(f))
 	u.sim_clock = true
 	_fighters.append(f)
 	_occupant[f.cell] = f
@@ -175,6 +198,8 @@ func _tick(delta: float) -> void:
 	for f in _fighters:
 		if f.unit.hold_left > 0.0:
 			f.unit.hold_left -= delta
+		f.replan_left = maxf(0.0, f.replan_left - delta)
+	_route_bounds = _fighters_box().grow(ROUTE_MARGIN)
 	for f in _fighters.duplicate():
 		if not f.unit.alive:
 			continue
@@ -201,7 +226,10 @@ func _step(f: Fighter, delta: float) -> void:
 			var leaving := d > half + EPS  # still in the first half (the cell left)
 			var here := f.from_cell if leaving else f.cell
 			var slow := FOREST_SPEED if _grid.has_tree(here) else 1.0
-			f.unit.move_anim_scale = slow
+			if f.fleeing:
+				slow *= FLEE_SPEED
+			# Walk animation pace matches the ground speed: speed 2 (cavalry) steps twice as fast.
+			f.unit.move_anim_scale = slow * f.unit.speed
 			var v := SPEED_PX * f.unit.speed * slow
 			var seg := d - half if leaving else d  # to the cells' border, or to the center
 			if seg > v * time:
@@ -217,10 +245,12 @@ func _step(f: Fighter, delta: float) -> void:
 		if not _decide(f):
 			return
 
-# An enemy arriving on a building's cell loots it, if no one has this battle and no player unit
-# guards it (see _guarded): LOOT_FRACTION of its shop cost (even past the player's gold, which
+# An enemy arriving on a building's cell loots it, if the enemy hasn't looted yet this battle,
+# no one has looted the building, and no player unit guards it (see _guarded): LOOT_FRACTION of its shop cost (even past the player's gold, which
 # can go negative), carried until the enemy dies or escapes. A guarded building stays unlooted for later.
 func _loot(f: Fighter) -> void:
+	if f.has_looted:
+		return
 	var card_id := _grid.building_at(f.cell)
 	if card_id.is_empty() or _grid.is_looted(f.cell) or _guarded(f.cell):
 		return
@@ -228,6 +258,7 @@ func _loot(f: Fighter) -> void:
 	var cost := int(CardData.get_all().get(card_id, {}).get("cost", 0))
 	var amount := floori(cost * LOOT_FRACTION)
 	if amount > 0:
+		f.has_looted = true
 		f.unit.loot += amount
 		gold_looted += amount
 		looted.emit(f.unit, amount)
@@ -271,6 +302,8 @@ func _flee(f: Fighter) -> bool:
 	if f.cell in _escape_cells:
 		_escape(f)
 		return false
+	if f.replan_left > 0.0:
+		return false
 	var blocked := {}
 	var goals := {}
 	for o in _fighters:
@@ -279,10 +312,11 @@ func _flee(f: Fighter) -> bool:
 	for c in _escape_cells:
 		if _occupant.get(c, f) == f:
 			goals[c] = true
-	var path := _route(f.cell, goals, blocked, _dir_vec(f.unit.dir))
+	var path := _route(f.cell, goals, blocked, _dir_vec(f.unit.dir), Rect2i())  # to the edge: unbounded
 	var next := path[1] if path.size() >= 2 else BattleGrid.NO_CELL
 	if next == BattleGrid.NO_CELL or _occupant.has(next) or f.unit.speed <= 0:
 		f.unit.play(Unit.Anim.IDLE, f.unit.dir)
+		f.replan_left = REPLAN_DELAY
 		return false
 	_set_off(f, next)
 	return true
@@ -317,6 +351,10 @@ func _set_off(f: Fighter, next: Vector2i) -> void:
 func _decide(f: Fighter) -> bool:
 	if f.fleeing:
 		return _flee(f)
+	# Mid-swing at a target that may have stepped out of range: finish the swing (SWING_GRACE).
+	if _swing_reaches(f):
+		f.unit.play(Unit.Anim.ATTACK, _attack_dir(f.target.cell - f.cell))
+		return false
 	if f.unit.hold_left > 0.0:
 		f.target = _target_in_range(f)
 		if f.target == null:
@@ -331,10 +369,14 @@ func _decide(f: Fighter) -> bool:
 	if _in_range(f, f.target):
 		_attack_or_await(f)
 		return false
+	if f.replan_left > 0.0:  # found no way forward a moment ago
+		f.unit.play(Unit.Anim.IDLE, f.unit.dir)
+		return false
 	var next := _next_cell(f)
-	# No route right now, or the next cell is being entered: wait and try again next frame.
+	# No route right now, or the next cell is being entered: wait and try again shortly.
 	if next == BattleGrid.NO_CELL or _occupant.has(next) or f.unit.speed <= 0:
 		f.unit.play(Unit.Anim.IDLE, f.unit.dir)
+		f.replan_left = REPLAN_DELAY
 		return false
 	_set_off(f, next)
 	return true
@@ -357,9 +399,14 @@ static func _dist(a: Vector2i, b: Vector2i) -> int:
 static func _reach_dist(a: Vector2i, b: Vector2i) -> int:
 	return maxi(absi(a.x - b.x), absi(a.y - b.y))
 
-# Whether f can hit o: o's cell is within f's range (diagonals included).
-func _in_range(f: Fighter, o: Fighter) -> bool:
-	return _reach_dist(f.cell, o.cell) <= f.unit.attack_range
+# Whether f can hit o: o's cell is within f's range (diagonals included), plus extra cells.
+func _in_range(f: Fighter, o: Fighter, extra := 0) -> bool:
+	return _reach_dist(f.cell, o.cell) <= f.unit.attack_range + extra
+
+# Whether f is mid-swing at a living target still within its range plus SWING_GRACE.
+func _swing_reaches(f: Fighter) -> bool:
+	return f.unit.anim == Unit.Anim.ATTACK and not f.moving and f.target != null \
+		and f.target.unit.alive and _in_range(f, f.target, SWING_GRACE)
 
 # Keeps the current target while it's in range; otherwise the closest opponent (any one in
 # range first), but the current target is kept unless another is clearly closer.
@@ -431,14 +478,14 @@ func _next_cell(f: Fighter) -> Vector2i:
 		if o != f and not o.moving:
 			blocked[o.cell] = true
 	var heading := _dir_vec(f.unit.dir)
-	var path := _route(f.cell, _goal_cells(f, f.target), blocked, heading)
+	var path := _route(f.cell, _goal_cells(f, f.target), blocked, heading, _route_bounds)
 	if path.is_empty():
 		# The closest opponent is walled in: head for whichever opponent is nearest by path.
 		var goals := {}
 		for o in _fighters:
 			if o.enemy != f.enemy:
 				goals.merge(_goal_cells(f, o))
-		path = _route(f.cell, goals, blocked, heading)
+		path = _route(f.cell, goals, blocked, heading, _route_bounds)
 	return path[1] if path.size() >= 2 else BattleGrid.NO_CELL
 
 # Unoccupied passable cells (f's own aside) from which f could hit target.
@@ -452,6 +499,14 @@ func _goal_cells(f: Fighter, target: Fighter) -> Dictionary:
 				goals[c] = true
 	return goals
 
+# The smallest box holding every fighter's cell (and the one it's leaving, if walking).
+func _fighters_box() -> Rect2i:
+	var box := Rect2i()
+	for f in _fighters:
+		for c in ([f.cell, f.from_cell] if f.moving else [f.cell]):
+			box = Rect2i(c, Vector2i.ONE) if not box.has_area() else box.expand(c).expand(c + Vector2i.ONE)
+	return box
+
 # Half-steps of walking time through a cell: 1 on open ground, more in (slower) forest.
 func _half_cost(c: Vector2i) -> int:
 	return roundi(1.0 / FOREST_SPEED) if _grid.has_tree(c) else 1
@@ -459,8 +514,9 @@ func _half_cost(c: Vector2i) -> int:
 # Quickest 4-directional cell path from from_cell to any goal, from_cell included; empty if
 # none. A step costs the time of its two halves (see _step), so forest is avoided when going
 # around is quicker. Among equally quick paths, prefers ones that keep going in `heading`
-# (fewer turns). Dijkstra with a bucket queue, as costs are small whole numbers.
-func _route(from_cell: Vector2i, goals: Dictionary, blocked: Dictionary, heading: Vector2i) -> Array[Vector2i]:
+# (fewer turns). Only cells inside bounds are searched, unless it's empty. Dijkstra with a
+# bucket queue, as costs are small whole numbers.
+func _route(from_cell: Vector2i, goals: Dictionary, blocked: Dictionary, heading: Vector2i, bounds: Rect2i) -> Array[Vector2i]:
 	var out: Array[Vector2i] = []
 	if goals.is_empty():
 		return out
@@ -490,6 +546,8 @@ func _route(from_cell: Vector2i, goals: Dictionary, blocked: Dictionary, heading
 				var m := n + d
 				if blocked.has(m) or not _grid.is_passable(m):
 					continue
+				if bounds.has_area() and not bounds.has_point(m):
+					continue
 				var c := k + _half_cost(n) + _half_cost(m)
 				if cost.has(m) and cost[m] <= c:
 					continue
@@ -504,6 +562,18 @@ func _route(from_cell: Vector2i, goals: Dictionary, blocked: Dictionary, heading
 # One hit per attack animation cycle, if the target is still alive and in range.
 # An attack cycle ended: the blow lands (see _strike). A dying unit dies after its last one.
 func _on_cycle_finished(f: Fighter) -> void:
+	if f.unit.release_frame < 0:  # else it shot on its release frame (_on_released)
+		_strike(f)
+	if f.dying_left >= 0.0 and f.unit.alive:
+		_kill(f)
+	elif f.unit.alive and f.unit.anim == Unit.Anim.ATTACK \
+			and (f.target == null or not f.target.unit.alive or not _in_range(f, f.target)):
+		# The grace covers one swing only: with the target out of range, chase or retarget.
+		f.unit.play(Unit.Anim.IDLE, f.unit.dir)
+
+# A ranged unit's attack reached its release frame: the shot leaves (see _strike). A dying
+# unit dies once it's away.
+func _on_released(f: Fighter) -> void:
 	_strike(f)
 	if f.dying_left >= 0.0 and f.unit.alive:
 		_kill(f)
@@ -512,10 +582,13 @@ func _strike(f: Fighter) -> void:
 	if _done or not f.unit.alive or f.moving or f.unit.anim != Unit.Anim.ATTACK:
 		return
 	var t := f.target
-	if t == null or not t.unit.alive or not _in_range(f, t):
+	if t == null or not t.unit.alive or not _in_range(f, t, SWING_GRACE):
 		return
 	if f.unit.projectile_tex == null:
 		_hit(f.unit, _grid.elevation_at(f.cell), t)
+		return
+	if f.unit.piercing:
+		_shoot_piercing(f, t)
 		return
 	# Ranged: the damage lands with the projectile (if the target is still alive by then),
 	# from the height the shooter fired from.
@@ -528,10 +601,40 @@ func _strike(f: Fighter) -> void:
 	_projectiles.append(p)
 	_grid.add_effect(p)
 
-# Deals attacker's damage to t: less t's defense (at least 1), more from higher ground
+# f shoots a piercing projectile at t: it flies straight (no arc, not following t) on past it
+# to the end of f's range (range + half a cell, along the aim, measured like _reach_dist),
+# hitting each opponent it passes within PIERCE_RADIUS once. The aim is set at launch, so a
+# target stepping aside is missed. The damage is from the height f fired from.
+func _shoot_piercing(f: Fighter, t: Fighter) -> void:
+	var attacker := f.unit
+	var elev := _grid.elevation_at(f.cell)
+	var from := attacker.body_center()
+	var dir := (t.unit.body_center() - from).normalized()
+	if dir == Vector2.ZERO:
+		dir = Vector2(_dir_vec(attacker.dir))
+	var reach := (attacker.attack_range + 0.5) * BattleGrid.CELL_SIZE / maxf(absf(dir.x), absf(dir.y))
+	var p := Projectile.create_straight(attacker.projectile_tex, from, from + dir * reach, PIERCE_SPEED)
+	var foes_enemy := not f.enemy
+	var struck := {}  # Fighter -> true: already hit by this shot
+	p.moved.connect(func(a: Vector2, b: Vector2):
+		if _done:
+			return
+		for o in _fighters.duplicate():
+			if o.enemy != foes_enemy or struck.has(o) or not o.unit.alive or o.dying_left >= 0.0:
+				continue
+			var c: Vector2 = o.unit.body_center()
+			if Geometry2D.get_closest_point_to_segment(c, a, b).distance_to(c) <= PIERCE_RADIUS:
+				struck[o] = true
+				_hit(attacker, elev, o))
+	p.sim_clock = true
+	_projectiles.append(p)
+	_grid.add_effect(p)
+
+# Deals attacker's damage to t (its atk, plus any bonus against t's type, see Unit.atk_against):
+# less t's defense (at least 1), more from higher ground
 # (attacker_elev is the attacker's height), less if t is in forest.
 func _hit(attacker: Unit, attacker_elev: int, t: Fighter) -> void:
-	var base := float(maxi(1, attacker.atk - t.unit.def))
+	var base := float(maxi(1, attacker.atk_against(t.unit) - t.unit.def))
 	var total := base
 	if attacker_elev > _grid.elevation_at(t.cell):
 		total *= HIGH_GROUND_BONUS
@@ -545,14 +648,13 @@ func _hit(attacker: Unit, attacker_elev: int, t: Fighter) -> void:
 		if _swing_lands_within(t, LAST_STRIKE_T):
 			# Its last strike lands first (at the end of this cycle, see _on_cycle_finished);
 			# the margin keeps the fallback from beating the animation's frame.
-			t.dying_left = t.unit.cycle_time_left() + END_DELAY
+			t.dying_left = t.unit.strike_time_left() + END_DELAY
 		else:
 			_kill(t)
 
 # Whether f is mid-swing at a target in range, its blow landing within t seconds.
 func _swing_lands_within(f: Fighter, t: float) -> bool:
-	return f.unit.anim == Unit.Anim.ATTACK and not f.moving and f.target != null \
-		and f.target.unit.alive and _in_range(f, f.target) and f.unit.cycle_time_left() <= t
+	return _swing_reaches(f) and f.unit.strike_time_left() <= t
 
 func _kill(f: Fighter) -> void:
 	f.unit.alive = false
