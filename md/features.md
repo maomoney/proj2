@@ -179,3 +179,9 @@ feature:
 - if launch progress reaches 21, game ends in victory:
   - go to run summary screen, display "Victory"
   - re-use game_over.gd
+
+feature:
+- implement func get_enemies 
+- after turn 5, gradually introduce new unit types
+- consts for "first appears at" for each unit type
+- enemies are of 2 unique types per turn

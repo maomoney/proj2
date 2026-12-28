@@ -46,10 +46,23 @@ const HOLD_OUTLINE_SIZE := 4
 const HOLD_OUTLINE_COLOR := Color.BLACK
 const HOLD_TEXT_COLOR := Color.WHITE
 const HOLD_BAR_H := 1.0
-# Gold an enemy carries from looting (see loot): a coin and the amount over the health bar
-# (over the hourglass too, while holding), at a fixed on-screen size like the hourglass.
-const LOOT_ICON := preload("res://assets/icons/coin8.png")
-const LOOT_TEXT_COLOR := Color(0.949, 0.761, 0.051)
+# What an enemy carries from looting (see loot): each part's icon and amount, side by side over
+# the health bar (over the hourglass too, while holding), at a fixed on-screen size like the
+# hourglass. Icons and text colors by loot key (gold, science, resources).
+const LOOT_ICONS := {
+	"gold":    preload("res://assets/icons/coin8.png"),
+	"science": preload("res://assets/icons/flask8.png"),
+	"food":    preload("res://assets/icons/food8.png"),
+	"horse":   preload("res://assets/icons/horse8.png"),
+	"copper":  preload("res://assets/icons/copper8.png"),
+	"iron":    preload("res://assets/icons/iron8.png"),
+	"coal":    preload("res://assets/icons/coal8.png"),
+	"steel":   preload("res://assets/icons/steel8.png"),
+	"oil":     preload("res://assets/icons/oil8.png"),
+}
+const LOOT_TEXT_COLOR := Color(0.949, 0.761, 0.051)  # gold
+const LOOT_SCIENCE_COLOR := Color(0.4, 0.78, 1.0)
+const LOOT_PART_GAP := 3.0  # screen px between one part's amount and the next part's icon
 const LOOT_GAP := 1.0  # grid px between the marker's bottom and what's under it
 const HOLD_BAR_COLOR := Color.WHITE
 # Hit flash: the sprite turns white, then fades back over FLASH_T seconds.
@@ -92,6 +105,12 @@ var facing_left := false:
 	set(value):
 		facing_left = value
 		_update_row()
+# Attacking up or down at a target to screen-left: those rows (drawn facing slightly
+# screen-right) are mirrored. Set by Battle with each attack.
+var attack_left := false:
+	set(value):
+		attack_left = value
+		_update_row()
 var card_id: String = "":
 	set(value):
 		card_id = value
@@ -132,8 +151,9 @@ var alive := true:
 	set(value):
 		alive = value
 		_refresh_health_bar()
-# Gold looted in combat and carried (enemies; see Battle), shown over the unit while above 0.
-var loot := 0:
+# Loot taken in combat and carried (enemies; see Battle): loot key -> amount, shown over the unit
+# while not empty.
+var loot := {}:
 	set(value):
 		loot = value
 		_refresh_health_bar()
@@ -194,7 +214,7 @@ func _ready() -> void:
 func _refresh_health_bar() -> void:
 	if _health_bar == null:
 		return
-	_health_bar.visible = alive and (show_health or hold_left > 0.0 or loot > 0)
+	_health_bar.visible = alive and (show_health or hold_left > 0.0 or not loot.is_empty())
 	_health_bar.queue_redraw()
 	_hold_marker.visible = hold_left > 0.0
 	# Bottom center: just above the bars in combat; before combat, where they will be.
@@ -203,7 +223,7 @@ func _refresh_health_bar() -> void:
 	if _hold_marker.visible:
 		_hold_marker.position = Vector2(cell_size / 2.0, y)
 		_hold_marker.queue_redraw()
-	_loot_marker.visible = loot > 0
+	_loot_marker.visible = not loot.is_empty()
 	if _loot_marker.visible:
 		# Over the hourglass, if any: its height is screen px, so convert to grid px.
 		var above := HOURGLASS.get_size().y * _hold_marker.scale.y + LOOT_GAP if _hold_marker.visible else 0.0
@@ -218,17 +238,29 @@ func _update_hold_marker_scale() -> void:
 		_hold_marker.scale = Vector2.ONE / s
 		_loot_marker.scale = Vector2.ONE / s
 
-# Coin, then the gold carried, centered on the marker's origin (the shared bottom of the icon
-# and the text's baseline), like the hold marker.
+# Text color of loot key k's amount: gold's, science's, or white for a resource.
+static func loot_color(k: String) -> Color:
+	return LOOT_TEXT_COLOR if k == "gold" else (LOOT_SCIENCE_COLOR if k == "science" else Color.WHITE)
+
+# Each part carried, its icon then its amount, in a row centered on the marker's origin (the
+# shared bottom of the icons and the text's baseline), like the hold marker.
 func _draw_loot_marker() -> void:
-	var text := str(loot)
-	var icon := Vector2(LOOT_ICON.get_size())
-	var text_w := HOLD_FONT.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, HOLD_FONT_SIZE).x
-	var x := -roundf((icon.x + HOLD_TEXT_GAP + text_w) / 2.0)
-	_loot_marker.draw_texture(LOOT_ICON, Vector2(x, -icon.y))
-	var text_pos := Vector2(x + icon.x + HOLD_TEXT_GAP, 0.0)
-	_loot_marker.draw_string_outline(HOLD_FONT, text_pos, text, HORIZONTAL_ALIGNMENT_LEFT, -1, HOLD_FONT_SIZE, HOLD_OUTLINE_SIZE, HOLD_OUTLINE_COLOR)
-	_loot_marker.draw_string(HOLD_FONT, text_pos, text, HORIZONTAL_ALIGNMENT_LEFT, -1, HOLD_FONT_SIZE, LOOT_TEXT_COLOR)
+	var parts: Array = []  # [icon, text, text width]
+	var total_w := 0.0
+	for k: String in loot:
+		var icon: Texture2D = LOOT_ICONS.get(k, LOOT_ICONS["gold"])
+		var text := str(loot[k])
+		var text_w := HOLD_FONT.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, HOLD_FONT_SIZE).x
+		total_w += (LOOT_PART_GAP if not parts.is_empty() else 0.0) + icon.get_width() + HOLD_TEXT_GAP + text_w
+		parts.append([k, icon, text, text_w])
+	var x := -roundf(total_w / 2.0)
+	for p: Array in parts:
+		var icon: Texture2D = p[1]
+		_loot_marker.draw_texture(icon, Vector2(x, -icon.get_height()))
+		var text_pos := Vector2(x + icon.get_width() + HOLD_TEXT_GAP, 0.0)
+		_loot_marker.draw_string_outline(HOLD_FONT, text_pos, p[2], HORIZONTAL_ALIGNMENT_LEFT, -1, HOLD_FONT_SIZE, HOLD_OUTLINE_SIZE, HOLD_OUTLINE_COLOR)
+		_loot_marker.draw_string(HOLD_FONT, text_pos, p[2], HORIZONTAL_ALIGNMENT_LEFT, -1, HOLD_FONT_SIZE, loot_color(p[0]))
+		x = text_pos.x + p[3] + LOOT_PART_GAP
 
 # Hourglass, then the whole seconds left (rounded up), centered on the marker's origin, which
 # is the shared bottom of the icon and the text's baseline.
@@ -385,7 +417,8 @@ func _update_row() -> void:
 	if _tex == null or (row + 1) * _frame_size.y > _tex.get_height():
 		row = ROW_IDLE_RIGHT
 	_row = row
-	flip_h = facing_left and row in MIRRORED_ROWS
+	flip_h = (facing_left and row in MIRRORED_ROWS) \
+		or (attack_left and (row == ROW_ATTACK_UP or row == ROW_ATTACK_DOWN))
 
 # Seconds until the current attack's blow: its release frame for a ranged unit with one (INF
 # once it's passed this cycle: the shot is already away), else the end of the cycle.

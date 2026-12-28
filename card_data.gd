@@ -117,7 +117,7 @@ const UNITS: Dictionary = {
 		"requires":	   ["archery"],
 		"icon":    	 	Vector2i(5, 0),
 		"upkeep": 		{"food": 1},
-		"atk":			3,
+		"atk":			4,
 		"hp":			12,
 		"def":          0,
 		"range":		4,  # cells
@@ -153,12 +153,12 @@ const UNITS: Dictionary = {
 	"chariot": {
 		"name":        "Chariot",
 		"description": "Ancient cavalry unit",
-		"cost":        5,
+		"cost":        10,
 		"requires":	   ["herding"],
 		"icon":    	 	Vector2i(10, 0),
 		"upkeep": 		{"food": 1, "horse": 1},
 		"atk":			5,
-		"hp":			40,
+		"hp":			30,
 		"def":          1,
 		"speed": 		2,
 		"sprite": 		"assets/units/horseman.png",
@@ -375,7 +375,7 @@ const BUILDINGS: Dictionary = {
 	"pasture": {
 		"name":        	"Pasture",
 		"description": 	"Produces Horses. Consumes Food",
-		"cost":        	15,
+		"cost":        	12,
 		"requires":	   	["herding"],
 		"upkeep": 		{"food": 1},
 		"icon":    	 	Vector2i(10, 3),
@@ -568,7 +568,7 @@ const BUILDINGS: Dictionary = {
 		"name":        	"Scout Camp",
 		"description": 	"Exploring costs -%d Gold" % SCOUT_CAMP_EXPLORE_DISCOUNT,
 		"cost":        	15,
-		"requires":	   	["herding"],
+		"requires":	   	["saddle"],
 		"exploreDiscount":	SCOUT_CAMP_EXPLORE_DISCOUNT,  # gold off each explore
 		"upkeep": 		{"horse": 1},
 		"icon":    	 	Vector2i(10, 3),
@@ -611,13 +611,13 @@ const TECHS: Dictionary = {
 	},
 	"currency": {
 		"name":        "Currency",
-		"cost":        20,
+		"cost":        40,
 		"requires":	   ["writing"],
 		"additionalCards": 1
 	},
 	"priesthood": {
 		"name":        "Priesthood",
-		"cost":        20,
+		"cost":        40,
 		"requires":	   ["writing"]
 	},
 	"paper": {
@@ -628,22 +628,22 @@ const TECHS: Dictionary = {
 	},
 	"chemistry": {
 		"name":        "Chemistry",
-		"cost":        20,
+		"cost":        80,
 		"requires":	   ["paper"]
 	},
 	"steel_working": {
 		"name":        "Steel Working",
-		"cost":        20,
+		"cost":        120,
 		"requires":	   ["chemistry","engineering"]
 	},
 	"combustion": {
 		"name":        "Combustion",
-		"cost":        20,
+		"cost":        200,
 		"requires":	   ["steel_working","rifling"]
 	},
 	"rocketry": {
 		"name":        "Rocketry",
-		"cost":        20,
+		"cost":        500,
 		"requires":	   ["combustion","assembly_line"]
 	},
 	"bronze_working": {
@@ -653,32 +653,32 @@ const TECHS: Dictionary = {
 	},
 	"iron_working": {
 		"name":        "Iron Working",
-		"cost":        20,
+		"cost":        40,
 		"requires":	   ["bronze_working"]
 	},
 	"machinery": {
 		"name":        "Machinery",
-		"cost":        20,
+		"cost":        40,
 		"requires":	   ["bronze_working","archery"]
 	},
 	"engineering": {
 		"name":        "Engineering",
-		"cost":        20,
+		"cost":        80,
 		"requires":	   ["machinery","iron_working"]
 	},
 	"ballistics": {
 		"name":        "Ballistics",
-		"cost":        20,
+		"cost":        120,
 		"requires":	   ["engineering"]
 	},
 	"rifling": {
 		"name":        "Rifling",
-		"cost":        20,
+		"cost":        180,
 		"requires":	   ["ballistics","chemistry"],
 	},
 	"assembly_line": {
 		"name":        "Assembly Line",
-		"cost":        20,
+		"cost":        200,
 		"requires":	   ["rifling","steel_working"],
 	},
 	"saddle": {
@@ -688,24 +688,24 @@ const TECHS: Dictionary = {
 	},
 	"feudalism": {
 		"name":        "Feudalism",
-		"cost":        20,
+		"cost":        80,
 		"requires":	   ["saddle","iron_working"]
 	},
 	"banking": {
 		"name":        "Banking",
-		"cost":        20,
+		"cost":        120,
 		"requires":	   ["feudalism","paper"],
 		"additionalCards": 1
 	},
 	"economics": {
 		"name":        "Economics",
-		"cost":        20,
+		"cost":        200,
 		"requires":	   ["banking"],
 		"additionalCards": 1
 	},
 	"theology": {
 		"name":        "Theology",
-		"cost":        20,
+		"cost":        100,
 		"requires":	   ["feudalism","priesthood"]
 	}
 }
@@ -713,8 +713,8 @@ const WORKERS: Dictionary = {
 	"worker": {
 		"name":        "Worker",
 		"description": "Increases Yield. Consumes Food",
-		"cost":        7,
-		"upkeep": 		{"food": 2},
+		"cost":        8,
+		"upkeep": 		{"food": 1},
 		"sprite": 		"assets/units/worker_template.png",
 		"spriteRes": 	"64,80",
 		"spriteFPS": 	"4",
@@ -736,8 +736,8 @@ static func additional_cards(techs_researched: Array) -> int:
 	return n
 
 # Card card_id's description: its "description", or for a tech, what researching it does: the
-# cards that require it join the shop ("Add Granary, Writing to shop"), and its additionalCards
-# ("+1 card in shop"), a line each.
+# buildings and units that require it join the shop ("Add Spearman, Granary to shop"; techs it
+# leads to aren't listed), and its additionalCards ("+1 card in shop"), a line each.
 static func description(card_id: String) -> String:
 	var all := get_all()
 	var data: Dictionary = all.get(card_id, {})
@@ -745,9 +745,10 @@ static func description(card_id: String) -> String:
 		return str(data.get("description", ""))
 	var lines: Array[String] = []
 	var unlocks: Array[String] = []
-	for id: String in all:
-		if all[id].get("requires", []).has(card_id):
-			unlocks.append(str(all[id].get("name", id)))
+	for group: Dictionary in [UNITS, BUILDINGS]:
+		for id: String in group:
+			if group[id].get("requires", []).has(card_id):
+				unlocks.append(str(group[id].get("name", id)))
 	if not unlocks.is_empty():
 		lines.append("Add %s to shop" % ", ".join(unlocks))
 	var extra := int(data.get("additionalCards", 0))

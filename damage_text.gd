@@ -15,14 +15,14 @@ const RISE := 12.0     # grid px risen over DURATION
 const FADE_START := 0.5  # fraction of DURATION after which it fades out
 const JITTER := 3.0    # max random sideways offset (grid px), so stacked hits don't overlap exactly
 
-# Gold looted or returned in combat (create_gold): "- (coin) 4" / "+ (coin) 4".
+# Loot taken or returned in combat (create_loot): "- (coin) 4" / "+ (coin) 4". GOLD_ICON for a key
+# without an icon.
 const GOLD_ICON := preload("res://assets/icons/coin8.png")
-const GOLD_COLOR := Color(0.949, 0.761, 0.051)
 const ICON_GAP := 1.0  # screen px on each side of the coin
 
 var _text := ""
 var _color := Color.WHITE
-var _sign := ""  # with an icon (create_gold): drawn before it, _text after it
+var _sign := ""  # with an icon (create_loot): drawn before it, _text after it
 var _icon: Texture2D = null
 var _t := 0.0
 
@@ -40,14 +40,15 @@ static func create(pos: Vector2, total: float, modifier: float, color: Color) ->
 		d._text += " (-%s)" % _fmt(-m)
 	return d
 
-# Gold taken (amount < 0) or given back (amount > 0), e.g. by looting enemies: "- (coin) 4".
-# pos: grid-local point the text is centered above.
-static func create_gold(pos: Vector2, amount: int) -> DamageText:
+# Loot key k (gold, science or a resource, see Unit.LOOT_ICONS) taken (amount < 0) or given back
+# (amount > 0) by looting enemies: "- (icon) 4" in the key's color. pos: grid-local point the
+# text is centered above.
+static func create_loot(pos: Vector2, k: String, amount: int) -> DamageText:
 	var d := DamageText.new()
-	d._color = GOLD_COLOR
+	d._color = Unit.loot_color(k)
 	d.position = pos
 	d._sign = "-" if amount < 0 else "+"
-	d._icon = GOLD_ICON
+	d._icon = Unit.LOOT_ICONS.get(k, GOLD_ICON)
 	d._text = str(absi(amount))
 	return d
 

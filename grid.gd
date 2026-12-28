@@ -26,6 +26,8 @@ const NO_CELL := Vector2i(-1, -1)
 const START_RADIUS := 1
 # The start region always has at least this many flat (elevation 0) cells.
 const START_FLAT_CELLS := 3
+# Forest (tree) cells the start region always has, each a forest running outward (see generate_terrain).
+const START_FORESTS := 2
 const ZOOM_MIN := 1.0 / 3.0
 const ZOOM_MAX := 1.0
 const ZOOM_STEP := 1.1
@@ -350,8 +352,8 @@ func _level_or_flat(c: Vector2i) -> int:
 	return elevation_at(c) if in_bounds(c) else 0
 
 # Random hills, rivers and trees for a new map. The start region always has some of each:
-# a raised cell (and at least START_FLAT_CELLS flat ones), and a river and a forest that
-# each start on one of its edge cells and run outward. Other rivers and trees keep off the
+# a raised cell (and at least START_FLAT_CELLS flat ones), a river and START_FORESTS forests,
+# each starting on one of its edge cells and running outward. Other rivers and trees keep off the
 # start region, and all of them off any placed tiles (from saves made before terrain existed).
 # With a progress callback (called with 0..1), this is a coroutine that spreads the work over
 # frames: await it. Without one it runs to completion before returning.
@@ -368,12 +370,15 @@ func generate_terrain(progress: Callable = Callable()) -> void:
 	var hill := _start_hill(start)
 	_flatten_start(start, hill)
 	await _gen_progress(GEN_PROGRESS_ELEVATION)
-	# The river and forest begin on the start region's edge, so they have room to grow out.
+	# The river and forests begin on the start region's edge, so they have room to grow out.
 	var edge := start.filter(func(c: Vector2i) -> bool:
 		return c != hill and not tiles.has(c) and distance_from_center(c) == START_RADIUS)
 	await generate_water(keep_clear, NO_CELL if edge.is_empty() else edge.pick_random())
 	edge = edge.filter(func(c: Vector2i) -> bool: return not has_water(c))
-	generate_trees(keep_clear, NO_CELL if edge.is_empty() else edge.pick_random())
+	edge.shuffle()
+	var seeds: Array[Vector2i] = []
+	seeds.assign(edge.slice(0, START_FORESTS))
+	generate_trees(keep_clear, seeds)
 	await _gen_progress(1.0)
 	_gen_progress_fn = Callable()
 
@@ -639,14 +644,14 @@ func load_water(data: Array) -> void:
 	set_water(cells)
 
 # Random clusters of trees, each grown cell by cell from a random start, on dry ground
-# outside keep_clear. If a seed (a dry cell) is given, the first cluster grows from there
-# instead, even inside keep_clear, and out of it.
-func generate_trees(keep_clear: Dictionary = {}, seed_cell := NO_CELL) -> void:
+# outside keep_clear. The first clusters grow from the seeds (dry cells) instead, if given, even
+# inside keep_clear, and out of it.
+func generate_trees(keep_clear: Dictionary = {}, seeds: Array[Vector2i] = []) -> void:
 	var cells := {}
-	for i in maxi(_count_for(TREE_DENSITY), 1 if seed_cell != NO_CELL else 0):
+	for i in maxi(_count_for(TREE_DENSITY), seeds.size()):
 		var start := Vector2i(randi() % GRID_COLS, randi() % GRID_ROWS)
-		if i == 0 and seed_cell != NO_CELL:
-			start = seed_cell
+		if i < seeds.size():
+			start = seeds[i]
 		elif cells.has(start) or has_water(start) or keep_clear.has(start):
 			continue
 		cells[start] = true

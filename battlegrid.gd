@@ -84,6 +84,14 @@ var selected_cells: Array[Vector2i] = []:
 			selected_cells = value
 			_redraw_ground()
 
+# The selected cell (empty ground or part of a building, see Battlefield), drawn outlined, or
+# NO_CELL for none.
+var selected_cell := NO_CELL:
+	set(value):
+		if selected_cell != value:
+			selected_cell = value
+			_redraw_ground()
+
 # Cell of the hovered unit, drawn faintly outlined, or NO_CELL for none.
 var hover_cell := NO_CELL:
 	set(value):
@@ -219,6 +227,10 @@ func lift_at(p: Vector2) -> float:
 func elevation_under(p: Vector2) -> int:
 	return elevation_at(_cell_under(p))
 
+# The cell under a grid-local point of the flat field (e.g. a unit's center), clamped to it.
+func cell_under(p: Vector2) -> Vector2i:
+	return _cell_under(p)
+
 # The cell under a grid-local point of the flat field, clamped to the field.
 func _cell_under(p: Vector2) -> Vector2i:
 	var c := Vector2i(((p + _grid_size() / 2.0) / CELL_SIZE).floor())
@@ -314,6 +326,10 @@ func building_at(c: Vector2i) -> String:
 	return tile.card_id if tile != null else ""
 
 # Whether the building on battle cell c's map cell has been looted this battle.
+# Map cells holding a building.
+func building_map_cells() -> Array:
+	return _buildings.keys()
+
 func is_looted(c: Vector2i) -> bool:
 	return in_bounds(c) and _looted.has(map_cell_of(c))
 
@@ -453,14 +469,21 @@ func units_to_state(enemy := false) -> Array:
 
 # Places enemies on random free cells of the enemy side. counts: card_id -> number.
 # Stops early if the enemy side fills up.
-func spawn_enemies(counts: Dictionary) -> void:
+func spawn_enemies(counts: Dictionary, rng: RandomNumberGenerator = null) -> void:
 	var free: Array[Vector2i] = []
 	for y in GRID_ROWS:
 		for x in GRID_COLS:
 			var c := Vector2i(x, y)
 			if is_free(c) and is_enemy_side(c):
 				free.append(c)
-	free.shuffle()
+	if rng == null:
+		free.shuffle()
+	else:  # Fisher-Yates with rng, so a seeded rng places them the same way every time
+		for i in range(free.size() - 1, 0, -1):
+			var j := rng.randi_range(0, i)
+			var tmp := free[i]
+			free[i] = free[j]
+			free[j] = tmp
 	for card_id in counts:
 		for i in int(counts[card_id]):
 			if free.is_empty():
@@ -558,6 +581,8 @@ func _draw() -> void:
 		_draw_outline(self, hover_cell, HOVER_LINE)
 	for c in selected_cells:
 		_draw_outline(self, c, SELECTED_LINE)
+	if selected_cell != NO_CELL:
+		_draw_outline(self, selected_cell, SELECTED_LINE)
 
 # The cliff faces of a map row, once the ground of the row below is down: cut to the part
 # that ground leaves showing, their foot over it (see Grid.CLIFF_FACE_TEX). They reach a
@@ -593,6 +618,8 @@ func _draw_lip(lip: Node2D, row: int) -> void:
 	for c in selected_cells:
 		if _in_lip(c, row):
 			_draw_outline(lip, c, SELECTED_LINE)
+	if _in_lip(selected_cell, row):
+		_draw_outline(lip, selected_cell, SELECTED_LINE)
 
 # Whether a drawn map cell stands higher than the cell above it, so its ground hides part of
 # what stands there. Not if that cell is as high: what stands there is at or above this ground.

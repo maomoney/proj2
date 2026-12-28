@@ -62,7 +62,10 @@ const COUNT_FONT_SIZE := 16
 const COUNT_BG := Color(0.1, 0.1, 0.1)
 const COUNT_TEXT := Color.WHITE
 const COUNT_H := 14.0
-const COUNT_INSET := 4.0  # badge center's distance in from the card's corner
+# Badge placement: its left edge in line with the card name (card px from the left edge), its
+# bottom edge this far below the card's top edge, so it sits just above the name.
+const COUNT_LEFT := 5.0
+const COUNT_BOTTOM := 2.0
 # Draws the sell value (half the cost) above the card. Shop toggles this for hovered/dragged hand cards.
 var show_cost := false:
 	set(value):
@@ -164,7 +167,7 @@ const UPKEEP_ICONS := {
 # 	"iron":   preload("res://assets/icons/iron8.png"),
 # 	"steel":  preload("res://assets/icons/steel8.png"),
 # 	"oil":    preload("res://assets/icons/oil8.png"),
-# 	"science":    preload("res://assets/icons/beaker.png")
+# 	"science":    preload("res://assets/icons/flask8.png")
 # 	"coal":    preload("res://assets/icons/coal8.png"),
 # }
 
@@ -476,14 +479,16 @@ func _draw() -> void:
 	if stack_count > 1:
 		_draw_stack_count()
 
-# "xN" in a dark box with a white border, centered COUNT_INSET in from the top-right corner;
-# fades with the chrome.
+# "xN" in a dark box with a white border at the top-left, just above the card name (see
+# COUNT_LEFT): clear of the cards overlapping a hand card's right side and of a shop card's
+# neighbors. Fades with the chrome.
 func _draw_stack_count() -> void:
 	var s := "x%d" % stack_count
 	var text_w := LABEL_FONT.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, COUNT_FONT_SIZE).x
 	var w := maxf(text_w + 6.0, COUNT_H)
-	var center := Vector2(scaled_size().x - COUNT_INSET, COUNT_INSET)
-	var r := Rect2((center - Vector2(w, COUNT_H) / 2.0).round(), Vector2(w, COUNT_H).round())
+	var k := scaled_size().x / card_size.x
+	var r := Rect2(Vector2(COUNT_LEFT * k, COUNT_BOTTOM * k - COUNT_H).round(), Vector2(w, COUNT_H).round())
+	var center := r.get_center()
 	draw_rect(r, _chrome(COUNT_BG))
 	draw_rect(r.grow(-0.5), _chrome(COUNT_TEXT), false, 1.0)
 	var asc := LABEL_FONT.get_ascent(COUNT_FONT_SIZE)

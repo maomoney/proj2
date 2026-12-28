@@ -33,6 +33,9 @@ func _start_new_game() -> void:
 	GameState.battle_units.clear()
 	GameState.battle_enemies.clear()
 	GameState.turn = 1
+	GameState.run_seed = GameState.new_run_seed()
+	GameState.shop_roll = 0
+	GameState.resources_looted = {}
 	await _generate_map()
 	get_tree().change_scene_to_file("res://shop.tscn")
 

@@ -1,7 +1,5 @@
 extends Node
 
-const FONT_SIZE := 24
-
 var should_load_save := false
 var saved_scene := "shop"  # "shop", "town" or "battlefield"; set by load_game()
 var input_blocked := false  # true while a menu/settings overlay is open
@@ -13,8 +11,11 @@ var battle_speed := 1.0
 # In-memory state passed between scenes (not saved to disk automatically)
 var hand_cards: Array[String] = []
 # Gold and science a new game starts with (see MainMenu).
-const STARTING_GOLD := 8000
-const STARTING_SCIENCE := 10000
+# const STARTING_GOLD := 8000
+# const STARTING_SCIENCE := 10000
+const STARTING_GOLD := 10
+const STARTING_SCIENCE := 10
+
 var gold := STARTING_GOLD
 var science := STARTING_SCIENCE
 # HP a new game starts with (see MainMenu). Losing a combat costs one per enemy left standing,
@@ -32,7 +33,7 @@ var run_won := false
 const NEW_RUN_STATS := {"wins": 0, "losses": 0, "draws": 0, "enemies_defeated": 0}
 var run_stats: Dictionary = NEW_RUN_STATS.duplicate()
 # Card ids in the hand a new game starts with (see MainMenu).
-const STARTING_HAND: Array[String] = ["clubman", "clubman", "clubman", "farm"]
+const STARTING_HAND: Array[String] = ["clubman", "clubman", "farm"]
 # Current turn; advances each time the player returns to the shop from the battlefield.
 var turn := 1
 var techs_researched: Array[String] = []
@@ -40,6 +41,14 @@ var techs_researched: Array[String] = []
 # refresh's cost (0 = the shop's starting cost) and free refreshes left (-1 = this turn's full count).
 var shop_refresh_cost := 0
 var shop_free_refreshes := -1
+# The run's random seed, drawn when a new game starts: rolls made with roll_rng (the shop's)
+# come out the same however the game is saved and reloaded.
+var run_seed := 0
+# Resources enemies looted in the current combat and kept so far (resource -> amount): taken off
+# available_resources until the turn ends. Not saved: a save during combat reloads to before it.
+var resources_looted := {}
+# The shop's rolls so far this turn: 0 for the turn's first offer, +1 per refresh (see roll_rng).
+var shop_roll := 0
 # Placed town tiles: [{"x": int, "y": int, "card_id": String, "workers": int}], workers being
 # how many worker cards are placed in the building (see CardData.worker_slots).
 var tiles: Array = []
@@ -69,8 +78,8 @@ const SAVE_PATH := "user://save.json"
 const RESOURCES: Array[String] = ["food", "horse", "copper", "iron", "coal", "steel", "oil"]
 
 # Gold and science gained every turn before any buildings, added at the end of each combat phase.
-const BASE_GOLD_YIELD := 5
-const BASE_SCIENCE_YIELD := 5
+const BASE_GOLD_YIELD := 4
+const BASE_SCIENCE_YIELD := 3
 # The per-turn currencies, and the key card data uses for their yields and upkeep.
 const CURRENCY_KEYS: Dictionary[String, String] = {"gold": "coin", "science": "science"}
 
@@ -383,7 +392,7 @@ func total_yield() -> Dictionary:
 	return total
 
 # Per-resource yield left after the upkeep of all buildings in town, the workers in them and
-# all units on the battlefield.
+# all units on the battlefield, and what enemies looted this combat (resources_looted).
 func available_resources() -> Dictionary:
 	var avail := total_yield()
 	var all := CardData.get_all()
@@ -393,6 +402,7 @@ func available_resources() -> Dictionary:
 		_add_resources(avail, worker_upkeep, -int(t.get("workers", 0)))
 	for u in battle_units:
 		_add_resources(avail, all.get(u["card_id"], {}).get("upkeep", {}), -1)
+	_add_resources(avail, resources_looted, -1)
 	return avail
 
 # Resources in card_id's upkeep that would go negative if it were placed, empty if it can be.
@@ -471,6 +481,17 @@ static func _add_resources(into: Dictionary, amounts: Dictionary, factor: int) -
 		if into.has(r):
 			into[r] += factor * int(amounts[r])
 
+# A fresh seed for run_seed: positive and below 2^31, so it survives JSON (stored as a double).
+static func new_run_seed() -> int:
+	return 1 + randi() % 0x7ffffffe
+
+# A random number generator for one roll, seeded from run_seed and keys (e.g. ["shop", turn,
+# roll]): the same keys always give the same results within a run.
+func roll_rng(keys: Array) -> RandomNumberGenerator:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash([run_seed] + keys)
+	return rng
+
 # p_hp, p_launch: the HP and launch progress to save, or -1 for the current ones.
 func save_game(p_cards: Array, p_hand_cards: Array[String], p_gold: int, p_science: int = 0, p_scene: String = "shop", p_hp := -1, p_launch := -1) -> void:
 	var data := {
@@ -482,6 +503,7 @@ func save_game(p_cards: Array, p_hand_cards: Array[String], p_gold: int, p_scien
 		"hand_cards":       p_hand_cards,
 		"techs_researched": techs_researched,
 		"cards":            [],
+		"card_counts":      [],  # per shop card: how many are left in its stack
 		"scene":            p_scene,
 		"tiles":            tiles,
 		"explored":         explored,
@@ -494,9 +516,12 @@ func save_game(p_cards: Array, p_hand_cards: Array[String], p_gold: int, p_scien
 		"turn":             turn,
 		"refresh_cost":     shop_refresh_cost,
 		"free_refreshes":   shop_free_refreshes,
+		"run_seed":         run_seed,
+		"shop_roll":        shop_roll,
 	}
 	for card in p_cards:
 		data["cards"].append(card.card_id)  # just the id: the shop lays its cards out by index
+		data["card_counts"].append(card.stack_count)
 	var file := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
 	file.store_string(JSON.stringify(data))
 
@@ -547,6 +572,11 @@ func load_game() -> Dictionary:
 	saved_scene = raw.get("scene", "shop")
 	shop_refresh_cost = int(raw.get("refresh_cost", 0))
 	shop_free_refreshes = int(raw.get("free_refreshes", -1))
+	resources_looted = {}
+	run_seed = int(raw.get("run_seed", 0))
+	if run_seed <= 0:  # saves from before run seeds: one from now on
+		run_seed = new_run_seed()
+	shop_roll = int(raw.get("shop_roll", 0))
 	techs_researched = Array(raw.get("techs_researched", []), TYPE_STRING, "", null)
 	return {
 		"gold":             int(raw.get("gold", 10)),
@@ -554,6 +584,7 @@ func load_game() -> Dictionary:
 		"hand_cards":       raw.get("hand_cards", []),
 		"techs_researched": techs_researched,
 		"cards":            card_ids,
+		"card_counts":      raw.get("card_counts", []),
 		"scene":            raw.get("scene", "shop"),
 	}
 
@@ -585,7 +616,7 @@ func finish_chops() -> Array[Vector2i]:
 	return done
 
 # HP lost to a combat: none for a win or draw, else one per enemy left, at most MAX_HP_LOSS.
-static func hp_loss(victory: bool, enemy_left: int) -> int:
+func hp_loss(victory: bool, enemy_left: int) -> int:
 	return 0 if victory else mini(enemy_left, MAX_HP_LOSS)
 
 func has_save() -> bool:

@@ -2,7 +2,8 @@ extends StatsPanel
 class_name UnitPanel
 
 # The selected units' stats panel (see StatsPanel). For one unit: its name, idle sprite,
-# combat stats and the elevation of the cell it stands on. For several: how many, and their
+# combat stats, the elevation of the cell it stands on and that ground's combat effects
+# (see Battle.terrain_effects). For several: how many, and their
 # names. Hidden while `units` is empty. While `hold_editable`, a slider along the bottom sets
 # the units' hold position time (for all of them at once when several are selected).
 
@@ -17,6 +18,7 @@ const ICON_X := 10.0
 const VALUE_X := 22.0
 const HP_ICON_GAP := 2.0       # between an icon and its value in the list
 const LIST_ITEM_GAP := 4.0     # between the hold time and the hp in the list
+const TERRAIN_GAP := 4.0       # extra px above the terrain's effects
 const ELEVATION_ICON_COLOR := Grid.CLIFF_COLOR
 # Hold position slider: hourglass, track, then the value ("3"), along the panel's bottom.
 const HOLD_MAX := 15.0
@@ -116,8 +118,22 @@ func _draw() -> void:
 		_value(line[1], y)
 		y += LINE_H
 	if grid != null:
+		var c := grid.cell_under(unit.center())
 		_draw_elevation_icon(Vector2(ICON_X, y))
-		_value(str(grid.elevation_under(unit.center())), y)
+		_value(str(grid.elevation_at(c)), y)
+		var rows := Battle.terrain_effects(grid, c)
+		if not rows.is_empty():
+			y += LINE_H + TERRAIN_GAP
+			draw_string(FONT, Vector2(TEXT_X, y + ICON_SIZE.y), Battle.terrain_name(grid, c),
+				HORIZONTAL_ALIGNMENT_LEFT, -1, FONT_SIZE, DIM_COLOR)
+			for row: Array in rows:
+				y += LINE_H
+				_effect_row(row, y + ICON_SIZE.y)
+
+# A terrain effect row ([label, value]) at baseline y: the label left, the value right-aligned.
+func _effect_row(row: Array, y: float) -> void:
+	draw_string(FONT, Vector2(TEXT_X, y), row[0], HORIZONTAL_ALIGNMENT_LEFT, -1, FONT_SIZE, TEXT_COLOR)
+	draw_string(FONT, Vector2(0.0, y), row[1], HORIZONTAL_ALIGNMENT_RIGHT, size.x - TEXT_X, FONT_SIZE, TEXT_COLOR)
 
 # "N units selected", then each one's name and hp; "+N more" if they don't all fit.
 func _draw_list() -> void:

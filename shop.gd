@@ -7,7 +7,9 @@ const REFRESH_COST_INITIAL = 2
 const TOWN_GUARANTEE_BUILDING_ODDS := 0.5
 const ARMY_GUARANTEE_UNIT_ODDS := 0.75
 # Each paid refresh multiplies the cost by this, rounded down (2, 3, 4, 6, 9, 13, ...).
-const REFRESH_COST_GROWTH := 1
+const REFRESH_COST_GROWTH := 2
+# Unit cards are dealt as a stack of this many (shown "x3"); each purchase buys one.
+const UNIT_STACK_SIZE := 3
 
 
 const CARD_WIDTH := 78.0
@@ -71,6 +73,7 @@ func _ready() -> void:
 	_hand.card_drag_started.connect(func() -> void: $UI/TitleRow/RefreshButton.disabled = true)
 	_hand.card_drag_ended.connect(func() -> void: $UI/TitleRow/RefreshButton.disabled = false)
 	_build_refresh_button()
+	_hand.preview_left = true  # like the town's and battlefield's
 	$UI/GoldRow.launch_bar.collapsible = true  # opens on hover, clear of the shop's cards
 
 	# Load from GameState (set by town or save/load)
@@ -91,12 +94,16 @@ func _ready() -> void:
 			refresh_cost = GameState.shop_refresh_cost
 		if GameState.shop_free_refreshes >= 0:
 			free_refreshes = GameState.shop_free_refreshes
-		# The saved shop's card ids, in order; spawned cards are laid out by index.
+		# The saved shop's card ids, in order; spawned cards are laid out by index. An empty
+		# shop (all bought) stays empty.
 		var card_ids: Array = state.get("cards", [])
-		_spawn_cards(card_ids.size() if card_ids.size() > 0 else _shop_size())
+		var card_counts: Array = state.get("card_counts", [])
+		_spawn_cards(card_ids.size())
 		for i in cards.size():
 			if i < card_ids.size():
 				cards[i].card_id  = card_ids[i]
+				# Saves from before stacks: one of each.
+				cards[i].stack_count = int(card_counts[i]) if i < card_counts.size() else 1
 				cards[i].queue_redraw()
 				# Cost label was built with the random pool id; update it to match the saved card.
 				if cards[i].has_meta("cost_label"):
@@ -108,6 +115,7 @@ func _ready() -> void:
 					if cards[i].has_meta("cost_label_icon"):
 						(cards[i].get_meta("cost_label_icon") as TextureRect).texture = BEAKER_TEXTURE if saved_is_tech else COIN_TEXTURE
 	else:
+		GameState.shop_roll = 0  # a new turn's shop
 		_spawn_cards()
 
 	_hand.deal(_hand.hand_cards.duplicate())
@@ -119,7 +127,10 @@ func _ready() -> void:
 func _shop_size() -> int:
 	return card_count + CardData.additional_cards(techs_researched)
 
+# Deals count cards: this turn's roll number GameState.shop_roll, drawn from its own seed (see
+# GameState.roll_rng), so saving and reloading never changes what a roll offers.
 func _spawn_cards(count: int = _shop_size()) -> void:
+	var rng := GameState.roll_rng(["shop", GameState.turn, GameState.shop_roll])
 	for card in cards:
 		_free_cost_label(card)
 		card.queue_free()
@@ -145,13 +156,13 @@ func _spawn_cards(count: int = _shop_size()) -> void:
 
 	var pool: Array[String] = []
 	var town_types: Array[String] = ["Building", "Worker"]
-	if randf() < 1.0 - TOWN_GUARANTEE_BUILDING_ODDS:
+	if rng.randf() < 1.0 - TOWN_GUARANTEE_BUILDING_ODDS:
 		town_types.reverse()
-	_add_guaranteed(pool, eligible_ids, town_types, count)
+	_add_guaranteed(pool, eligible_ids, town_types, count, rng)
 	var army_types: Array[String] = ["Unit", "Tech"]
-	if randf() < 1.0 - ARMY_GUARANTEE_UNIT_ODDS:
+	if rng.randf() < 1.0 - ARMY_GUARANTEE_UNIT_ODDS:
 		army_types.reverse()
-	_add_guaranteed(pool, eligible_ids, army_types, count)
+	_add_guaranteed(pool, eligible_ids, army_types, count, rng)
 	var used_techs: Dictionary = {}
 	for id in pool:
 		if CardData.get_type(id) == "Tech":
@@ -159,20 +170,25 @@ func _spawn_cards(count: int = _shop_size()) -> void:
 	var attempts := 0
 	while pool.size() < count and attempts < count * 20:
 		attempts += 1
-		var id: String = eligible_ids[randi() % eligible_ids.size()]
+		var id: String = eligible_ids[rng.randi() % eligible_ids.size()]
 		if CardData.get_type(id) == "Tech" and used_techs.has(id):
 			continue
 		if CardData.get_type(id) == "Tech":
 			used_techs[id] = true
 		pool.append(id)
-	# Shuffle so the guaranteed card isn't always first.
-	pool.shuffle()
+	# Shuffle so the guaranteed card isn't always first (Fisher-Yates, with the roll's rng).
+	for i in range(pool.size() - 1, 0, -1):
+		var j := rng.randi_range(0, i)
+		var tmp := pool[i]
+		pool[i] = pool[j]
+		pool[j] = tmp
 
 	for i in count:
 		var card := Node2D.new()
 		card.set_script(CARD_SCRIPT)
 		card.name    = "Card%d" % i
-		card.card_id = pool[i] if i < pool.size() else all_ids[randi() % all_ids.size()]
+		card.card_id = pool[i] if i < pool.size() else all_ids[rng.randi() % all_ids.size()]
+		card.stack_count = _deal_count(card.card_id)
 		add_child(card)
 		card.set_meta("shop_index", i)
 		card.position = _shop_card_position(i, count)
@@ -182,14 +198,18 @@ func _spawn_cards(count: int = _shop_size()) -> void:
 		cards.append(card)
 		_add_cost_label(card)
 
+# How many of card_id one shop slot holds when dealt: UNIT_STACK_SIZE for a unit, else 1.
+static func _deal_count(card_id: String) -> int:
+	return UNIT_STACK_SIZE if CardData.get_type(card_id) == "Unit" else 1
+
 # Adds a random eligible card of the first of types that has one to pool, if pool has room.
-func _add_guaranteed(pool: Array[String], eligible_ids: Array[String], types: Array[String], count: int) -> void:
+func _add_guaranteed(pool: Array[String], eligible_ids: Array[String], types: Array[String], count: int, rng: RandomNumberGenerator) -> void:
 	if pool.size() >= count:
 		return
 	for type in types:
 		var of_type := eligible_ids.filter(func(id: String) -> bool: return CardData.get_type(id) == type)
 		if not of_type.is_empty():
-			pool.append(of_type[randi() % of_type.size()])
+			pool.append(of_type[rng.randi() % of_type.size()])
 			return
 
 # Cost labels are separate nodes pinned to the shop slot, so they don't follow hover.
@@ -443,6 +463,10 @@ func _on_card_purchased(card: Node2D) -> void:
 		_change_gold(-cost)
 		_hand.add_card(card.card_id)
 	FloatText.spawn(_top_layer, _card_screen_center(card), -cost, is_tech)
+	if card.stack_count > 1:  # one of a stack bought: the rest stay in the slot
+		card.stack_count -= 1
+		_update_gold_label()
+		return
 	if _shop_card_hovered == card:
 		_shop_card_hovered = null
 	_free_cost_label(card)
@@ -459,6 +483,7 @@ func _on_refresh_pressed() -> void:
 	else:
 		_change_gold(-refresh_cost)
 		refresh_cost = floori(refresh_cost * REFRESH_COST_GROWTH)
+	GameState.shop_roll += 1
 	_spawn_cards()
 	_update_gold_label()
 

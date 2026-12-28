@@ -4,6 +4,7 @@ const ENEMIES := preload("res://enemies.gd")
 # With an empty hand, releasing a unit this close to the bottom of the screen returns it.
 const HAND_RETURN_ZONE := 60.0
 const CARD_SCRIPT := preload("res://card.gd")
+const GRID_SCENE := preload("res://grid.tscn")
 # Screen px the mouse must move with the button held before a press becomes a drag: of the
 # pressed unit(s), or of a selection box from empty ground. Released before that, the press
 # was just a click.
@@ -15,6 +16,7 @@ const BOX_LINE := Color.WHITE
 const SELL_INTERVAL := 0.5
 const SELL_COUNT_T := 0.4  # seconds a sold resource counts down to 0 (and gold up) on the gold row
 const SELL_TEXT_DROP := 40.0
+const LOOT_TEXT_STEP := 10.0  # grid px between the float texts of one loot's parts
 const SUMMARY_FONT := preload("res://assets/game_font.tres")
 const SUMMARY_ICON_SIZE := 16.0
 const SUMMARY_GOLD_COLOR := Color(0.949, 0.761, 0.051, 1)
@@ -54,6 +56,11 @@ var _launch_at_start := 0
 var _result_stats := {}
 # Shows the selection: one unit's stats, or several units' names.
 var _panel: UnitPanel = null
+# Shows the selected map cell (empty ground or a building) while no unit is selected.
+var _cell_panel: BattleCellPanel = null
+# The cell chosen by a left click on ground with no unit, or NO_CELL. A unit on the cell
+# takes the click instead.
+var _selected_cell := BattleGrid.NO_CELL
 # Units chosen by left click (one, any side) or selection box (player units), any phase.
 var _selection: Array[Unit] = []
 # The selection when the current left press began (the press itself clears it, see _input).
@@ -87,6 +94,12 @@ func _ready() -> void:
 	_panel.hold_changed.connect(_on_hold_changed)
 	$UI.add_child(_panel)
 	$UI.move_child(_panel, $UI/SummaryBlocker.get_index())  # under the battle summary
+	_cell_panel = BattleCellPanel.new()
+	_cell_panel.grid = _grid
+	_cell_panel.town_grid = _offscreen_town_grid()
+	_cell_panel.below = $UI/GoldRow
+	$UI.add_child(_cell_panel)
+	$UI.move_child(_cell_panel, $UI/SummaryBlocker.get_index())
 	_box = Control.new()
 	_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_box.visible = false
@@ -103,7 +116,10 @@ func _ready() -> void:
 	if _grid.move_units_to_player_side():
 		GameState.battle_units = _grid.units_to_state()
 	if GameState.battle_enemies.is_empty():
-		_grid.spawn_enemies(ENEMIES.get_enemies(GameState.turn))
+		# Seeded for the run and turn: the same army, on the same cells, however often it's
+		# reloaded before it's saved.
+		var rng := GameState.roll_rng(["enemies", GameState.turn])
+		_grid.spawn_enemies(ENEMIES.get_enemies(GameState.turn, rng), rng)
 		GameState.battle_enemies = _grid.units_to_state(true)
 	else:
 		_grid.load_units(GameState.battle_enemies, true)
@@ -149,7 +165,7 @@ func _update_press() -> void:
 		_press_unit = null
 
 # A press on empty ground draws a selection box once the mouse moves; releasing it selects
-# the player units inside.
+# the player units inside. Released before that, it's a click: the map cell is selected.
 func _update_box() -> void:
 	if not _box_pressed:
 		return
@@ -157,6 +173,10 @@ func _update_box() -> void:
 	if not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) or GameState.input_blocked:
 		if _box_active and not GameState.input_blocked:
 			_selection = _units_in(_box_rect(m))
+		elif not GameState.input_blocked:
+			var c := _grid.cell_at(_grid.get_global_mouse_position())
+			if _grid.is_drawn(c):
+				_selected_cell = c
 		_box_pressed = false
 		_box_active = false
 		_box.hide()
@@ -236,8 +256,18 @@ func _update_panel() -> void:
 	for u in _selection:
 		cells.append(_cell_of(u))
 	_grid.selected_cells = cells
+	# A cell is shown only while no unit is (a unit selected later replaces it).
+	if dragging or not _selection.is_empty():
+		_selected_cell = BattleGrid.NO_CELL
+	_grid.selected_cell = _selected_cell
+	var hidden := dragging or GameState.input_blocked or is_instance_valid(_hand._preview_card)
+	if hidden or _selected_cell == BattleGrid.NO_CELL:
+		_cell_panel.clear()
+	else:
+		_cell_panel.show_cell(_selected_cell)
 	var hovered: Unit = null
-	if not dragging and not _box_active and not GameState.input_blocked and not _panel.has_mouse():
+	if not dragging and not _box_active and not GameState.input_blocked and not _panel.has_mouse() \
+			and not _cell_panel.has_mouse():
 		hovered = _grid.unit_at(get_global_mouse_position())
 	_grid.hover_cell = _cell_of(hovered)
 	if dragging or GameState.input_blocked or is_instance_valid(_hand._preview_card):
@@ -247,6 +277,17 @@ func _update_panel() -> void:
 		_panel.units = _selection
 	# Hold position is set before combat, for player units only.
 	_panel.hold_editable = _battle == null and _selection.all(func(u: Unit) -> bool: return not u.enemy)
+
+# A hidden, idle town map (Grid) holding the town's terrain, for the cell panel to draw a map
+# cell as the town does (Grid.draw_cell_alone).
+func _offscreen_town_grid() -> Grid:
+	var grid: Grid = GRID_SCENE.instantiate()
+	grid.visible = false
+	grid.process_mode = Node.PROCESS_MODE_DISABLED
+	add_child(grid)
+	grid.set_elevation(GameState.town_elevation)
+	grid.load_water(GameState.town_water)
+	return grid
 
 # The panel's slider changed the selection's hold time: keep it with the placement.
 func _on_hold_changed() -> void:
@@ -262,14 +303,15 @@ func _cell_of(u: Unit) -> Vector2i:
 		return BattleGrid.NO_CELL
 	return _battle.cell_of(u) if _battle != null else u.cell
 
-# Any left click deselects (except on the panel); one on a unit selects again in
+# Any left click deselects units and cells (except on a panel); one on a unit selects again in
 # _unhandled_input, which runs after the UI has had its chance at the click.
 func _input(event: InputEvent) -> void:
 	var mb := event as InputEventMouseButton
 	if mb != null and mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT \
-			and not GameState.input_blocked and not _panel.has_mouse():
+			and not GameState.input_blocked and not _panel.has_mouse() and not _cell_panel.has_mouse():
 		_selection_at_press = _selection
 		_selection = []
+		_selected_cell = BattleGrid.NO_CELL
 
 # Left click selects a unit; left-dragging from empty ground box-selects player units.
 # During placement a player unit can also be left-dragged, together with the rest of the
@@ -468,17 +510,29 @@ func _on_done_button_pressed() -> void:
 	_battle = Battle.new()
 	add_child(_battle)
 	_battle.finished.connect(_on_battle_finished)
-	_battle.looted.connect(_on_gold_looted.bind(-1))
-	_battle.loot_returned.connect(_on_gold_looted.bind(1))
+	GameState.resources_looted = {}
+	_battle.looted.connect(_on_looted.bind(-1))
+	_battle.loot_returned.connect(_on_looted.bind(1))
 	_battle.start(_grid, _grid.units.values(), _grid.enemies.values())
 
-# Gold an enemy looted (sign -1) or gave back on dying (sign 1): taken from or returned to the
-# player's gold at once, with a float text over the unit.
-func _on_gold_looted(u: Unit, amount: int, sign_: int) -> void:
+# Loot an enemy took (sign -1) or gave back on dying (sign 1), by key: gold and science taken
+# from or returned to the player's at once, resources to this turn's (GameState.resources_looted,
+# which the gold row shows), each with a float text over the unit, stacked upward.
+func _on_looted(u: Unit, amounts: Dictionary, sign_: int) -> void:
 	var row: Node = $UI/GoldRow
-	row.count_gold(GameState.gold, GameState.gold + sign_ * amount, SELL_COUNT_T)
-	GameState.gold += sign_ * amount
-	_grid.add_effect(DamageText.create_gold(u.damage_text_pos(), sign_ * amount))
+	var i := 0
+	for k: String in amounts:
+		var amount: int = sign_ * int(amounts[k])
+		if k == "gold":
+			row.count_gold(GameState.gold, GameState.gold + amount, SELL_COUNT_T)
+			GameState.gold += amount
+		elif k == "science":
+			row.count_science(GameState.science, GameState.science + amount, SELL_COUNT_T)
+			GameState.science += amount
+		else:
+			GameState.resources_looted[k] = int(GameState.resources_looted.get(k, 0)) - amount
+		_grid.add_effect(DamageText.create_loot(u.damage_text_pos() - Vector2(0.0, i * LOOT_TEXT_STEP), k, amount))
+		i += 1
 
 func _on_battle_finished(victory: bool, player_left: int, enemy_left: int) -> void:
 	$UI/SummaryBlocker.show()
@@ -528,10 +582,12 @@ func _add_launch_progress() -> void:
 	await get_tree().create_timer(SELL_INTERVAL).timeout
 
 # Adds this turn's gold and science yields, each counting up on the gold row with a float text.
+# A negative yield (upkeep over yield) takes at most what the player has: neither goes below 0.
 func _collect_turn_yields() -> void:
 	var row: Node = $UI/GoldRow
 	for currency: String in GameState.CURRENCY_KEYS:
-		var amount := GameState.turn_yield(currency)
+		var have := GameState.science if currency == "science" else GameState.gold
+		var amount := maxi(GameState.turn_yield(currency), -maxi(have, 0))
 		if amount == 0:
 			continue
 		var label: Label = row.resource_label(currency)
@@ -563,10 +619,10 @@ func _sell_surplus(sales: Array) -> void:
 
 # Summary modal sections under the result, in two columns so the modal fits on screen even
 # with every resource sold; each a dim heading over rows of name and right-aligned amount.
-# Left: the combat (units and enemies left, enemies escaped, HP lost), then each surplus
-# resource sold with its gold. Right: gold enemies looted and the loot killed enemies returned
-# (both already settled during combat), then the turn's total yield: gold (building yields plus
-# sales, less what the enemies kept), science, and launch progress.
+# Left: the combat (units and enemies left, enemies escaped, HP lost), then what enemies looted
+# and what killed enemies returned (both already settled during combat). Right: each surplus
+# resource sold with its gold, then the turn's total yield: gold (building yields plus sales,
+# less what the enemies kept), science, and launch progress.
 func _fill_summary(player_left: int, enemy_left: int, hp_lost: int, sales: Array) -> void:
 	var box: VBoxContainer = $UI/SummaryModal/MarginContainer/VBox/SellBox
 	for child in box.get_children():
@@ -589,28 +645,46 @@ func _fill_summary(player_left: int, enemy_left: int, hp_lost: int, sales: Array
 	if hp_lost > 0:
 		left.add_child(_summary_row([_summary_label("HP", HP_COLOR)], -hp_lost, HP_TEX, HP_COLOR))
 
+	if not _battle.looted_total.is_empty():
+		_summary_heading(left, "Enemy looting")
+		for label: String in ["Looted", "Returned"]:
+			var amounts: Dictionary = _battle.looted_total if label == "Looted" else _battle.returned_total
+			for k: String in _loot_keys(_battle.looted_total):
+				if int(amounts.get(k, 0)) > 0:
+					left.add_child(_summary_row([_summary_label(label, Color.WHITE)],
+						int(amounts[k]) * (-1 if label == "Looted" else 1), row.resource_icon(k).texture, _summary_loot_color(k)))
+
 	var sold := 0
-	_summary_heading(left, "Surplus sold" if not sales.is_empty() else "No surplus to sell")
+	_summary_heading(right, "Surplus sold" if not sales.is_empty() else "No surplus to sell")
 	for sale: Dictionary in sales:
 		sold += sale["gold"]
-		left.add_child(_summary_row([_summary_icon(row.resource_icon(sale["resource"]).texture),
+		right.add_child(_summary_row([_summary_icon(row.resource_icon(sale["resource"]).texture),
 			_summary_label("x%d" % sale["quantity"], Color.WHITE)], sale["gold"]))
-
-	if _battle.gold_looted > 0:
-		_summary_heading(right, "Enemy looting")
-		right.add_child(_summary_row([_summary_label("Looted", Color.WHITE)], -_battle.gold_looted))
-		right.add_child(_summary_row([_summary_label("Returned", Color.WHITE)], _battle.gold_returned))
+	# Resources the enemies kept are already off the surplus sold (GameState.resources_looted).
+	var lost := _battle.loot_lost()
 	_summary_heading(right, "Total yield")
 	for currency: String in GameState.CURRENCY_KEYS:
 		var science := currency == "science"
 		right.add_child(_summary_row([_summary_label(currency.capitalize(), Color.WHITE)],
-			GameState.turn_yield(currency) + (0 if science else sold - _battle.gold_lost()), row.resource_icon(currency).texture,
+			GameState.turn_yield(currency) + (0 if science else sold) - int(lost.get(currency, 0)), row.resource_icon(currency).texture,
 			FloatText.SCIENCE_COLOR if science else SUMMARY_GOLD_COLOR))
 	var launch := GameState.launch_yield()
 	if launch > 0:
 		right.add_child(_summary_row([_summary_label("Launch", Color.WHITE)], launch, ROCKET_TEX, LAUNCH_COLOR))
 	_align_amounts(left)
 	_align_amounts(right)
+
+# The loot keys in amounts in gold row order: gold, science, then resources.
+static func _loot_keys(amounts: Dictionary) -> Array[String]:
+	var keys: Array[String] = []
+	for k: String in ["gold", "science"] + Array(GameState.RESOURCES):
+		if amounts.has(k):
+			keys.append(k)
+	return keys
+
+# Summary amount color for loot key k: gold's, science's, or white for a resource.
+static func _summary_loot_color(k: String) -> Color:
+	return SUMMARY_GOLD_COLOR if k == "gold" else (FloatText.SCIENCE_COLOR if k == "science" else Color.WHITE)
 
 # A dim section heading, SUMMARY_SECTION_GAP below the section before it (if any).
 func _summary_heading(col: VBoxContainer, text: String) -> void:
@@ -698,4 +772,5 @@ func _on_return_to_shop_pressed() -> void:
 		return
 	GameState.turn += 1
 	GameState.battle_enemies.clear()
+	GameState.resources_looted = {}  # the turn's over
 	get_tree().change_scene_to_file("res://shop.tscn")

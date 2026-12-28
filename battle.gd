@@ -23,8 +23,12 @@ class_name Battle
 #
 # Enemies loot, each at most once a battle: one that hasn't looted yet, arriving on a cell of
 # a building not yet looted this battle, and not guarded (a player unit on it or on a cell next to it, diagonals included), takes
-# LOOT_FRACTION of the building's shop cost in gold (looted), and carries it (Unit.loot) until
-# it's killed, which gives it back (loot_returned). Once FLEE_THRESHOLD or less of the enemies
+# its loot (see _building_loot) and carries it (Unit.loot) until it's killed, which gives it back
+# (loot_returned). Loot never takes more than the player has: gold, science and resources (this
+# turn's, after upkeep) never go below 0. Once the player has no units left, the
+# battle goes on as a plunder (see PLUNDER_TIMEOUT): every enemy that hasn't looted yet heads for
+# the nearest building it can loot, and the battle ends once each has looted or can reach none.
+# Once FLEE_THRESHOLD or less of the enemies
 # that started are left, the rest flee: they stop fighting and head for the battlefield's edge
 # (BattleGrid.is_escape_cell), escaping with what they carry. A unit killed mid-swing still lands
 # that blow if it would within LAST_STRIKE_T, then dies: evenly matched units that started
@@ -33,8 +37,9 @@ class_name Battle
 # side has no units left on the field.
 
 signal finished(victory: bool, player_left: int, enemy_left: int)
-signal looted(unit: Unit, amount: int)         # an enemy took amount gold from a building
-signal loot_returned(unit: Unit, amount: int)  # a killed enemy gave back the gold it carried
+# Loot amounts are by key: "gold", "science" or a resource (GameState.RESOURCES) -> amount.
+signal looted(unit: Unit, amounts: Dictionary)         # an enemy took amounts from a building
+signal loot_returned(unit: Unit, amounts: Dictionary)  # a killed enemy gave back what it carried
 
 const SPEED_PX := 60.0          # px/s per point of the unit's "speed" stat
 # A unit keeps its current target unless another is closer by more than this many cells,
@@ -51,8 +56,10 @@ const FOREST_SPEED := 0.75
 # Damage multiplier for a hit on a unit in a forest cell.
 const FOREST_DAMAGE := 0.75
 const DIRS: Array[Vector2i] = [Vector2i.RIGHT, Vector2i.LEFT, Vector2i.DOWN, Vector2i.UP]
-# Share of a building's shop cost an enemy loots from it, rounded down.
-const LOOT_FRACTION := 0.25
+# Share of a building's total yield (each resource, gold and science it yields, workers and
+# bonuses included) an enemy loots from it, rounded up; of its shop cost in gold for a
+# building that yields nothing.
+const LOOT_FRACTION := 0.5
 # Enemies flee once this share (or less) of those that started the battle are left.
 const FLEE_THRESHOLD := 0.25
 # Seconds an enemy may stand idle (not walking, attacking or holding position) before it flees.
@@ -83,6 +90,9 @@ const ROUTE_MARGIN := 6
 # A piercing projectile's speed (px/s), and how close (px) it must pass to a unit's body to hit it.
 const PIERCE_SPEED := 400.0
 const PIERCE_RADIUS := BattleGrid.CELL_SIZE * 0.5
+# Once the player has no units left, at most this many seconds of plundering (see _plunder)
+# before the battle ends anyway, in case enemies keep blocking each other's way.
+const PLUNDER_TIMEOUT := 20.0
 # Seconds an escaping enemy takes to fade from the field.
 const ESCAPE_FADE_T := 0.4
 
@@ -97,6 +107,7 @@ class Fighter:
 	var idle_time := 0.0       # seconds an enemy has stood idle in a row (see IDLE_FLEE_THRESHOLD)
 	var replan_left := 0.0     # seconds until it may search for a route again (see REPLAN_DELAY)
 	var has_looted := false    # an enemy that took gold from a building: it loots no more (see _loot)
+	var plunder_done := false  # plundering, an enemy with no building left it could reach (see _plunder_step)
 	# Killed mid-swing (see LAST_STRIKE_T): seconds until it dies anyway if its last strike
 	# hasn't landed by then; -1 while it isn't dying. A dying unit no longer moves or decides.
 	var dying_left := -1.0
@@ -110,13 +121,17 @@ var _grid: BattleGrid = null
 var _done := false
 var _initial_enemies := 0
 var escaped := 0         # enemies that fled off the field
-var _escaped_loot := 0   # gold they took with them
-var gold_looted := 0     # all gold enemies looted this battle
-var gold_returned := 0   # what killed enemies gave back
+var _escaped_loot := {}  # loot amounts (see `looted`) they took with them
+var looted_total := {}   # all loot enemies took this battle
+var returned_total := {} # what killed enemies gave back
+var _building_loot := {} # map cell -> loot amounts its building gives at most (see _loot_for)
+var _stock_cache := {}   # loot key -> what the player has to lose now (see _stocks); {}: stale
 var _escape_cells: Array[Vector2i] = []  # the field's edge, where fleeing enemies leave it
 var _projectiles: Array[Projectile] = []  # in flight, stepped with the battle
 var _clock := 0.0  # real time scaled by the playback speed, not yet stepped through
 var _route_bounds := Rect2i()  # where routes may go this tick: the fighters' box plus ROUTE_MARGIN
+var _plunder := false     # the player has no units left: enemies loot what they can (see _plunder_step)
+var _plunder_time := 0.0  # seconds plundering so far (see PLUNDER_TIMEOUT)
 
 func start(grid: BattleGrid, players: Array, enemies: Array) -> void:
 	_grid = grid
@@ -125,20 +140,29 @@ func start(grid: BattleGrid, players: Array, enemies: Array) -> void:
 	for u in enemies:
 		_add(u, true)
 	_initial_enemies = enemies.size()
+	for m: Vector2i in grid.building_map_cells():
+		var loot := _loot_for(m, grid.building_at(m * BattleGrid.SUBDIV))
+		if not loot.is_empty():
+			_building_loot[m] = loot
 	for x in BattleGrid.GRID_COLS:
 		for y in BattleGrid.GRID_ROWS:
 			if grid.is_escape_cell(Vector2i(x, y)):
 				_escape_cells.append(Vector2i(x, y))
 	_check_end()
 
-# Gold the enemies looted and kept: what escaped with them, plus what the ones still on the
-# field carry (all of it once the battle is over).
-func gold_lost() -> int:
-	var total := _escaped_loot
+# Loot the enemies took and kept (amounts by key, see `looted`): what escaped with them, plus
+# what the ones still on the field carry (all of it once the battle is over).
+func loot_lost() -> Dictionary:
+	var total := _escaped_loot.duplicate()
 	for f in _fighters:
 		if f.enemy:
-			total += f.unit.loot
+			_add_amounts(total, f.unit.loot)
 	return total
+
+# Adds amounts (loot key -> int) into into.
+static func _add_amounts(into: Dictionary, amounts: Dictionary) -> void:
+	for k: String in amounts:
+		into[k] = int(into.get(k, 0)) + int(amounts[k])
 
 # Surviving units of one side.
 func survivors(enemy: bool) -> Array[Unit]:
@@ -210,6 +234,10 @@ func _tick(delta: float) -> void:
 		else:
 			_step(f, delta)
 	_check_idle(delta)
+	if _plunder:
+		_plunder_time += delta
+		if _plunder_over():
+			_finish()
 
 # Walks f for this frame's time. A unit on its way to a cell always finishes that step; on
 # arriving it decides again (and may set off for the next cell in the same frame). The
@@ -246,25 +274,102 @@ func _step(f: Fighter, delta: float) -> void:
 			return
 
 # An enemy arriving on a building's cell loots it, if the enemy hasn't looted yet this battle,
-# no one has looted the building, and no player unit guards it (see _guarded): LOOT_FRACTION of its shop cost (even past the player's gold, which
-# can go negative), carried until the enemy dies or escapes. A guarded building stays unlooted for later.
+# no one has looted the building, no player unit guards it (see _guarded), and there's something
+# to take (see _loot_take): carried until the enemy dies or escapes. A guarded building stays
+# unlooted for later.
 func _loot(f: Fighter) -> void:
 	if f.has_looted:
 		return
-	var card_id := _grid.building_at(f.cell)
-	if card_id.is_empty() or _grid.is_looted(f.cell) or _guarded(f.cell):
+	if _grid.building_at(f.cell).is_empty() or _grid.is_looted(f.cell) or _guarded(f.cell):
+		return
+	var take := _loot_take(f.cell)
+	if take.is_empty():
 		return
 	_grid.set_looted(f.cell)
-	var cost := int(CardData.get_all().get(card_id, {}).get("cost", 0))
-	var amount := floori(cost * LOOT_FRACTION)
-	if amount > 0:
-		f.has_looted = true
-		f.unit.loot += amount
-		gold_looted += amount
-		looted.emit(f.unit, amount)
+	f.has_looted = true
+	var carried := f.unit.loot.duplicate()
+	_add_amounts(carried, take)
+	f.unit.loot = carried
+	_add_amounts(looted_total, take)
+	_stock_cache = {}
+	looted.emit(f.unit, take)
+
+# The most the building card_id on map cell m gives up (loot key -> amount, zeros left out):
+# LOOT_FRACTION of each part of its total yield (its own, its workers' and the bonuses it gets),
+# rounded up; for a building that yields nothing, of its shop cost in gold.
+static func _loot_for(m: Vector2i, card_id: String) -> Dictionary:
+	if card_id.is_empty():
+		return {}
+	var info := GameState.building_yields(m)
+	var total := {}
+	for part: String in ["own", "workers", "received"]:
+		for k: String in info[part]:
+			var key := "gold" if k == "coin" else k
+			total[key] = int(total.get(key, 0)) + int(info[part][k])
+	var loot := {}
+	for k: String in total:
+		if total[k] > 0:
+			loot[k] = ceili(total[k] * LOOT_FRACTION)
+	if total.values().all(func(v: int) -> bool: return v <= 0):
+		var gold := ceili(int(CardData.get_all().get(card_id, {}).get("cost", 0)) * LOOT_FRACTION)
+		if gold > 0:
+			loot["gold"] = gold
+	return loot
+
+# The terrain of battle cell c's map cell, for the stats panels: water, forest, hill, both
+# ("Forest, Hill") or grassland.
+static func terrain_name(grid: BattleGrid, c: Vector2i) -> String:
+	if grid.has_water(c):
+		return "Water"
+	var hill := grid.elevation_at(c) > 0
+	if grid.has_tree(c):
+		return "Forest, Hill" if hill else "Forest"
+	return "Hill" if hill else "Grassland"
+
+# The combat effects of the ground on battle cell c, as [label, value] rows for the stats panels:
+# water can't be crossed; forest cuts the damage taken there (FOREST_DAMAGE) and slows walking
+# (FOREST_SPEED); raised ground adds HIGH_GROUND_BONUS to hits on lower ground. Empty for none.
+static func terrain_effects(grid: BattleGrid, c: Vector2i) -> Array:
+	var rows := []
+	if grid.has_water(c):
+		rows.append(["Impassable", ""])
+		return rows
+	if grid.has_tree(c):
+		rows.append(["Dmg taken", "-%d%%" % roundi((1.0 - FOREST_DAMAGE) * 100.0)])
+		rows.append(["Speed", "-%d%%" % roundi((1.0 - FOREST_SPEED) * 100.0)])
+	if grid.elevation_at(c) > 0:
+		rows.append(["Dmg to non-hill", "+%d%%" % roundi((HIGH_GROUND_BONUS - 1.0) * 100.0)])
+	return rows
+
+# What an enemy looting the building on battle cell c would take now: its loot (see _loot_for),
+# each part capped at what the player has (see _stocks); zeros left out.
+func _loot_take(c: Vector2i) -> Dictionary:
+	var loot: Dictionary = _building_loot.get(BattleGrid.map_cell_of(c), {})
+	var take := {}
+	if loot.is_empty():
+		return take
+	var stocks := _stocks()
+	for k: String in loot:
+		var amount := mini(int(loot[k]), int(stocks.get(k, 0)))
+		if amount > 0:
+			take[k] = amount
+	return take
+
+# What the player has to lose, by loot key: gold, science, and each resource's amount available
+# this turn after upkeep (what enemies took off already; see GameState.resources_looted), none
+# below 0. Cached until loot changes hands.
+func _stocks() -> Dictionary:
+	if _stock_cache.is_empty():
+		_stock_cache = {"gold": maxi(0, GameState.gold), "science": maxi(0, GameState.science)}
+		var avail := GameState.available_resources()
+		for r in GameState.RESOURCES:
+			_stock_cache[r] = maxi(0, int(avail.get(r, 0)))
+	return _stock_cache
 
 # Times how long each enemy has stood idle; one idle for IDLE_FLEE_THRESHOLD seconds flees.
 func _check_idle(delta: float) -> void:
+	if _plunder:  # no one left to flee from
+		return
 	for f in _fighters:
 		if not f.enemy or f.fleeing:
 			continue
@@ -324,7 +429,7 @@ func _flee(f: Fighter) -> bool:
 # Leaves the battle off the field's edge, keeping its loot; fades out.
 func _escape(f: Fighter) -> void:
 	escaped += 1
-	_escaped_loot += f.unit.loot
+	_add_amounts(_escaped_loot, f.unit.loot)
 	_fighters.erase(f)
 	_occupant.erase(f.cell)
 	f.unit.play(Unit.Anim.IDLE, f.unit.dir)
@@ -349,11 +454,13 @@ func _set_off(f: Fighter, next: Vector2i) -> void:
 # For a unit standing on its cell: attack, wait, or set off for the next cell. True if it
 # set off.
 func _decide(f: Fighter) -> bool:
+	if _plunder:
+		return _plunder_step(f)
 	if f.fleeing:
 		return _flee(f)
 	# Mid-swing at a target that may have stepped out of range: finish the swing (SWING_GRACE).
 	if _swing_reaches(f):
-		f.unit.play(Unit.Anim.ATTACK, _attack_dir(f.target.cell - f.cell))
+		_play_attack(f, f.target.cell - f.cell)
 		return false
 	if f.unit.hold_left > 0.0:
 		f.target = _target_in_range(f)
@@ -381,6 +488,59 @@ func _decide(f: Fighter) -> bool:
 	_set_off(f, next)
 	return true
 
+# Plundering (the player has no units left): an enemy that hasn't looted yet sets off along
+# the quickest way to the nearest building it could loot (true), loots one it stands on, or
+# waits for its way to clear. It's done (plunder_done) once no such building is left or none can
+# be reached even with every unit out of the way.
+func _plunder_step(f: Fighter) -> bool:
+	f.unit.play(Unit.Anim.IDLE, f.unit.dir)
+	if f.has_looted or f.plunder_done or f.replan_left > 0.0:
+		return false
+	var goals := _plunder_goals(f)
+	if goals.has(f.cell):
+		_loot(f)
+		return false
+	var blocked := {}
+	for o in _fighters:
+		if o != f and not o.moving:
+			blocked[o.cell] = true
+	var heading := _dir_vec(f.unit.dir)
+	var path: Array[Vector2i] = []
+	if not goals.is_empty():
+		path = _route(f.cell, goals, blocked, heading, Rect2i())
+	var next: Vector2i = path[1] if path.size() >= 2 else BattleGrid.NO_CELL
+	if next == BattleGrid.NO_CELL or _occupant.has(next) or f.unit.speed <= 0:
+		if goals.is_empty() or f.unit.speed <= 0 or _route(f.cell, goals, {}, heading, Rect2i()).is_empty():
+			f.plunder_done = true  # nothing left it could ever reach
+		else:
+			f.replan_left = REPLAN_DELAY  # other units in the way: try again shortly
+		return false
+	_set_off(f, next)
+	return true
+
+# Cells f could loot from: passable, free (or f's own) cells of buildings not yet looted that
+# have gold to take.
+func _plunder_goals(f: Fighter) -> Dictionary:
+	var goals := {}
+	for m: Vector2i in _grid.building_map_cells():
+		var corner := m * BattleGrid.SUBDIV
+		if _grid.is_looted(corner) or _loot_take(corner).is_empty():
+			continue
+		for dx in BattleGrid.SUBDIV:
+			for dy in BattleGrid.SUBDIV:
+				var c := corner + Vector2i(dx, dy)
+				if _grid.is_passable(c) and _occupant.get(c, f) == f:
+					goals[c] = true
+	return goals
+
+# Whether plundering is over: every enemy left has looted or can't (plunder_done) and has
+# finished its step, or PLUNDER_TIMEOUT has passed.
+func _plunder_over() -> bool:
+	if _plunder_time >= PLUNDER_TIMEOUT:
+		return true
+	return _fighters.all(func(f: Fighter) -> bool:
+		return not f.moving and (f.has_looted or f.plunder_done))
+
 # f attacks its target (in range), unless it hasn't started swinging and the target is still
 # walking in to fight it: then it waits, facing it, so the two start together when it arrives
 # (else the one standing would always strike first; see also LAST_STRIKE_T).
@@ -389,7 +549,14 @@ func _attack_or_await(f: Fighter) -> void:
 	if f.unit.anim != Unit.Anim.ATTACK and f.target.moving and f.target.target == f:
 		f.unit.play(Unit.Anim.IDLE, dir)
 	else:
-		f.unit.play(Unit.Anim.ATTACK, dir)
+		_play_attack(f, f.target.cell - f.cell)
+
+# f attacks toward offset v (its target's cell less its own): the row for v's direction
+# (see _attack_dir), mirrored if the target is to screen-left (an up/down attack too, see
+# Unit.attack_left).
+func _play_attack(f: Fighter, v: Vector2i) -> void:
+	f.unit.attack_left = v.x < 0
+	f.unit.play(Unit.Anim.ATTACK, _attack_dir(v))
 
 # Walking distance: 4-directional steps.
 static func _dist(a: Vector2i, b: Vector2i) -> int:
@@ -662,11 +829,12 @@ func _kill(f: Fighter) -> void:
 	f.unit.play(Unit.Anim.DEATH, f.unit.dir)
 	_fighters.erase(f)
 	_occupant.erase(f.cell)
-	if f.unit.loot > 0:
-		var amount := f.unit.loot
-		f.unit.loot = 0
-		gold_returned += amount
-		loot_returned.emit(f.unit, amount)
+	if not f.unit.loot.is_empty():
+		var amounts := f.unit.loot
+		f.unit.loot = {}
+		_add_amounts(returned_total, amounts)
+		_stock_cache = {}
+		loot_returned.emit(f.unit, amounts)
 	if f.enemy:
 		_check_flee()
 	_check_end()
@@ -680,6 +848,23 @@ func _check_end() -> void:
 	# dying unit checks again when it dies).
 	if _fighters.any(func(f: Fighter) -> bool: return f.dying_left >= 0.0):
 		return
+	if players == 0 and foes > 0:
+		# The player's army is gone: the enemies plunder before the battle ends (_tick ends it).
+		if not _plunder:
+			_plunder = true
+			for f in _fighters:
+				f.fleeing = false
+				f.target = null
+				f.unit.hold_left = 0.0
+		return
+	_finish()
+
+# Ends the battle: everyone left stops, and after END_DELAY it reports the result.
+func _finish() -> void:
+	if _done:
+		return
+	var players := survivors(false).size()
+	var foes := survivors(true).size()
 	_done = true
 	for f in _fighters:
 		f.unit.play(Unit.Anim.IDLE, f.unit.dir)
