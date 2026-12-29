@@ -62,7 +62,7 @@ const UNITS: Dictionary = {
 	"spearman": {
 		"name":        "Spearman",
 		"description": "Bronze age melee unit. +%d atk vs cav units" % SPEARMAN_CAV_ATK_BONUS,
-		"cost":        5,
+		"cost":        10,
 		"requires":	   ["bronze_working"],
 		"upkeep": 		{"food": 1, "copper": 1},
 		"atk":			3,
