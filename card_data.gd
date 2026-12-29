@@ -120,7 +120,7 @@ const UNITS: Dictionary = {
 		"atk":			3,
 		"hp":			12,
 		"def":          0,
-		"range":		5,  # cells
+		"range":		4,  # cells
 		"speed": 		1,
 		"sprite": 		"assets/units/templates_archer.png",
 		"spriteRes": 	"64,80",
