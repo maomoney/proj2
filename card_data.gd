@@ -13,9 +13,8 @@ const TRAIN_YIELD_BONUS := 3
 # Gold off the cost of exploring a cell from each Scout Camp in town (costs never go below 0).
 const SCOUT_CAMP_EXPLORE_DISCOUNT := 5
 # Yield added by the cell a building stands on: +amount on every resource it yields. Mines on
-# a hill (raised ground); farms next to water (sharing a side).
+# a hill (raised ground).
 const HILL_MINE_YIELD_BONUS := 1
-const WATER_FARM_YIELD_BONUS := 1
 # Stats added to the player's units of the target types by each of these buildings in town
 # (enemies get none): Blacksmith, Armorer (melee, cavalry), Fletcher (ranged), Factory (gunpowder).
 const BLACKSMITH_ATK_BONUS := 1
@@ -334,7 +333,6 @@ const BUILDINGS: Dictionary = {
 		"upkeep": 		{},
 		"yield": 			{"food": 2},
 		"yieldPerWorker":	{"food": 2},
-		"terrainBonus":		{"water": WATER_FARM_YIELD_BONUS},  # see GameState.TERRAIN_NAMES
 		"sprite": 			"assets/buildings/farm4.png",
 		"spriteFPS": 		"4",
 		"spriteRes": 		"64,64"

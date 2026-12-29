@@ -146,7 +146,7 @@ const ADJACENT_DIRS: Array[Vector2i] = [Vector2i.UP, Vector2i.LEFT, Vector2i.RIG
 # Cell of a building placed nowhere in particular (lacking_resources without a cell).
 const NO_TILE_CELL := Vector2i(-1000, -1000)
 
-# Kinds of cell a "terrainBonus" (card data) can name, with the name a bonus from it shows
+# Kinds of cell a "terrainBonus" or "placement" (card data) can name, with the name a bonus from it shows
 # under: "hill" is raised ground, "water" is next to a water cell (see ADJACENT_DIRS).
 const TERRAIN_NAMES: Dictionary[String, String] = {"hill": "Hill", "water": "Water"}
 
