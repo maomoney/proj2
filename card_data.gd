@@ -35,7 +35,7 @@ const UNITS: Dictionary = {
 		"cost":        5,
 		"upkeep": 		{"food": 1 },
 		"atk":			3,
-		"hp":			20,
+		"hp":			18,
 		"def":          0,
 		"speed": 		1,
 		"sprite": 		"assets/units/clubman.png",
@@ -51,7 +51,7 @@ const UNITS: Dictionary = {
 		"requires":	   ["bronze_working"],
 		"upkeep": 		{"food": 1, "copper": 1},
 		"atk":			5,
-		"hp":			30,
+		"hp":			25,
 		"def":          1,
 		"speed": 		1,
 		"sprite": 		"assets/units/clubman.png",
@@ -113,14 +113,14 @@ const UNITS: Dictionary = {
 	"bowman": {
 		"name":        "Bowman",
 		"description": "Ancient ranged unit",
-		"cost":        7,
+		"cost":        6,
 		"requires":	   ["archery"],
 		"icon":    	 	Vector2i(5, 0),
 		"upkeep": 		{"food": 1},
-		"atk":			4,
+		"atk":			3,
 		"hp":			12,
 		"def":          0,
-		"range":		4,  # cells
+		"range":		5,  # cells
 		"speed": 		1,
 		"sprite": 		"assets/units/templates_archer.png",
 		"spriteRes": 	"64,80",
@@ -157,7 +157,7 @@ const UNITS: Dictionary = {
 		"requires":	   ["herding"],
 		"icon":    	 	Vector2i(10, 0),
 		"upkeep": 		{"food": 1, "horse": 1},
-		"atk":			5,
+		"atk":			4,
 		"hp":			30,
 		"def":          1,
 		"speed": 		2,
@@ -170,12 +170,12 @@ const UNITS: Dictionary = {
 	"horseman": {
 		"name":        "Horseman",
 		"description": "Cavalry unit",
-		"cost":        5,
+		"cost":        15,
 		"requires":	   ["saddle"],
 		"icon":    	 	Vector2i(10, 0),
 		"upkeep": 		{"food": 1, "horse": 1},
-		"atk":			8,
-		"hp":			80,
+		"atk":			6,
+		"hp":			50,
 		"def":          2,
 		"speed": 		2,
 		"sprite": 		"assets/units/horseman.png",
@@ -340,10 +340,10 @@ const BUILDINGS: Dictionary = {
 	},
 	"granary": {
 		"name":        	"Granary",
-		"description": 	"Adjacent Farms, Pastures +%d Yield" % GRANARY_YIELD_BONUS,
-		"cost":        	24,
+		"description": 	"Adjacent Farms +%d Yield" % GRANARY_YIELD_BONUS,
+		"cost":        	18,
 		"requires":	   	["pottery"],
-		"adjacentBonus":	{"targets": ["farm", "pasture"], "amount": GRANARY_YIELD_BONUS},
+		"adjacentBonus":	{"targets": ["farm"], "amount": GRANARY_YIELD_BONUS},
 		"sprite": 			"assets/buildings/granary2.png",
 		"spriteFPS": 		"4",
 		"spriteRes": 		"64,64"
@@ -593,7 +593,7 @@ const BUILDINGS: Dictionary = {
 const TECHS: Dictionary = {
 	"archery": {
 		"name":        "Archery",
-		"cost":        10,
+		"cost":        7,
 	},
 	"pottery": {
 		"name":        "Pottery",

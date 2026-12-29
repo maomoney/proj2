@@ -78,7 +78,7 @@ const SAVE_PATH := "user://save.json"
 const RESOURCES: Array[String] = ["food", "horse", "copper", "iron", "coal", "steel", "oil"]
 
 # Gold and science gained every turn before any buildings, added at the end of each combat phase.
-const BASE_GOLD_YIELD := 4
+const BASE_GOLD_YIELD := 6
 const BASE_SCIENCE_YIELD := 3
 # The per-turn currencies, and the key card data uses for their yields and upkeep.
 const CURRENCY_KEYS: Dictionary[String, String] = {"gold": "coin", "science": "science"}
@@ -480,6 +480,19 @@ static func _add_resources(into: Dictionary, amounts: Dictionary, factor: int) -
 	for r: String in amounts:
 		if into.has(r):
 			into[r] += factor * int(amounts[r])
+
+const ENEMIES := preload("res://enemies.gd")
+
+# The enemies of this turn's battle, unit id -> count: the ones already placed on the
+# battlefield (battle_enemies), else the ones it will spawn, drawn as the battlefield draws
+# them (same seeded rolls, see Battlefield), so the two always match.
+func incoming_enemies() -> Dictionary:
+	var counts := {}
+	if not battle_enemies.is_empty():
+		for u: Dictionary in battle_enemies:
+			counts[u["card_id"]] = int(counts.get(u["card_id"], 0)) + 1
+		return counts
+	return ENEMIES.get_enemies(turn, roll_rng(["enemies", turn]))
 
 # A fresh seed for run_seed: positive and below 2^31, so it survives JSON (stored as a double).
 static func new_run_seed() -> int:

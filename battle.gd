@@ -22,19 +22,20 @@ class_name Battle
 # its target to the end of the shooter's range, hitting every opponent it passes.
 #
 # Enemies loot, each at most once a battle: one that hasn't looted yet, arriving on a cell of
-# a building not yet looted this battle, and not guarded (a player unit on it or on a cell next to it, diagonals included), takes
-# its loot (see _building_loot) and carries it (Unit.loot) until it's killed, which gives it back
-# (loot_returned). Loot never takes more than the player has: gold, science and resources (this
-# turn's, after upkeep) never go below 0. Once the player has no units left, the
-# battle goes on as a plunder (see PLUNDER_TIMEOUT): every enemy that hasn't looted yet heads for
-# the nearest building it can loot, and the battle ends once each has looted or can reach none.
-# Once FLEE_THRESHOLD or less of the enemies
-# that started are left, the rest flee: they stop fighting and head for the battlefield's edge
-# (BattleGrid.is_escape_cell), escaping with what they carry. A unit killed mid-swing still lands
-# that blow if it would within LAST_STRIKE_T, then dies: evenly matched units that started
-# attacking a moment apart can take each other down (a draw if no one is left). An enemy left standing idle (no
-# target or way forward) for IDLE_FLEE_THRESHOLD seconds flees too. The battle ends when either
-# side has no units left on the field.
+# a building not yet looted this battle, and not guarded (a player unit on it or on a cell next
+# to it, diagonals included), takes its loot (see _building_loot) and carries it (Unit.loot)
+# until it's killed, which gives it back (loot_returned). Loot never takes more than the player
+# has: gold, science and resources (this turn's, after upkeep) never go below 0. An enemy with
+# no player unit within LOOT_THRESHOLD heads for the nearest building it could loot (else it
+# fights). One carrying loot flees at once: it stops fighting and heads for the battlefield's
+# edge (BattleGrid.is_escape_cell), escaping with what it carries. An enemy left standing idle
+# (no target or way forward) for IDLE_FLEE_THRESHOLD seconds flees too.
+#
+# A unit killed mid-swing still lands that blow if it would within LAST_STRIKE_T, then dies:
+# evenly matched units that started attacking a moment apart can take each other down. The
+# battle ends when either side has no units left on the field; once the player has none, it
+# goes on as a plunder first (see PLUNDER_TIMEOUT): the enemies loot what they can reach and
+# flee with it. No one left on either side (all enemies killed or escaped too) is a draw.
 
 signal finished(victory: bool, player_left: int, enemy_left: int)
 # Loot amounts are by key: "gold", "science" or a resource (GameState.RESOURCES) -> amount.
@@ -60,8 +61,12 @@ const DIRS: Array[Vector2i] = [Vector2i.RIGHT, Vector2i.LEFT, Vector2i.DOWN, Vec
 # bonuses included) an enemy loots from it, rounded up; of its shop cost in gold for a
 # building that yields nothing.
 const LOOT_FRACTION := 0.5
-# Enemies flee once this share (or less) of those that started the battle are left.
-const FLEE_THRESHOLD := 0.25
+# An enemy that hasn't looted goes looting while no player unit is within this many cells
+# (attack distance, diagonals included); closer, it fights.
+const LOOT_THRESHOLD := 2
+# Seconds an enemy that found no building it could reach waits before looking again (each
+# look searches for a route, the battle's costliest step).
+const LOOT_RETRY_DELAY := 0.5
 # Seconds an enemy may stand idle (not walking, attacking or holding position) before it flees.
 const IDLE_FLEE_THRESHOLD := 30.0
 # A unit killed this close (seconds) to the end of its attack cycle lands that hit before it
@@ -91,7 +96,7 @@ const ROUTE_MARGIN := 6
 const PIERCE_SPEED := 400.0
 const PIERCE_RADIUS := BattleGrid.CELL_SIZE * 0.5
 # Once the player has no units left, at most this many seconds of plundering (see _plunder)
-# before the battle ends anyway, in case enemies keep blocking each other's way.
+# before the battle ends anyway, in case enemies keep blocking each other's way out.
 const PLUNDER_TIMEOUT := 20.0
 # Seconds an escaping enemy takes to fade from the field.
 const ESCAPE_FADE_T := 0.4
@@ -103,11 +108,12 @@ class Fighter:
 	var cell := Vector2i.ZERO  # the one cell it occupies: where it stands, or the one it's entering
 	var moving := false        # walking into `cell` from the neighbor it left
 	var from_cell := Vector2i.ZERO  # while moving: the neighbor it left
-	var fleeing := false       # an enemy heading for the edge to escape (see FLEE_THRESHOLD)
+	var fleeing := false       # an enemy heading for the edge to escape (carrying loot, or idle)
 	var idle_time := 0.0       # seconds an enemy has stood idle in a row (see IDLE_FLEE_THRESHOLD)
 	var replan_left := 0.0     # seconds until it may search for a route again (see REPLAN_DELAY)
-	var has_looted := false    # an enemy that took gold from a building: it loots no more (see _loot)
-	var plunder_done := false  # plundering, an enemy with no building left it could reach (see _plunder_step)
+	var has_looted := false    # an enemy that took loot from a building: it loots no more (see _loot)
+	var no_loot := false       # an enemy whose last look found no building it could reach (see _loot_step)
+	var loot_retry_left := 0.0 # seconds until it looks for one again (see LOOT_RETRY_DELAY)
 	# Killed mid-swing (see LAST_STRIKE_T): seconds until it dies anyway if its last strike
 	# hasn't landed by then; -1 while it isn't dying. A dying unit no longer moves or decides.
 	var dying_left := -1.0
@@ -119,7 +125,6 @@ var _fighters: Array[Fighter] = []  # living units only
 var _occupant := {}  # Vector2i -> Fighter: the unit occupying each cell (see Fighter.cell)
 var _grid: BattleGrid = null
 var _done := false
-var _initial_enemies := 0
 var escaped := 0         # enemies that fled off the field
 var _escaped_loot := {}  # loot amounts (see `looted`) they took with them
 var looted_total := {}   # all loot enemies took this battle
@@ -130,7 +135,7 @@ var _escape_cells: Array[Vector2i] = []  # the field's edge, where fleeing enemi
 var _projectiles: Array[Projectile] = []  # in flight, stepped with the battle
 var _clock := 0.0  # real time scaled by the playback speed, not yet stepped through
 var _route_bounds := Rect2i()  # where routes may go this tick: the fighters' box plus ROUTE_MARGIN
-var _plunder := false     # the player has no units left: enemies loot what they can (see _plunder_step)
+var _plunder := false     # the player has no units left: enemies loot what they can, then leave
 var _plunder_time := 0.0  # seconds plundering so far (see PLUNDER_TIMEOUT)
 
 func start(grid: BattleGrid, players: Array, enemies: Array) -> void:
@@ -139,7 +144,6 @@ func start(grid: BattleGrid, players: Array, enemies: Array) -> void:
 		_add(u, false)
 	for u in enemies:
 		_add(u, true)
-	_initial_enemies = enemies.size()
 	for m: Vector2i in grid.building_map_cells():
 		var loot := _loot_for(m, grid.building_at(m * BattleGrid.SUBDIV))
 		if not loot.is_empty():
@@ -223,6 +227,7 @@ func _tick(delta: float) -> void:
 		if f.unit.hold_left > 0.0:
 			f.unit.hold_left -= delta
 		f.replan_left = maxf(0.0, f.replan_left - delta)
+		f.loot_retry_left = maxf(0.0, f.loot_retry_left - delta)
 	_route_bounds = _fighters_box().grow(ROUTE_MARGIN)
 	for f in _fighters.duplicate():
 		if not f.unit.alive:
@@ -275,8 +280,8 @@ func _step(f: Fighter, delta: float) -> void:
 
 # An enemy arriving on a building's cell loots it, if the enemy hasn't looted yet this battle,
 # no one has looted the building, no player unit guards it (see _guarded), and there's something
-# to take (see _loot_take): carried until the enemy dies or escapes. A guarded building stays
-# unlooted for later.
+# to take (see _loot_take): carried until the enemy dies or escapes, fleeing with it at once. A
+# guarded building stays unlooted for later.
 func _loot(f: Fighter) -> void:
 	if f.has_looted:
 		return
@@ -292,6 +297,9 @@ func _loot(f: Fighter) -> void:
 	f.unit.loot = carried
 	_add_amounts(looted_total, take)
 	_stock_cache = {}
+	f.fleeing = true
+	f.target = null
+	f.unit.hold_left = 0.0
 	looted.emit(f.unit, take)
 
 # The most the building card_id on map cell m gives up (loot key -> amount, zeros left out):
@@ -390,17 +398,6 @@ func _guarded(c: Vector2i) -> bool:
 			return true
 	return false
 
-# Starts the retreat once FLEE_THRESHOLD or less of the enemies that started are left.
-func _check_flee() -> void:
-	var left := survivors(true).size()
-	if left == 0 or float(left) > FLEE_THRESHOLD * _initial_enemies:
-		return
-	for f in _fighters:
-		if f.enemy and not f.fleeing:
-			f.fleeing = true
-			f.target = null
-			f.unit.hold_left = 0.0
-
 # A fleeing enemy on its cell: escape if it's on the edge, else set off along the quickest way
 # to it (true), or wait for one to open up.
 func _flee(f: Fighter) -> bool:
@@ -454,8 +451,6 @@ func _set_off(f: Fighter, next: Vector2i) -> void:
 # For a unit standing on its cell: attack, wait, or set off for the next cell. True if it
 # set off.
 func _decide(f: Fighter) -> bool:
-	if _plunder:
-		return _plunder_step(f)
 	if f.fleeing:
 		return _flee(f)
 	# Mid-swing at a target that may have stepped out of range: finish the swing (SWING_GRACE).
@@ -469,6 +464,10 @@ func _decide(f: Fighter) -> bool:
 		else:
 			_attack_or_await(f)
 		return false
+	if f.enemy and not f.has_looted and not _foe_within(f, LOOT_THRESHOLD):
+		var step := _loot_step(f)
+		if step != LootStep.NONE:
+			return step == LootStep.SET_OFF
 	f.target = _pick_target(f)
 	if f.target == null:
 		f.unit.play(Unit.Anim.IDLE, f.unit.dir)
@@ -488,43 +487,62 @@ func _decide(f: Fighter) -> bool:
 	_set_off(f, next)
 	return true
 
-# Plundering (the player has no units left): an enemy that hasn't looted yet sets off along
-# the quickest way to the nearest building it could loot (true), loots one it stands on, or
-# waits for its way to clear. It's done (plunder_done) once no such building is left or none can
-# be reached even with every unit out of the way.
-func _plunder_step(f: Fighter) -> bool:
-	f.unit.play(Unit.Anim.IDLE, f.unit.dir)
-	if f.has_looted or f.plunder_done or f.replan_left > 0.0:
-		return false
-	var goals := _plunder_goals(f)
+# Whether an opponent of f is within n cells of it (attack distance, diagonals included).
+func _foe_within(f: Fighter, n: int) -> bool:
+	for o in _fighters:
+		if o.enemy != f.enemy and _reach_dist(f.cell, o.cell) <= n:
+			return true
+	return false
+
+# An enemy going looting (see LOOT_THRESHOLD): loots the building it stands on (and flees with
+# it), sets off along the quickest way to the nearest one it could loot (SET_OFF), or waits for
+# its way to clear (WAIT). NONE if no such building is left or none can be reached even with
+# every unit out of the way (no_loot): it fights instead.
+enum LootStep { NONE, WAIT, SET_OFF }
+
+func _loot_step(f: Fighter) -> LootStep:
+	if f.loot_retry_left > 0.0:
+		return LootStep.NONE
+	var goals := _loot_goals(f)
+	f.no_loot = goals.is_empty()
+	if f.no_loot:
+		f.loot_retry_left = LOOT_RETRY_DELAY
+		return LootStep.NONE
 	if goals.has(f.cell):
 		_loot(f)
-		return false
+		if f.fleeing:
+			return LootStep.SET_OFF if _flee(f) else LootStep.WAIT
+		f.unit.play(Unit.Anim.IDLE, f.unit.dir)
+		return LootStep.WAIT
+	f.target = null
+	if f.replan_left > 0.0:  # found no way forward a moment ago
+		f.unit.play(Unit.Anim.IDLE, f.unit.dir)
+		return LootStep.WAIT
 	var blocked := {}
 	for o in _fighters:
 		if o != f and not o.moving:
 			blocked[o.cell] = true
 	var heading := _dir_vec(f.unit.dir)
-	var path: Array[Vector2i] = []
-	if not goals.is_empty():
-		path = _route(f.cell, goals, blocked, heading, Rect2i())
+	var path := _route(f.cell, goals, blocked, heading, Rect2i())
 	var next: Vector2i = path[1] if path.size() >= 2 else BattleGrid.NO_CELL
 	if next == BattleGrid.NO_CELL or _occupant.has(next) or f.unit.speed <= 0:
-		if goals.is_empty() or f.unit.speed <= 0 or _route(f.cell, goals, {}, heading, Rect2i()).is_empty():
-			f.plunder_done = true  # nothing left it could ever reach
-		else:
-			f.replan_left = REPLAN_DELAY  # other units in the way: try again shortly
-		return false
+		if f.unit.speed <= 0 or _route(f.cell, goals, {}, heading, Rect2i()).is_empty():
+			f.no_loot = true  # nothing left it could ever reach
+			f.loot_retry_left = LOOT_RETRY_DELAY
+			return LootStep.NONE
+		f.unit.play(Unit.Anim.IDLE, f.unit.dir)
+		f.replan_left = REPLAN_DELAY  # other units in the way: try again shortly
+		return LootStep.WAIT
 	_set_off(f, next)
-	return true
+	return LootStep.SET_OFF
 
-# Cells f could loot from: passable, free (or f's own) cells of buildings not yet looted that
-# have gold to take.
-func _plunder_goals(f: Fighter) -> Dictionary:
+# Cells f could loot from: passable, free (or f's own) cells of buildings not yet looted or
+# guarded (see _guarded) that have something to take.
+func _loot_goals(f: Fighter) -> Dictionary:
 	var goals := {}
 	for m: Vector2i in _grid.building_map_cells():
 		var corner := m * BattleGrid.SUBDIV
-		if _grid.is_looted(corner) or _loot_take(corner).is_empty():
+		if _grid.is_looted(corner) or _guarded(corner) or _loot_take(corner).is_empty():
 			continue
 		for dx in BattleGrid.SUBDIV:
 			for dy in BattleGrid.SUBDIV:
@@ -533,13 +551,14 @@ func _plunder_goals(f: Fighter) -> Dictionary:
 					goals[c] = true
 	return goals
 
-# Whether plundering is over: every enemy left has looted or can't (plunder_done) and has
-# finished its step, or PLUNDER_TIMEOUT has passed.
+# Whether plundering is over: every enemy left stands with nothing it could loot (no_loot),
+# or PLUNDER_TIMEOUT has passed. Those carrying loot flee, and the battle ends (a draw) once
+# no one is left.
 func _plunder_over() -> bool:
 	if _plunder_time >= PLUNDER_TIMEOUT:
 		return true
 	return _fighters.all(func(f: Fighter) -> bool:
-		return not f.moving and (f.has_looted or f.plunder_done))
+		return not f.moving and not f.fleeing and (f.has_looted or f.no_loot))
 
 # f attacks its target (in range), unless it hasn't started swinging and the target is still
 # walking in to fight it: then it waits, facing it, so the two start together when it arrives
@@ -835,8 +854,6 @@ func _kill(f: Fighter) -> void:
 		_add_amounts(returned_total, amounts)
 		_stock_cache = {}
 		loot_returned.emit(f.unit, amounts)
-	if f.enemy:
-		_check_flee()
 	_check_end()
 
 func _check_end() -> void:
@@ -853,7 +870,7 @@ func _check_end() -> void:
 		if not _plunder:
 			_plunder = true
 			for f in _fighters:
-				f.fleeing = false
+				f.fleeing = f.fleeing and not f.unit.loot.is_empty()  # idle ones go looting instead
 				f.target = null
 				f.unit.hold_left = 0.0
 		return
@@ -870,4 +887,4 @@ func _finish() -> void:
 		f.unit.play(Unit.Anim.IDLE, f.unit.dir)
 		f.unit.hold_left = 0.0  # stop the countdown display
 	await get_tree().create_timer(END_DELAY).timeout
-	finished.emit(foes == 0, players, foes)
+	finished.emit(foes == 0 and players > 0, players, foes)  # none left on either side: a draw

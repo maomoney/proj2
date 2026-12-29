@@ -28,6 +28,13 @@ const TOOLTIP_GOLD_COLOR    := Color(0.949, 0.761, 0.051, 1)
 const COIN_TEX := preload("res://assets/icons/coin.png")
 
 var launch_bar: LaunchBar  # down the right side of the screen, on its own layer
+# A box left of the launch bar's rocket: hovering it shows this turn's incoming enemies.
+var _incoming: Control
+const INCOMING_SIZE := 16.0
+const INCOMING_GAP := 4.0   # px between the box and the launch bar's left edge (clear of its hover area)
+const INCOMING_FILL := Color(0.55, 0.35, 0.15)
+const INCOMING_LINE := Color(0.2, 0.12, 0.05)
+const INCOMING_KEY := "incoming"  # the tooltip's subject for the box (see _hovered_resource)
 var _tooltip: PanelContainer
 var _tooltip_grid: GridContainer
 var _tooltip_shown := []  # [resource, breakdown, available, total] the tooltip was built for
@@ -38,6 +45,7 @@ func _ready() -> void:
 	add_child(launch_layer)
 	launch_bar = LaunchBar.new()
 	launch_layer.add_child(launch_bar)
+	_add_incoming_icon()
 	# Scenes that track their own totals (e.g. shop) overwrite these in their _ready.
 	$HpLabel.text      = str(GameState.hp)
 	$GoldLabel.text    = str(GameState.gold)
@@ -117,11 +125,38 @@ func resource_label(r: String) -> Label:
 func resource_icon(r: String) -> TextureRect:
 	return get_node(("Coin" if r == "gold" else r.capitalize()) + "Icon") as TextureRect
 
-# Resource or currency whose icon or label is under the mouse, or "".
+# The incoming enemies box, bottom-aligned with the launch bar's rocket, INCOMING_GAP left of the
+# bar itself, so it doesn't overlap the bar's hover area (the whole bar width, see LaunchBar).
+func _add_incoming_icon() -> void:
+	_incoming = Control.new()
+	_incoming.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_incoming.anchor_top = 1.0
+	_incoming.anchor_bottom = 1.0
+	_incoming.offset_right = -INCOMING_GAP
+	_incoming.offset_left = _incoming.offset_right - INCOMING_SIZE
+	_incoming.offset_top = -INCOMING_SIZE
+	_incoming.offset_bottom = 0.0
+	_incoming.draw.connect(_draw_incoming)
+	launch_bar.add_child(_incoming)
+
+# A crate: filled, outlined, with a plank across its middle and a brace corner to corner.
+func _draw_incoming() -> void:
+	var r := Rect2(Vector2.ZERO, Vector2(INCOMING_SIZE, INCOMING_SIZE))
+	_incoming.draw_rect(r, INCOMING_FILL)
+	var inner := r.grow(-2.0)
+	_incoming.draw_line(Vector2(inner.position.x, r.get_center().y), Vector2(inner.end.x, r.get_center().y), INCOMING_LINE, 1.0)
+	_incoming.draw_line(inner.position, inner.end, INCOMING_LINE, 1.0)
+	_incoming.draw_rect(r.grow(-0.5), INCOMING_LINE, false, 1.0)
+	_incoming.draw_rect(inner.grow(-0.5), INCOMING_LINE, false, 1.0)
+
+# Resource or currency whose icon or label is under the mouse, INCOMING_KEY for the incoming
+# enemies box, or "".
 func _hovered_resource() -> String:
 	if GameState.input_blocked:
 		return ""
 	var mouse := get_global_mouse_position()
+	if _incoming.get_global_rect().has_point(mouse):
+		return INCOMING_KEY
 	for r in GameState.CURRENCY_KEYS.keys() + GameState.RESOURCES:
 		if resource_icon(r).get_global_rect().merge(resource_label(r).get_global_rect()).has_point(mouse):
 			return r
@@ -148,15 +183,21 @@ func _update_tooltip(avail: Dictionary, total: Dictionary) -> void:
 	if r == "":
 		_tooltip_shown = []
 		return
-	var breakdown := GameState.resource_breakdown(r)
-	var currency := GameState.CURRENCY_KEYS.has(r)
-	var key := [r, breakdown] + ([GameState.turn_yield(r)] if currency else [avail[r], total[r]])
-	if key != _tooltip_shown:
-		_tooltip_shown = key
-		if currency:
-			_fill_currency_tooltip(r, breakdown)
-		else:
-			_fill_tooltip(r, breakdown, avail[r], total[r])
+	if r == INCOMING_KEY:
+		# Worked out once per hover (it's a dice roll's worth of work).
+		if _tooltip_shown.is_empty() or _tooltip_shown[0] != INCOMING_KEY:
+			_tooltip_shown = [INCOMING_KEY]
+			_fill_incoming_tooltip(GameState.incoming_enemies())
+	else:
+		var breakdown := GameState.resource_breakdown(r)
+		var currency := GameState.CURRENCY_KEYS.has(r)
+		var key := [r, breakdown] + ([GameState.turn_yield(r)] if currency else [avail[r], total[r]])
+		if key != _tooltip_shown:
+			_tooltip_shown = key
+			if currency:
+				_fill_currency_tooltip(r, breakdown)
+			else:
+				_fill_tooltip(r, breakdown, avail[r], total[r])
 	# Keep it on screen near the cursor.
 	var tip_size := _tooltip.get_combined_minimum_size()
 	var view := get_viewport_rect().size
@@ -180,6 +221,17 @@ func _fill_currency_tooltip(r: String, breakdown: Dictionary) -> void:
 	var per_turn := GameState.turn_yield(r)
 	_tooltip_row(r.capitalize(), TOOLTIP_TITLE_COLOR, ("%+d" if per_turn != 0 else "%d") % per_turn + " per turn", TOOLTIP_TITLE_COLOR)
 	_tooltip_sections(breakdown, GameState.base_yield(r))
+
+# The coming battle's enemies: how many in all, then a row per unit type with its count.
+func _fill_incoming_tooltip(counts: Dictionary) -> void:
+	_clear_tooltip()
+	var total := 0
+	for id: String in counts:
+		total += int(counts[id])
+	_tooltip_row("Incoming enemies", TOOLTIP_TITLE_COLOR, str(total), TOOLTIP_TITLE_COLOR)
+	for id: String in counts:
+		var unit_name: String = CardData.UNITS.get(id, {}).get("name", id)
+		_tooltip_row("  " + unit_name, TOOLTIP_NAME_COLOR, "x%d" % int(counts[id]), TOOLTIP_UPKEEP_COLOR)
 
 func _clear_tooltip() -> void:
 	for child in _tooltip_grid.get_children():
