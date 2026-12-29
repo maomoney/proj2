@@ -46,7 +46,7 @@ const UNITS: Dictionary = {
 	"axeman": {
 		"name":        "Axeman",
 		"description": "Bronze age melee unit",
-		"cost":        5,
+		"cost":        10,
 		"requires":	   ["bronze_working"],
 		"upkeep": 		{"food": 1, "copper": 1},
 		"atk":			5,

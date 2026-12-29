@@ -78,13 +78,17 @@ const SAVE_PATH := "user://save.json"
 const RESOURCES: Array[String] = ["food", "horse", "copper", "iron", "coal", "steel", "oil"]
 
 # Gold and science gained every turn before any buildings, added at the end of each combat phase.
-const BASE_GOLD_YIELD := 6
+# Base gold grows by BASE_GOLD_GROWTH each turn after the first.
+const BASE_GOLD_YIELD := 4
+const BASE_GOLD_GROWTH := 2
 const BASE_SCIENCE_YIELD := 3
 # The per-turn currencies, and the key card data uses for their yields and upkeep.
 const CURRENCY_KEYS: Dictionary[String, String] = {"gold": "coin", "science": "science"}
 
 func base_yield(currency: String) -> int:
-	return BASE_GOLD_YIELD if currency == "gold" else BASE_SCIENCE_YIELD
+	if currency == "gold":
+		return BASE_GOLD_YIELD + BASE_GOLD_GROWTH * (turn - 1)
+	return BASE_SCIENCE_YIELD
 
 # Gold or science gained per turn: the base yield, plus buildings' yields, minus upkeep.
 func turn_yield(currency: String) -> int:
