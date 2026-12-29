@@ -5,7 +5,7 @@ const REFRESH_COST_INITIAL = 2
 # Each deal guarantees a building or worker (building at these odds) and a unit or tech
 # (unit at these odds); see _spawn_cards.
 const TOWN_GUARANTEE_BUILDING_ODDS := 0.5
-const ARMY_GUARANTEE_UNIT_ODDS := 0.75
+const ARMY_GUARANTEE_UNIT_ODDS := 0.5
 # Each paid refresh multiplies the cost by this, rounded down (2, 3, 4, 6, 9, 13, ...).
 const REFRESH_COST_GROWTH := 2
 # Unit cards are dealt as a stack of this many (shown "x3"); each purchase buys one.
