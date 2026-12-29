@@ -118,8 +118,9 @@ func _on_card_dropped(card: Node2D) -> bool:
 	return true
 
 # Grid cell the card would go on, or Grid.NO_CELL if it can't be placed there: for a worker, a
-# building with a free worker slot; for anything else, a buildable cell (explored, empty, dry,
-# no tree). Uses the sprite (centered on the cursor) once the card is stripped, else the card's center.
+# building with a free worker slot; for anything else, a cell it can be built on (explored, empty,
+# dry, no tree, and its "placement", see Grid.can_build). Uses the sprite (centered on the cursor)
+# once the card is stripped, else the card's center.
 func _drop_cell(card: Node2D) -> Vector2i:
 	var point: Vector2
 	if card.is_chrome_visible():
@@ -131,7 +132,7 @@ func _drop_cell(card: Node2D) -> Vector2i:
 		return Grid.NO_CELL
 	if CardData.get_type(card.card_id) == "Worker":
 		return c if _grid.has_worker_slot(c) else Grid.NO_CELL
-	return c if _grid.can_build(c) else Grid.NO_CELL
+	return c if _grid.can_build(c, card.card_id) else Grid.NO_CELL
 
 func _process(_delta: float) -> void:
 	_hand.process_drag()
@@ -161,7 +162,7 @@ func _process(_delta: float) -> void:
 		explore_cell = _explore_cell()
 		_grid.highlight_cell = explore_cell
 	_grid.show_lines = is_dragging or _worker_card != null
-	_grid.lines_buildable_only = is_dragging and CardData.get_type(dragging.card_id) == "Building"
+	_grid.lines_build_card = dragging.card_id if is_dragging and CardData.get_type(dragging.card_id) == "Building" else ""
 	_panel.can_add_worker = _worker_in_hand() != null
 	_update_explore_tooltip(explore_cell)
 	_update_yield_tooltip(delta)

@@ -270,10 +270,10 @@ const UNITS: Dictionary = {
 		"requires":	   ["chemistry"],
 		"icon":    	 	Vector2i(5, 0),
 		"upkeep": 		{"food": 1},
-		"atk":			2,
-		"hp":			10,
-		"def":          0,
-		"range":		4,  # cells
+		"atk":			12,
+		"hp":			20,
+		"def":          1,
+		"range":		8,  # cells
 		"speed": 		1,
 		"sprite": 		"assets/units/templates_archer.png",
 		"spriteRes": 	"64,80",
@@ -328,8 +328,9 @@ const UNITS: Dictionary = {
 const BUILDINGS: Dictionary = {
 	"farm": {
 		"name":        	"Farm",
-		"description": 	"Produces Food",
+		"description": 	"Produces Food. Must be built next to Water",
 		"cost":        	12,
+		"placement":		"water",  # must stand on this kind of cell (see Grid.can_build)
 		"upkeep": 		{},
 		"yield": 			{"food": 2},
 		"yieldPerWorker":	{"food": 2},
@@ -363,7 +364,7 @@ const BUILDINGS: Dictionary = {
 	"university": {
 		"name":        	"University",
 		"description": 	"Produces Science",
-		"cost":        	8,
+		"cost":        	48,
 		"requires":	   ["paper"],
 		"upkeep": 		{},
 		"yield": 			{"science": 10},
@@ -388,7 +389,7 @@ const BUILDINGS: Dictionary = {
 	"market": {
 		"name":        	"Market",
 		"description": 	"Resources sell for +%d Gold" % MARKET_SELL_BONUS,
-		"cost":        	20,
+		"cost":        	24,
 		"requires":	   	["currency"],
 		"sellBonus":		MARKET_SELL_BONUS,  # gold added to every resource's sell value
 		"sprite": 			"assets/buildings/market.png",
@@ -495,7 +496,7 @@ const BUILDINGS: Dictionary = {
 	"bank": {
 		"name":        	"Bank",
 		"description": 	"Produces Gold",
-		"cost":        	10,
+		"cost":        	40,
 		"requires":	   ["banking"],
 		"upkeep": 		{},
 		"yield": 			{"coin": 20},

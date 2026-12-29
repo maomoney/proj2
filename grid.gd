@@ -169,11 +169,11 @@ var show_lines := false:
 		if show_lines != value:
 			show_lines = value
 			_redraw_ground()
-# While set, grid lines only go on cells a building can go on (see can_build).
-var lines_buildable_only := false:
+# While set (a building's card id), grid lines only go on cells it can go on (see can_build).
+var lines_build_card := "":
 	set(value):
-		if lines_buildable_only != value:
-			lines_buildable_only = value
+		if lines_build_card != value:
+			lines_build_card = value
 			_redraw_ground()
 
 func _init() -> void:
@@ -302,9 +302,13 @@ func has_tree(c: Vector2i) -> bool:
 func has_water(c: Vector2i) -> bool:
 	return water.has(c)
 
-# An explored, dry, treeless cell with no tile yet.
-func can_build(c: Vector2i) -> bool:
-	return is_explored(c) and not has_tile(c) and not has_water(c) and not has_tree(c)
+# An explored, dry, treeless cell with no tile yet; for card_id, also the kind of cell its
+# "placement" names, if any (a GameState.TERRAIN_NAMES kind, e.g. Farms next to water).
+func can_build(c: Vector2i, card_id := "") -> bool:
+	if not is_explored(c) or has_tile(c) or has_water(c) or has_tree(c):
+		return false
+	var placement: String = CardData.get_all().get(card_id, {}).get("placement", "")
+	return placement == "" or GameState.cell_is(c, placement)
 
 func place_tile(c: Vector2i, card_id: String, workers := 0) -> void:
 	var tile := Tile.new()
@@ -886,7 +890,7 @@ func _draw_surface(ci: CanvasItem, c: Vector2i) -> void:
 	var rect := _surface_rect(c)
 	var ground := ridge_trimmed(rect, elevation_at(c), _level_or_flat(c + Vector2i.UP))
 	draw_texture_part(ci, _ground_for(c), rect, ground)
-	if show_lines and explored.has(c) and not has_water(c) and (not lines_buildable_only or can_build(c)):
+	if show_lines and explored.has(c) and not has_water(c) and (lines_build_card == "" or can_build(c, lines_build_card)):
 		ci.draw_rect(rect, GRID_LINE, false, 1.0)
 
 func _draw_highlight(ci: CanvasItem, c: Vector2i) -> void:
