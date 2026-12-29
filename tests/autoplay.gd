@@ -46,6 +46,8 @@ const MAX_REFRESHES := 3
 const REFRESH_RESERVE := 10
 const MAX_ARMY_SIMS := 12
 const MAX_UNITS_BOUGHT := 6
+# A unit fights every battle after it's bought: its cost counts this much against one battle's.
+const UNIT_SPEND_WEIGHT := 0.5
 const MIN_VALUE_PER_GOLD := 0.05
 const LAUNCH_VALUE := 50.0
 
@@ -54,6 +56,7 @@ var _max_turns := DEFAULT_MAX_TURNS
 var _started_msec := 0
 var _headed := DisplayServer.get_name() != "headless"
 var _step := 0.0  # extra pause after each move (see HEADED_STEP)
+var _verbose := false  # --verbose: log the bot's decisions too
 
 func _ready() -> void:
 	var time_scale := HEADED_TIME_SCALE if _headed else TIME_SCALE
@@ -62,6 +65,8 @@ func _ready() -> void:
 			_seed = int(arg.get_slice("=", 1))
 		elif arg.begins_with("--max-turns="):
 			_max_turns = int(arg.get_slice("=", 1))
+		elif arg == "--verbose":
+			_verbose = true
 		elif arg.begins_with("--speed="):
 			time_scale = maxf(0.1, float(arg.get_slice("=", 1)))
 	GameState.save_path = SAVE_PATH
@@ -138,29 +143,30 @@ func _play_shop(shop: Node) -> void:
 	await _until(func() -> bool: return shop.get("_hand")._deal_queue.is_empty(), "shop deal")
 	var refreshes := 0
 	var safe := false
+	# Each deal: the army first (while it's short; the best set there is if none wins), then
+	# the economy; then a refresh, while one is affordable.
 	while true:
 		if not safe:
-			safe = await _buy_army(shop, false)
+			safe = await _buy_army(shop)
 		while _buy_economy(shop):
 			await _pause(0.1 + _step)
-		var free: int = shop.get("free_refreshes")
-		var cost: int = shop.get("refresh_cost")
-		var gold: int = shop.get("gold")
-		if refreshes >= MAX_REFRESHES or (free <= 0 and gold < cost + REFRESH_RESERVE):
+		if refreshes >= MAX_REFRESHES or not _can_refresh(shop):
 			break
 		refreshes += 1
 		shop.call("_on_refresh_pressed")
 		await _pause(0.3 + _step)
-	if not safe:
-		await _buy_army(shop, true)  # no way not to lose found: the cheapest overall then
 	await _pause(_step)
 	shop.call("_on_done_button_pressed")
 
+# Whether a refresh is free, or leaves REFRESH_RESERVE gold after paying for it.
+static func _can_refresh(shop: Node) -> bool:
+	return int(shop.get("free_refreshes")) > 0 \
+		or int(shop.get("gold")) >= int(shop.get("refresh_cost")) + REFRESH_RESERVE
+
 # Buys the cheapest set of the shop's units (none, if the army will do) the next battle
-# simulates as not lost with. If there's none: when `last`, the set costing least in all
-# (spent plus what the battle costs, see BattleSim.cost); else nothing. True if it bought a
-# set that doesn't lose (or needed none).
-func _buy_army(shop: Node, last: bool) -> bool:
+# simulates as won with; if there's none, the set costing least in all (UNIT_SPEND_WEIGHT of
+# what it costs, plus what the battle costs, see BattleSim.cost). True if the army now wins.
+func _buy_army(shop: Node) -> bool:
 	var gold: int = shop.get("gold")
 	var hand: Array[String] = shop.get("_hand").all_cards()
 	var army: Array = []
@@ -187,23 +193,25 @@ func _buy_army(shop: Node, last: bool) -> bool:
 		var result := _simulate_formation(ids)
 		sims += 1
 		await get_tree().process_frame  # keep a window responsive between simulations
-		if int(result["hp_lost"]) == 0:
+		if _safe(result):
 			best_combo = combo
 			best_total = -1.0
 			break
-		var total: float = spend + result["cost"]
+		var total: float = UNIT_SPEND_WEIGHT * spend + result["cost"]
 		if total < best_total:
 			best_combo = combo
 			best_total = total
-	if best_total >= 0.0 and not last:
-		return false
+	_debug("army %s; offers %s; %d sims; %s" % [army, offers.map(func(c: Node2D) -> String: return "%s x%d" % [c.card_id, c.stack_count]),
+		sims, "safe with %s" % [best_combo.map(func(c: Node2D) -> String: return c.card_id)] if best_total < 0.0 else "no safe set (best total %.0f)" % best_total])
 	for card: Node2D in best_combo:
 		shop.call("_on_card_purchased", card)
 		await _pause(0.1 + _step)
 	return best_total < 0.0
 
 # Sets of the shop's unit cards (each card once per unit in its stack) the gold covers and
-# the town can upkeep along with army, cheapest first; the empty set first of all.
+# the town can upkeep along with army: the cheapest first (the empty set first of all), but
+# the largest one moved up to the last that MAX_ARMY_SIMS reaches, so it's tried when nothing
+# cheaper wins.
 func _unit_combos(offers: Array[Node2D], gold: int, army: Array) -> Array:
 	var picks: Array[Node2D] = []
 	for card in offers:
@@ -229,10 +237,23 @@ func _unit_combos(offers: Array[Node2D], gold: int, army: Array) -> Array:
 		var spend := 0
 		for id: String in ids:
 			spend += _cost(id)
-		if spend <= gold and _upkeep_fits(army + ids):
+		if spend <= gold and (ids.is_empty() or _upkeep_fits(army + ids)):
 			out.append([spend, combo])
 	out.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0])
-	return out.map(func(e: Array) -> Array: return e[1])
+	var sets: Array = out.map(func(e: Array) -> Array: return e[1])
+	if sets.size() > 2:
+		var largest := 0
+		for i in sets.size():
+			if sets[i].size() > sets[largest].size() or (sets[i].size() == sets[largest].size() and out[i][0] > out[largest][0]):
+				largest = i
+		var big: Array = sets.pop_at(largest)
+		sets.insert(mini(sets.size(), MAX_ARMY_SIMS - 1), big)
+	return sets
+
+# Whether a simulated battle result is one the army can stop buying at: a win (a draw keeps
+# no HP but the enemies escape with their loot).
+static func _safe(result: Dictionary) -> bool:
+	return bool(result["victory"])
 
 # The next battle with units ids in the default formation (facing the enemies, on good
 # ground): the simulated result (see BattleSim.run).
@@ -269,6 +290,7 @@ func _buy_economy(shop: Node) -> bool:
 			best_value = value
 	if best == null:
 		return false
+	_debug("buy %s (%.2f/gold)" % [best.card_id, best_value])
 	shop.call("_on_card_purchased", best)
 	return true
 
@@ -629,6 +651,10 @@ func _scene_name(scene: Node) -> String:
 
 func _log(text: String) -> void:
 	print("[autoplay] ", text)
+
+func _debug(text: String) -> void:
+	if _verbose:
+		print("[autoplay]   ", text)
 
 func _finish(code: int, text: String) -> void:
 	_log("%s (%.1f s)" % [text, (Time.get_ticks_msec() - _started_msec) / 1000.0])
