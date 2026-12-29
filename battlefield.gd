@@ -54,6 +54,8 @@ var _launch_at_start := 0
 # The finished combat's tallies for GameState.run_stats, added once its summary is closed (so a
 # save during the summary, which goes back to the combat's start, doesn't count it twice).
 var _result_stats := {}
+var _settling := false     # the summary's yields and sales are still counting in (see _on_battle_finished)
+var _skip_settle := false  # Continue was pressed meanwhile: finish at once, then go on
 # Shows the selection: one unit's stats, or several units' names.
 var _panel: UnitPanel = null
 # Shows the selected map cell (empty ground or a building) while no unit is selected.
@@ -547,15 +549,24 @@ func _on_battle_finished(victory: bool, player_left: int, enemy_left: int) -> vo
 	var sales := GameState.surplus_sales()
 	_fill_summary(player_left, enemy_left, hp_lost, sales)
 	# The summary opens first, then the turn's gold and science yields come in and the surplus
-	# sells; Continue waits for all that so nothing is skipped.
-	var cont: Button = get_node(box + "ReturnButton")
-	cont.disabled = true
+	# sells. Continue pressed meanwhile skips the rest of that (it all still settles at once)
+	# and goes on.
+	_settling = true
+	_skip_settle = false
 	$UI/SummaryModal.show()
 	await _lose_hp(hp_lost)
 	await _collect_turn_yields()
 	await _add_launch_progress()
 	await _sell_surplus(sales)
-	cont.disabled = false
+	_settling = false
+	if _skip_settle:
+		_on_return_to_shop_pressed()
+
+# Waits t seconds of the summary's settling, or not at all once Continue skips it.
+func _settle_pause(t: float) -> void:
+	while t > 0.0 and not _skip_settle:
+		await get_tree().process_frame
+		t -= get_process_delta_time()
 
 # Takes the HP a defeat costs, counting down on the gold row with a float text.
 func _lose_hp(amount: int) -> void:
@@ -567,7 +578,7 @@ func _lose_hp(amount: int) -> void:
 	FloatText.spawn_parts(_top_layer, pos, [["-", HP_COLOR], HP_TEX, [str(amount), HP_COLOR]])
 	row.count_hp(GameState.hp, GameState.hp - amount, SELL_COUNT_T)
 	GameState.hp -= amount
-	await get_tree().create_timer(SELL_INTERVAL).timeout
+	await _settle_pause(SELL_INTERVAL)
 
 # Adds this turn's launch progress, counting up on the launch bar with a float text by it.
 func _add_launch_progress() -> void:
@@ -579,7 +590,7 @@ func _add_launch_progress() -> void:
 	FloatText.spawn_parts(_top_layer, pos, [["+", LAUNCH_COLOR], ROCKET_TEX, [str(amount), LAUNCH_COLOR]])
 	bar.count_to(GameState.launch_progress, GameState.launch_progress + amount, SELL_COUNT_T)
 	GameState.launch_progress += amount
-	await get_tree().create_timer(SELL_INTERVAL).timeout
+	await _settle_pause(SELL_INTERVAL)
 
 # Adds this turn's gold and science yields, each counting up on the gold row with a float text.
 # A negative yield (upkeep over yield) takes at most what the player has: neither goes below 0.
@@ -599,7 +610,7 @@ func _collect_turn_yields() -> void:
 		else:
 			row.count_gold(GameState.gold, GameState.gold + amount, SELL_COUNT_T)
 			GameState.gold += amount
-		await get_tree().create_timer(SELL_INTERVAL).timeout
+		await _settle_pause(SELL_INTERVAL)
 
 # Sells each surplus resource for gold, one at a time, with a float text by its gold row label,
 # which counts down to 0 (and stays there until the scene changes) as the gold counts up.
@@ -612,10 +623,10 @@ func _sell_surplus(sales: Array) -> void:
 		row.count_down_resource(sale["resource"], SELL_COUNT_T)
 		row.count_gold(GameState.gold, GameState.gold + sale["gold"], SELL_COUNT_T)
 		GameState.gold += sale["gold"]
-		await get_tree().create_timer(SELL_INTERVAL).timeout
+		await _settle_pause(SELL_INTERVAL)
 	# Let the last text finish rising.
 	if not sales.is_empty() and FloatText.FLOAT_TEXT_T > SELL_INTERVAL:
-		await get_tree().create_timer(FloatText.FLOAT_TEXT_T - SELL_INTERVAL).timeout
+		await _settle_pause(FloatText.FLOAT_TEXT_T - SELL_INTERVAL)
 
 # Summary modal sections under the result, in two columns so the modal fits on screen even
 # with every resource sold; each a dim heading over rows of name and right-aligned amount.
@@ -760,6 +771,9 @@ func _summary_icon(tex: Texture2D) -> TextureRect:
 # At full launch progress or 0 HP the run is over: the save is deleted and the game over
 # screen shown instead.
 func _on_return_to_shop_pressed() -> void:
+	if _settling:  # skip the rest of the summary's animations; it goes on once they've settled
+		_skip_settle = true
+		return
 	for k: String in _result_stats:
 		GameState.run_stats[k] = int(GameState.run_stats.get(k, 0)) + _result_stats[k]
 	_result_stats = {}

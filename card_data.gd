@@ -621,7 +621,7 @@ const TECHS: Dictionary = {
 	},
 	"paper": {
 		"name":        "Paper",
-		"cost":        20,
+		"cost":        60,
 		"requires":	   ["currency"],
 		"additionalCards": 1
 	},
