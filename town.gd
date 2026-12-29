@@ -431,16 +431,24 @@ func _update_effect_area(card: Node2D) -> void:
 		var bonus: Dictionary = all[card.card_id].get("adjacentBonus", {})
 		var c := _drop_cell(card)
 		if not bonus.is_empty() and c != Grid.NO_CELL:
-			for d in GameState.ADJACENT_DIRS:
-				cells[c + d] = true
-				if _grid.tiles.has(c + d) and bonus["targets"].has(_grid.tiles[c + d].card_id):
-					marks[c + d] = true
+			for d in GameState.NEIGHBOR_DIRS:
+				var t := c + d
+				cells[t] = true
+				# Marked if it gains: one of the same kind already next to it doesn't stack.
+				if _grid.tiles.has(t) and bonus["targets"].has(_grid.tiles[t].card_id) \
+						and not _has_neighbor(t, card.card_id):
+					marks[t] = true
 		for t: Vector2i in _grid.tiles:
 			if all.get(_grid.tiles[t].card_id, {}).get("adjacentBonus", {}).get("targets", []).has(card.card_id):
 				marks[t] = true
-				for d in GameState.ADJACENT_DIRS:
+				for d in GameState.NEIGHBOR_DIRS:
 					cells[t + d] = true
 	_grid.set_effect_area(cells, marks)
+
+# Whether a building card_id stands on one of the 8 cells around c.
+func _has_neighbor(c: Vector2i, card_id: String) -> bool:
+	return GameState.NEIGHBOR_DIRS.any(func(d: Vector2i) -> bool:
+		return _grid.tiles.has(c + d) and _grid.tiles[c + d].card_id == card_id)
 
 # A click on an explorable cell spends gold to reveal it; on an explored cell, it selects it
 # (see _select_cell); anywhere else, it clears the selection.

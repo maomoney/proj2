@@ -80,7 +80,7 @@ const RESOURCES: Array[String] = ["food", "horse", "copper", "iron", "coal", "st
 # Gold and science gained every turn before any buildings, added at the end of each combat phase.
 # Base gold grows by BASE_GOLD_GROWTH each turn after the first.
 const BASE_GOLD_YIELD := 4
-const BASE_GOLD_GROWTH := 2
+const BASE_GOLD_GROWTH := 1
 const BASE_SCIENCE_YIELD := 3
 # The per-turn currencies, and the key card data uses for their yields and upkeep.
 const CURRENCY_KEYS: Dictionary[String, String] = {"gold": "coin", "science": "science"}
@@ -147,6 +147,9 @@ func surplus_sales() -> Array:
 
 # The 4 cells sharing a side with a town cell: "adjacent" doesn't include diagonals.
 const ADJACENT_DIRS: Array[Vector2i] = [Vector2i.UP, Vector2i.LEFT, Vector2i.RIGHT, Vector2i.DOWN]
+# The 8 cells around a town cell, diagonals included: where an "adjacentBonus" reaches.
+const NEIGHBOR_DIRS: Array[Vector2i] = [Vector2i(-1, -1), Vector2i.UP, Vector2i(1, -1), Vector2i.LEFT,
+	Vector2i.RIGHT, Vector2i(-1, 1), Vector2i.DOWN, Vector2i(1, 1)]
 # Cell of a building placed nowhere in particular (lacking_resources without a cell).
 const NO_TILE_CELL := Vector2i(-1000, -1000)
 
@@ -192,8 +195,8 @@ func terrain_bonuses(card_id: String, c: Vector2i) -> Array:
 # Where each building's yield comes from: [{"target", "cell", "card_id", "kind", "amounts"}]
 # for the building at target. Kind "own" is its base yield (cell and card_id are its own);
 # "workers" the yield of the workers in it, each its yieldPerWorker plus every bonus the
-# building gets (card_id is the worker card, "count" how many); "adjacent" a bonus from a
-# neighbor (card_id is the bonus building, e.g. a Granary, at cell); "terrain" a bonus from the
+# building gets (card_id is the worker card, "count" how many); "adjacent" a bonus from one of
+# the 8 cells around, one per kind (card_id is the bonus building, e.g. a Granary, at cell); "terrain" a bonus from the
 # cell it stands on (card_id is the terrain's name, e.g. "Hill"; cell is its own). A bonus
 # adds "bonus" to the base yield and to each worker's: its amounts are only its part in the
 # base yield (the workers' part counts under "workers"; "worker_amounts" says how much of that
@@ -215,9 +218,11 @@ func yield_sources() -> Array:
 		if base.is_empty() and per.is_empty():
 			continue
 		var bonuses := []  # the bonus sources, amounts still to fill in
-		for d in ADJACENT_DIRS:
+		var got := {}  # bonus building kinds already counted: the same kind doesn't stack
+		for d in NEIGHBOR_DIRS:
 			var bonus: Dictionary = all.get(at.get(c + d, ""), {}).get("adjacentBonus", {})
-			if bonus.get("targets", []).has(at[c]):
+			if bonus.get("targets", []).has(at[c]) and not got.has(at[c + d]):
+				got[at[c + d]] = true
 				bonuses.append({"target": c, "cell": c + d, "card_id": at[c + d], "kind": "adjacent", "bonus": int(bonus["amount"])})
 		for tb: Array in terrain_bonuses(at[c], c):
 			bonuses.append({"target": c, "cell": c, "card_id": tb[0], "kind": "terrain", "bonus": int(tb[1])})
@@ -266,10 +271,12 @@ func cell_bonuses(c: Vector2i) -> Dictionary:
 		for tb: Array in terrain_bonuses(id, c):
 			totals[id] = totals.get(id, 0) + tb[1]
 			sources[tb[0]] = true
-		for d in ADJACENT_DIRS:
+		var got := {}  # bonus building kinds already counted: the same kind doesn't stack
+		for d in NEIGHBOR_DIRS:
 			var src: String = at.get(c + d, "")
 			var bonus: Dictionary = all.get(src, {}).get("adjacentBonus", {})
-			if bonus.get("targets", []).has(id):
+			if bonus.get("targets", []).has(id) and not got.has(src):
+				got[src] = true
 				totals[id] = totals.get(id, 0) + int(bonus["amount"])
 				sources[all[src].get("name", src)] = true
 	return {"totals": totals, "sources": sources.keys()}

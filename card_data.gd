@@ -4,9 +4,9 @@ class_name CardData
 const MARKET_SELL_BONUS := 1
 # Free shop refreshes each turn from each Temple in town.
 const TEMPLE_FREE_REFRESHES := 2
-# Yield added to each adjacent target building (sharing a side) by each Granary (farms,
-# pastures), Treadwheel Crane (mines) and Train Station (farms, mines): +amount on every
-# resource the target yields.
+# Yield added to each target building around (diagonals included) a Granary (farms),
+# Treadwheel Crane (mines) or Train Station (farms, mines): +amount on every resource the
+# target yields. Doesn't stack: a target next to two of the same kind gets it once.
 const GRANARY_YIELD_BONUS := 1
 const CRANE_YIELD_BONUS := 1
 const TRAIN_YIELD_BONUS := 3
@@ -339,7 +339,7 @@ const BUILDINGS: Dictionary = {
 	},
 	"granary": {
 		"name":        	"Granary",
-		"description": 	"Adjacent Farms +%d Yield" % GRANARY_YIELD_BONUS,
+		"description": 	"Surrounding Farms +%d Yield (no stacking)" % GRANARY_YIELD_BONUS,
 		"cost":        	18,
 		"requires":	   	["pottery"],
 		"adjacentBonus":	{"targets": ["farm"], "amount": GRANARY_YIELD_BONUS},
@@ -481,7 +481,7 @@ const BUILDINGS: Dictionary = {
 	},
 	"crane": {
 		"name":        	"Treadwheel Crane",
-		"description": 	"Adjacent Mines +%d Yield" % CRANE_YIELD_BONUS,
+		"description": 	"Surrounding Mines +%d Yield (no stacking)" % CRANE_YIELD_BONUS,
 		"cost":        	15,
 		"requires":	   	["engineering"],
 		"adjacentBonus":	{"targets": ["copper_mine", "iron_mine", "coal_mine"], "amount": CRANE_YIELD_BONUS},
@@ -542,7 +542,7 @@ const BUILDINGS: Dictionary = {
 	},
 	"train": {
 		"name":        	"Train Station",
-		"description": 	"Adjacent Farms, Mines +%d Yield" % TRAIN_YIELD_BONUS,
+		"description": 	"Surrounding Farms, Mines +%d Yield (no stacking)" % TRAIN_YIELD_BONUS,
 		"cost":        	15,
 		"requires":	   	["steel_working"],
 		"adjacentBonus":	{"targets": ["farm", "copper_mine", "iron_mine", "coal_mine"], "amount": TRAIN_YIELD_BONUS},
