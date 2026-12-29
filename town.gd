@@ -100,6 +100,12 @@ func _on_card_dropped(card: Node2D) -> bool:
 	var c := _drop_cell(card)
 	if c == Grid.NO_CELL:
 		return false
+	return place_card(card, c)
+
+# Puts hand card `card` on cell c (one _drop_cell allows): a worker into the building there, a
+# building as a new tile, if the town's resources cover the upkeep; otherwise it flashes red.
+# Returns whether it was placed (the card has left the hand).
+func place_card(card: Node2D, c: Vector2i) -> bool:
 	if CardData.get_type(card.card_id) == "Worker":
 		if not _change_workers({c: 1}):
 			_hand.flash_reject(card)
@@ -466,15 +472,21 @@ func _unhandled_input(event: InputEvent) -> void:
 			_press_cell = at
 			_press_pos = mb.position
 		return
+	if explore(c):
+		get_viewport().set_input_as_handled()
+
+# Spends gold to reveal explorable cell c (see Grid.can_explore). Returns whether it did (false
+# if the gold doesn't cover _explore_cost).
+func explore(c: Vector2i) -> bool:
 	var cost := _explore_cost(c)
-	if GameState.gold < cost:
-		return
+	if not _grid.can_explore(c) or GameState.gold < cost:
+		return false
 	GameState.gold -= cost
 	$UI/GoldRow/GoldLabel.text = str(GameState.gold)
 	_grid.explore(c)
 	GameState.explored = _grid.explored_to_state()
 	FloatText.spawn(_top_layer, _grid.cell_screen_center(c), -cost, false)
-	get_viewport().set_input_as_handled()
+	return true
 
 func _on_done_button_pressed() -> void:
 	if _leaving:

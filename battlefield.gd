@@ -461,6 +461,12 @@ func _on_card_dropped(card: Node2D) -> bool:
 	var c := _drop_cell(card)
 	if c == BattleGrid.NO_CELL:
 		return false
+	return place_card(card, c)
+
+# Places unit card `card` from the hand on cell c (an empty player-side cell, see _drop_cell),
+# and selects it, if the town's resources cover its upkeep; otherwise it flashes red. Returns
+# whether it was placed (the card has left the hand).
+func place_card(card: Node2D, c: Vector2i) -> bool:
 	var lacking := GameState.lacking_resources(card.card_id)
 	if not lacking.is_empty():
 		_hand.flash_reject(card)

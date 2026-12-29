@@ -73,6 +73,8 @@ var town_view: Dictionary = {}
 # Explored grid cells: [{"x": int, "y": int}]; empty means a fresh map (center revealed).
 var explored: Array = []
 const SAVE_PATH := "user://save.json"
+# Where the run is saved: SAVE_PATH, unless redirected (the autoplay test keeps its own).
+var save_path := SAVE_PATH
 
 # Resources produced by buildings and spent as upkeep, in gold row order.
 const RESOURCES: Array[String] = ["food", "horse", "copper", "iron", "coal", "steel", "oil"]
@@ -546,13 +548,13 @@ func save_game(p_cards: Array, p_hand_cards: Array[String], p_gold: int, p_scien
 	for card in p_cards:
 		data["cards"].append(card.card_id)  # just the id: the shop lays its cards out by index
 		data["card_counts"].append(card.stack_count)
-	var file := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
+	var file := FileAccess.open(save_path, FileAccess.WRITE)
 	file.store_string(JSON.stringify(data))
 
 func load_game() -> Dictionary:
-	if not FileAccess.file_exists(SAVE_PATH):
+	if not FileAccess.file_exists(save_path):
 		return {}
-	var file := FileAccess.open(SAVE_PATH, FileAccess.READ)
+	var file := FileAccess.open(save_path, FileAccess.READ)
 	var json := JSON.new()
 	json.parse(file.get_as_text())
 	var raw = json.get_data()
@@ -644,7 +646,7 @@ func hp_loss(victory: bool, enemy_left: int) -> int:
 	return 0 if victory else mini(enemy_left, MAX_HP_LOSS)
 
 func has_save() -> bool:
-	return FileAccess.file_exists(SAVE_PATH)
+	return FileAccess.file_exists(save_path)
 
 # Launch progress gained each turn: the "launchProgress" of every building (Launch Sites).
 func launch_yield() -> int:
@@ -653,7 +655,7 @@ func launch_yield() -> int:
 # Removes the save file (the run is over).
 func delete_save() -> void:
 	if has_save():
-		DirAccess.remove_absolute(ProjectSettings.globalize_path(SAVE_PATH))
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(save_path))
 
 # Swaps the current scene synchronously. change_scene_to_file removes the old scene
 # immediately but adds the new one deferred, which renders an empty frame when called
