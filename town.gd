@@ -4,7 +4,7 @@ const GRID_SCENE := preload("res://grid.tscn")
 const COIN_TEX := preload("res://assets/icons/coin.png")
 const GAME_FONT := preload("res://assets/game_font.tres")
 const EXPLORE_COST := 5
-const EXPLORE_COST_INC := 2
+const EXPLORE_COST_INC := 5
 # Distance of the nearest explorable ring, just outside the start region.
 const EXPLORE_COST_BASE_DISTANCE := Grid.START_RADIUS + 1
 const TOOLTIP_OFFSET := Vector2(16, 16)
