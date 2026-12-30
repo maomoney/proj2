@@ -9,9 +9,9 @@
 const INTRO_TURN := 5
 const TYPES_PER_TURN := 2
 # Enemy gold budget on turn t: BUDGET_BASE + BUDGET_PER_TURN * (t - 1) + BUDGET_QUAD * (t - 1)^2,
-const BUDGET_BASE := 5.0
-const BUDGET_PER_TURN := 5.0
-const BUDGET_QUAD := 0.025
+const BUDGET_BASE := 3.0
+const BUDGET_PER_TURN := 1.5
+const BUDGET_QUAD := 0.05
 # Turn each unit type first appears among the enemies (from then on it may come any turn).
 const FIRST_APPEARS := {
 	"clubman":     1,
@@ -32,6 +32,15 @@ const FIRST_APPEARS := {
 	# "tank":        34,
 }
 
+# The gold budget of the battle on turn turn_number: the budgets of every turn since the last
+# battle (GameState.COMBAT_INTERVAL of them, this one included), so fewer battles bring the
+# same enemies in all.
+static func battle_budget(turn_number: int) -> int:
+	var total := 0
+	for t in range(maxi(1, turn_number - GameState.COMBAT_INTERVAL + 1), turn_number + 1):
+		total += budget(t)
+	return total
+
 # The enemies' gold budget on turn turn_number (see BUDGET_BASE).
 static func budget(turn_number: int) -> int:
 	var t := float(maxi(1, turn_number) - 1)
@@ -43,7 +52,7 @@ static func get_enemies(turn_number: int, rng: RandomNumberGenerator = null) -> 
 	if rng == null:
 		rng = RandomNumberGenerator.new()
 	var types := _pick_types(turn_number, rng)
-	var gold := budget(turn_number)
+	var gold := battle_budget(turn_number)
 	var counts := {}
 	# One of each type first (the newest first, so a debut always shows), at least one unit.
 	for i in range(types.size() - 1, -1, -1):
@@ -85,7 +94,7 @@ static func _pick_types(turn_number: int, rng: RandomNumberGenerator) -> Array[S
 
 # A unit's shop cost, the price of each enemy of its type (at least 1).
 static func _cost(id: String) -> int:
-	return maxi(1, int(CardData.UNITS.get(id, {}).get("cost", 1)))
+	return maxi(1, int(CardData.UNITS.get(id, {}).get("storeCost", 1)))
 
 # Palette swap applied to enemy sprites: source color -> enemy color.
 const PALETTE_SWAP := {

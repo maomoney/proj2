@@ -1,9 +1,6 @@
 extends Node2D
 
 const ENEMIES := preload("res://enemies.gd")
-# With an empty hand, releasing a unit this close to the bottom of the screen returns it.
-const HAND_RETURN_ZONE := 60.0
-const CARD_SCRIPT := preload("res://card.gd")
 const GRID_SCENE := preload("res://grid.tscn")
 # Screen px the mouse must move with the button held before a press becomes a drag: of the
 # pressed unit(s), or of a selection box from empty ground. Released before that, the press
@@ -11,11 +8,12 @@ const GRID_SCENE := preload("res://grid.tscn")
 const DRAG_THRESHOLD := 4.0
 const BOX_FILL := Color(1.0, 1.0, 1.0, 0.1)
 const BOX_LINE := Color.WHITE
-# After combat, surplus resources sell one at a time, each with a float text rising toward its
-# gold row label from this far below it, before the summary opens.
-const SELL_INTERVAL := 0.5
-const SELL_COUNT_T := 0.4  # seconds a sold resource counts down to 0 (and gold up) on the gold row
-const SELL_TEXT_DROP := 40.0
+# After combat, with the summary open, the turn's HP loss, yields and launch progress come in
+# one step at a time, SETTLE_INTERVAL apart, each with a float text rising toward its gold row
+# label from FLOAT_TEXT_DROP below it, the label counting over COUNT_T.
+const SETTLE_INTERVAL := 0.5
+const COUNT_T := 0.4
+const FLOAT_TEXT_DROP := 40.0
 const LOOT_TEXT_STEP := 10.0  # grid px between the float texts of one loot's parts
 const SUMMARY_FONT := preload("res://assets/game_font.tres")
 const SUMMARY_ICON_SIZE := 16.0
@@ -38,19 +36,17 @@ var _top_layer: CanvasLayer
 var _dragged: Array[Unit] = []
 # Where the grabbed unit is held, relative to its position (grid-local).
 var _drag_grab := Vector2.ZERO
-# Card shown in place of the dragged units while they are over the hand (the grabbed one's),
-# its "xN" badge (Card.stack_count) counting them when there are several.
-var _drag_card: Node2D = null
 # Running combat, or null during placement.
 var _battle: Battle = null
 # Gold and science when combat started. A save during or after combat reloads to before it
 # (the placement and enemies are saved as they were), so it keeps these rather than what
-# looting, loot returned, the turn's yields and sales have made of them since.
+# looting, loot returned and the turn's yields have made of them since.
 var _gold_at_start := 0
 var _science_at_start := 0
 var _hp_at_start := 0
 var _enemies_at_start := 0
 var _launch_at_start := 0
+var _resources_at_start := {}
 # The finished combat's tallies for GameState.run_stats, added once its summary is closed (so a
 # save during the summary, which goes back to the combat's start, doesn't count it twice).
 var _result_stats := {}
@@ -83,11 +79,12 @@ func _ready() -> void:
 
 	_hand = HandManager.new()
 	_hand.show_sell_value = false
-	_hand.card_filter = HandManager.battle_filter
+	# Units are deployed from the town (see Town.place_card); here they're only rearranged, so
+	# the hand stays out of the way.
+	_hand.card_filter = HandManager.no_cards
 	_hand.preview_left = true
 	_hand.strip_card_above_hand = true
 	_hand.setup(self, _top_layer)
-	_hand.drop_handler = _on_card_dropped
 	_hand.hand_cards.assign(GameState.hand_cards)
 	_hand.spawn()
 	_panel = UnitPanel.new()
@@ -218,30 +215,11 @@ func _update_drag() -> void:
 		var at := _grid.to_local(get_global_mouse_position()) - _drag_grab
 		for u in _dragged:
 			u.position = at + Vector2(u.cell - lead.cell) * BattleGrid.CELL_SIZE
-		var over_hand := _over_hand()
-		# Same chrome fade as a hand card leaving the hand, in reverse: the card grows its
-		# frame around the sprite over the hand, and fades back to the bare unit off it.
-		_drag_card.set_chrome_visible(over_hand)
-		_drag_card.strip_sprite_screen_scale = _grid.scale.x
-		_drag_card.position = get_viewport().get_mouse_position() - _drag_card.drag_offset
-		var card_shown: bool = _drag_card.chrome_alpha > 0.0
-		_drag_card.visible = card_shown
-		for u in _dragged:
-			u.visible = not card_shown
 		_grid.show_lines = true
-		_grid.highlight_cells = _no_cells() if over_hand else _drop_cells(_dragged)
+		_grid.highlight_cells = _drop_cells(_dragged)
 		return
-	var dragging := _hand._hand_card_dragging
-	var is_dragging := is_instance_valid(dragging)
-	_grid.show_lines = is_dragging
-	var c := _drop_cell(dragging) if is_dragging else BattleGrid.NO_CELL
-	var cells := _no_cells()
-	if c != BattleGrid.NO_CELL:
-		cells.append(c)
-	_grid.highlight_cells = cells
-	if is_dragging:
-		# Stripped sprite matches a placed Unit on screen (1:1 with the grid), following zoom.
-		dragging.strip_sprite_screen_scale = _grid.scale.x
+	_grid.show_lines = false
+	_grid.highlight_cells = _no_cells()
 
 # The panel shows the selection, whose cells are outlined; a hovered unit's cell gets a
 # faint outline. Dragging any unit (placed or from the hand) deselects and hides both; the
@@ -354,55 +332,29 @@ func _pick_up(group: Array[Unit]) -> void:
 		u.z_index = 1  # above other units while dragged
 	if _dragged.is_empty():
 		return
-	# Held by its cell center, where a stripped card centers its sprite, so the unit and
-	# the fading card line up.
-	_drag_grab = Vector2(BattleGrid.CELL_SIZE, BattleGrid.CELL_SIZE) / 2.0
-	_drag_card = Node2D.new()
-	_drag_card.set_script(CARD_SCRIPT)
-	_drag_card.card_id = _dragged[0].card_id
-	_drag_card.visible = false
-	_top_layer.add_child(_drag_card)
-	# Start stripped (bare sprite), with the cursor at the card's center.
-	_drag_card.chrome_alpha = 0.0
-	_drag_card.set_chrome_visible(false)
-	_drag_card.drag_offset = _drag_card.scaled_size() / 2.0
-	_drag_card.stack_count = _dragged.size()
+	_drag_grab = Vector2(BattleGrid.CELL_SIZE, BattleGrid.CELL_SIZE) / 2.0  # by its cell center
 
-# Released over the hand: each unit back to a card. Where every unit lands on a player cell
-# that's free or holds another player unit: they move there, the units they land on swapping
-# into the cells they left (see _swaps). Anywhere else: back to the cells they came from.
-# Units put down on the field end up selected (the whole group, for a multi-drag).
+# Where every unit lands on a player cell that's free or holds another player unit: they move
+# there, the units they land on swapping into the cells they left (see _swaps). Anywhere else:
+# back to the cells they came from. Units put down end up selected (the whole group, for a
+# multi-drag).
 func _drop_units() -> void:
 	var units := _dragged
 	_dragged = []
-	var card_pos := _drag_card.position
-	_drag_card.queue_free()
-	_drag_card = null
-	if _over_hand():
-		# Into the hand from where the dragged card was, not from below the screen: one card
-		# per kind, badged with how many, joining its stack on arrival.
-		var ids: Array[String] = []
-		for u in units:
-			ids.append(u.card_id)
-			u.queue_free()
-		_hand.add_cards(ids, card_pos)
-	else:
-		var cells := _drop_cells(units)
-		var swaps := _swaps(units, cells)
-		for other: Unit in swaps:
-			_grid.take_unit(other.cell)
-		for i in units.size():
-			var u := units[i]
-			u.z_index = 0
-			u.visible = true
-			_grid.put_unit(u, cells[i] if not cells.is_empty() else u.cell)
-		for other: Unit in swaps:
-			_grid.put_unit(other, swaps[other])
-		_selection = units
+	var cells := _drop_cells(units)
+	var swaps := _swaps(units, cells)
+	for other: Unit in swaps:
+		_grid.take_unit(other.cell)
+	for i in units.size():
+		var u := units[i]
+		u.z_index = 0
+		_grid.put_unit(u, cells[i] if not cells.is_empty() else u.cell)
+	for other: Unit in swaps:
+		_grid.put_unit(other, swaps[other])
+	_selection = units
 	_grid.highlight_cells = _no_cells()
 	_grid.show_lines = false
 	GameState.battle_units = _grid.units_to_state()
-	GameState.hand_cards.assign(_hand.hand_cards)
 
 # Cells dragged units would land on (in order): the cell under the first one's center, and
 # the others at their original offsets from it. Empty unless all are player cells, each free
@@ -448,56 +400,14 @@ func _swaps(units: Array[Unit], cells: Array[Vector2i]) -> Dictionary:
 	return out
 
 # Cursor is over the hand (or the bottom of the screen when the hand is empty).
-func _over_hand() -> bool:
-	var zone_top := minf(_hand.hand_top_y(), get_viewport_rect().size.y - HAND_RETURN_ZONE)
-	return get_viewport().get_mouse_position().y >= zone_top
-
-# Hand drop handler: a unit card released over an empty cell is placed there, and selected, if the
-# town's resources cover its upkeep; otherwise it flashes red and returns to the hand.
-func _on_card_dropped(card: Node2D) -> bool:
-	_grid.highlight_cells = _no_cells()
-	if _battle != null:
-		return false
-	var c := _drop_cell(card)
-	if c == BattleGrid.NO_CELL:
-		return false
-	return place_card(card, c)
-
-# Places unit card `card` from the hand on cell c (an empty player-side cell, see _drop_cell),
-# and selects it, if the town's resources cover its upkeep; otherwise it flashes red. Returns
-# whether it was placed (the card has left the hand).
-func place_card(card: Node2D, c: Vector2i) -> bool:
-	var lacking := GameState.lacking_resources(card.card_id)
-	if not lacking.is_empty():
-		_hand.flash_reject(card)
-		$UI/GoldRow.flash_resources(lacking)
-		return false
-	_grid.place_unit(c, card.card_id)
-	_selection = [_grid.units[c]]
-	_hand.remove_card(card)
-	GameState.battle_units = _grid.units_to_state()
-	return true
-
-# Empty player-side cell under the card, or NO_CELL. Uses the sprite (centered on the cursor)
-# once the card is stripped, else the card's center.
-func _drop_cell(card: Node2D) -> Vector2i:
-	var point: Vector2
-	if card.is_chrome_visible():
-		point = card.global_position + card.card_size * card.scale / 2.0
-	else:
-		point = card.to_global(card.drag_offset)
-	var c := _grid.cell_at(point)
-	if c == BattleGrid.NO_CELL or not _grid.is_free(c) or not _grid.is_player_side(c):
-		return BattleGrid.NO_CELL
-	return c
-
 func quick_save() -> void:
 	GameState.hand_cards.assign(_hand.hand_cards)
 	var gold := _gold_at_start if _battle != null else GameState.gold
 	var science := _science_at_start if _battle != null else GameState.science
 	var hp := _hp_at_start if _battle != null else GameState.hp
 	var launch := _launch_at_start if _battle != null else GameState.launch_progress
-	GameState.save_game([], _hand.hand_cards, gold, science, "battlefield", hp, launch)
+	var stock: Dictionary = _resources_at_start if _battle != null else {}
+	GameState.save_game([], _hand.hand_cards, gold, science, "battlefield", hp, launch, stock)
 
 # Done ends placement and starts combat.
 func _on_done_button_pressed() -> void:
@@ -509,36 +419,36 @@ func _on_done_button_pressed() -> void:
 	_hp_at_start = GameState.hp
 	_enemies_at_start = _grid.enemies.size()
 	_launch_at_start = GameState.launch_progress
+	_resources_at_start = GameState.available_resources()
 	GameState.hand_cards.assign(_hand.hand_cards)
 	# Slide the hand away: nothing can be placed during combat.
-	_hand.set_filter(func(_id: String) -> bool: return false)
+	_hand.set_filter(HandManager.no_cards)
 	_grid.show_lines = false
 	_grid.show_enemy_side = false
 	_grid.highlight_cells = _no_cells()
 	_battle = Battle.new()
 	add_child(_battle)
 	_battle.finished.connect(_on_battle_finished)
-	GameState.resources_looted = {}
 	_battle.looted.connect(_on_looted.bind(-1))
 	_battle.loot_returned.connect(_on_looted.bind(1))
 	_battle.start(_grid, _grid.units.values(), _grid.enemies.values())
 
-# Loot an enemy took (sign -1) or gave back on dying (sign 1), by key: gold and science taken
-# from or returned to the player's at once, resources to this turn's (GameState.resources_looted,
-# which the gold row shows), each with a float text over the unit, stacked upward.
+# Loot an enemy took (sign -1) or gave back on dying (sign 1), by key: gold, science and
+# stockpiled resources taken from or returned to the player's at once, each with a float text
+# over the unit, stacked upward.
 func _on_looted(u: Unit, amounts: Dictionary, sign_: int) -> void:
 	var row: Node = $UI/GoldRow
 	var i := 0
 	for k: String in amounts:
 		var amount: int = sign_ * int(amounts[k])
 		if k == "gold":
-			row.count_gold(GameState.gold, GameState.gold + amount, SELL_COUNT_T)
+			row.count_gold(GameState.gold, GameState.gold + amount, COUNT_T)
 			GameState.gold += amount
 		elif k == "science":
-			row.count_science(GameState.science, GameState.science + amount, SELL_COUNT_T)
+			row.count_science(GameState.science, GameState.science + amount, COUNT_T)
 			GameState.science += amount
 		else:
-			GameState.resources_looted[k] = int(GameState.resources_looted.get(k, 0)) - amount
+			GameState.spend_resources({k: -amount})
 		_grid.add_effect(DamageText.create_loot(u.damage_text_pos() - Vector2(0.0, i * LOOT_TEXT_STEP), k, amount))
 		i += 1
 
@@ -552,18 +462,17 @@ func _on_battle_finished(victory: bool, player_left: int, enemy_left: int) -> vo
 	_result_stats = {outcome: 1,
 		"enemies_defeated": maxi(_enemies_at_start - enemy_left - _battle.escaped, 0)}
 	var hp_lost := GameState.hp_loss(victory, enemy_left)
-	var sales := GameState.surplus_sales()
-	_fill_summary(player_left, enemy_left, hp_lost, sales)
-	# The summary opens first, then the turn's gold and science yields come in and the surplus
-	# sells. Continue pressed meanwhile skips the rest of that (it all still settles at once)
-	# and goes on.
+	_fill_summary(player_left, enemy_left, hp_lost)
+	# The summary opens first, then the HP loss, the turn's yields (gold, science, resources)
+	# and launch progress come in. Continue pressed meanwhile skips the rest of that (it all
+	# still settles at once) and goes on.
 	_settling = true
 	_skip_settle = false
 	$UI/SummaryModal.show()
 	await _lose_hp(hp_lost)
 	await _collect_turn_yields()
+	await _collect_turn_resources()
 	await _add_launch_progress()
-	await _sell_surplus(sales)
 	_settling = false
 	if _skip_settle:
 		_on_return_to_shop_pressed()
@@ -580,11 +489,11 @@ func _lose_hp(amount: int) -> void:
 		return
 	var row: Node = $UI/GoldRow
 	var label: Label = row.resource_label("hp")
-	var pos := label.get_global_rect().get_center() + Vector2(0, SELL_TEXT_DROP)
+	var pos := label.get_global_rect().get_center() + Vector2(0, FLOAT_TEXT_DROP)
 	FloatText.spawn_parts(_top_layer, pos, [["-", HP_COLOR], HP_TEX, [str(amount), HP_COLOR]])
-	row.count_hp(GameState.hp, GameState.hp - amount, SELL_COUNT_T)
+	row.count_hp(GameState.hp, GameState.hp - amount, COUNT_T)
 	GameState.hp -= amount
-	await _settle_pause(SELL_INTERVAL)
+	await _settle_pause(SETTLE_INTERVAL)
 
 # Adds this turn's launch progress, counting up on the launch bar with a float text by it.
 func _add_launch_progress() -> void:
@@ -594,12 +503,12 @@ func _add_launch_progress() -> void:
 	var bar: LaunchBar = $UI/GoldRow.launch_bar
 	var pos := bar.rocket_screen_center() + Vector2(-FloatText.FLOAT_ICON_SIZE, 0.0)
 	FloatText.spawn_parts(_top_layer, pos, [["+", LAUNCH_COLOR], ROCKET_TEX, [str(amount), LAUNCH_COLOR]])
-	bar.count_to(GameState.launch_progress, GameState.launch_progress + amount, SELL_COUNT_T)
+	bar.count_to(GameState.launch_progress, GameState.launch_progress + amount, COUNT_T)
 	GameState.launch_progress += amount
-	await _settle_pause(SELL_INTERVAL)
+	await _settle_pause(SETTLE_INTERVAL)
 
 # Adds this turn's gold and science yields, each counting up on the gold row with a float text.
-# A negative yield (upkeep over yield) takes at most what the player has: neither goes below 0.
+# Neither goes below 0.
 func _collect_turn_yields() -> void:
 	var row: Node = $UI/GoldRow
 	for currency: String in GameState.CURRENCY_KEYS:
@@ -608,39 +517,34 @@ func _collect_turn_yields() -> void:
 		if amount == 0:
 			continue
 		var label: Label = row.resource_label(currency)
-		var pos := label.get_global_rect().get_center() + Vector2(0, SELL_TEXT_DROP)
+		var pos := label.get_global_rect().get_center() + Vector2(0, FLOAT_TEXT_DROP)
 		FloatText.spawn(_top_layer, pos, amount, currency == "science")
 		if currency == "science":
-			row.count_science(GameState.science, GameState.science + amount, SELL_COUNT_T)
+			row.count_science(GameState.science, GameState.science + amount, COUNT_T)
 			GameState.science += amount
 		else:
-			row.count_gold(GameState.gold, GameState.gold + amount, SELL_COUNT_T)
+			row.count_gold(GameState.gold, GameState.gold + amount, COUNT_T)
 			GameState.gold += amount
-		await _settle_pause(SELL_INTERVAL)
+		await _settle_pause(SETTLE_INTERVAL)
 
-# Sells each surplus resource for gold, one at a time, with a float text by its gold row label,
-# which counts down to 0 (and stays there until the scene changes) as the gold counts up.
-func _sell_surplus(sales: Array) -> void:
+# Adds this turn's resource yields to the stockpile, all in one step, each with a float text by
+# its gold row label ("+ (icon) n").
+func _collect_turn_resources() -> void:
 	var row: Node = $UI/GoldRow
-	for sale: Dictionary in sales:
-		var label: Control = row.resource_label(sale["resource"])
-		var pos := label.get_global_rect().get_center() + Vector2(0, SELL_TEXT_DROP)
-		FloatText.spawn_sale(_top_layer, pos, row.resource_icon(sale["resource"]).texture, sale["quantity"], sale["gold"])
-		row.count_down_resource(sale["resource"], SELL_COUNT_T)
-		row.count_gold(GameState.gold, GameState.gold + sale["gold"], SELL_COUNT_T)
-		GameState.gold += sale["gold"]
-		await _settle_pause(SELL_INTERVAL)
-	# Let the last text finish rising.
-	if not sales.is_empty() and FloatText.FLOAT_TEXT_T > SELL_INTERVAL:
-		await _settle_pause(FloatText.FLOAT_TEXT_T - SELL_INTERVAL)
+	var added := GameState.add_turn_resources()
+	for r: String in added:
+		var pos: Vector2 = row.resource_label(r).get_global_rect().get_center() + Vector2(0, FLOAT_TEXT_DROP)
+		FloatText.spawn_parts(_top_layer, pos, [["+", Color.WHITE], row.resource_icon(r).texture, [str(added[r]), Color.WHITE]])
+	if not added.is_empty():
+		await _settle_pause(SETTLE_INTERVAL)
 
 # Summary modal sections under the result, in two columns so the modal fits on screen even
 # with every resource sold; each a dim heading over rows of name and right-aligned amount.
 # Left: the combat (units and enemies left, enemies escaped, HP lost), then what enemies looted
-# and what killed enemies returned (both already settled during combat). Right: each surplus
-# resource sold with its gold, then the turn's total yield: gold (building yields plus sales,
-# less what the enemies kept), science, and launch progress.
-func _fill_summary(player_left: int, enemy_left: int, hp_lost: int, sales: Array) -> void:
+# and what killed enemies returned (both already settled during combat). Right: the turn's
+# yield: gold and science (less what the enemies kept), each resource it yields, and launch
+# progress.
+func _fill_summary(player_left: int, enemy_left: int, hp_lost: int) -> void:
 	var box: VBoxContainer = $UI/SummaryModal/MarginContainer/VBox/SellBox
 	for child in box.get_children():
 		box.remove_child(child)
@@ -671,20 +575,18 @@ func _fill_summary(player_left: int, enemy_left: int, hp_lost: int, sales: Array
 					left.add_child(_summary_row([_summary_label(label, Color.WHITE)],
 						int(amounts[k]) * (-1 if label == "Looted" else 1), row.resource_icon(k).texture, _summary_loot_color(k)))
 
-	var sold := 0
-	_summary_heading(right, "Surplus sold" if not sales.is_empty() else "No surplus to sell")
-	for sale: Dictionary in sales:
-		sold += sale["gold"]
-		right.add_child(_summary_row([_summary_icon(row.resource_icon(sale["resource"]).texture),
-			_summary_label("x%d" % sale["quantity"], Color.WHITE)], sale["gold"]))
-	# Resources the enemies kept are already off the surplus sold (GameState.resources_looted).
 	var lost := _battle.loot_lost()
 	_summary_heading(right, "Total yield")
 	for currency: String in GameState.CURRENCY_KEYS:
 		var science := currency == "science"
 		right.add_child(_summary_row([_summary_label(currency.capitalize(), Color.WHITE)],
-			GameState.turn_yield(currency) + (0 if science else sold) - int(lost.get(currency, 0)), row.resource_icon(currency).texture,
+			GameState.turn_yield(currency) - int(lost.get(currency, 0)), row.resource_icon(currency).texture,
 			FloatText.SCIENCE_COLOR if science else SUMMARY_GOLD_COLOR))
+	var yields := GameState.total_yield()
+	for r in GameState.RESOURCES:
+		if int(yields[r]) != 0:
+			right.add_child(_summary_row([_summary_label(r.capitalize(), Color.WHITE)], int(yields[r]),
+				row.resource_icon(r).texture, Color.WHITE))
 	var launch := GameState.launch_yield()
 	if launch > 0:
 		right.add_child(_summary_row([_summary_label("Launch", Color.WHITE)], launch, ROCKET_TEX, LAUNCH_COLOR))
@@ -792,5 +694,4 @@ func _on_return_to_shop_pressed() -> void:
 		return
 	GameState.turn += 1
 	GameState.battle_enemies.clear()
-	GameState.resources_looted = {}  # the turn's over
 	get_tree().change_scene_to_file("res://shop.tscn")

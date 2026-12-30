@@ -2,6 +2,15 @@ extends Control
 
 const RESOLUTIONS := [Vector2i(640, 360), Vector2i(756, 474), Vector2i(1280, 720), Vector2i(1920, 1080), Vector2i(2560, 1440), Vector2i(3024, 1898), Vector2i(3840, 2160)]
 const MENU_BUTTON_HOVER_ALPHA := 0.5
+# The tech tree button, left of the menu button (same size, TECH_BUTTON_GAP px apart): a
+# pixel icon of a small tree of three boxes (researched gold, available light, locked gray).
+const TECH_BUTTON_GAP := 4.0
+const ICON_OUTLINE := Color("2b1d0e")
+const ICON_RESEARCHED := Color(0.949, 0.761, 0.051)
+const ICON_AVAILABLE := Color(0.97, 0.92, 0.78)
+const ICON_LOCKED := Color(0.55, 0.55, 0.55)
+
+var _tech_tree: TechTreePanel
 
 func _ready() -> void:
 	$Modal.hide()
@@ -17,6 +26,58 @@ func _ready() -> void:
 			res_dropdown.selected = i
 			break
 	_build_battle_speed()
+	_build_tech_tree()
+
+# The tech tree button beside the menu button, and the tree it opens (see TechTreePanel).
+func _build_tech_tree() -> void:
+	var menu: TextureButton = $MenuButton
+	var button := TextureButton.new()
+	button.name = "TechTreeButton"
+	button.tooltip_text = "Tech Tree"
+	button.texture_normal = _tech_icon()
+	button.ignore_texture_size = true
+	button.stretch_mode = TextureButton.STRETCH_KEEP_CENTERED
+	button.anchor_left = 1.0
+	button.anchor_right = 1.0
+	button.offset_right = menu.offset_left - TECH_BUTTON_GAP
+	button.offset_left = button.offset_right - (menu.offset_right - menu.offset_left)
+	button.offset_top = menu.offset_top
+	button.offset_bottom = menu.offset_bottom
+	button.pressed.connect(_open_tech_tree)
+	button.mouse_entered.connect(func() -> void: button.modulate.a = MENU_BUTTON_HOVER_ALPHA)
+	button.mouse_exited.connect(func() -> void: button.modulate.a = 1.0)
+	add_child(button)
+	move_child(button, menu.get_index() + 1)
+	_tech_tree = TechTreePanel.new()
+	_tech_tree.closed.connect(func() -> void: GameState.input_blocked = false)
+	add_child(_tech_tree)
+
+# Opens the tree with the techs researched so far: the shop's own list while shopping (it
+# only reaches GameState on leaving), else GameState's.
+func _open_tech_tree() -> void:
+	var scene := get_tree().current_scene
+	var researched: Array = GameState.techs_researched
+	if scene != null and "techs_researched" in scene:
+		researched = scene.get("techs_researched")
+	GameState.input_blocked = true
+	_tech_tree.open(researched)
+
+# 16x16: a box on the left linked to two on the right, each outlined.
+func _tech_icon() -> ImageTexture:
+	var img := Image.create(16, 16, false, Image.FORMAT_RGBA8)
+	var line := func(from: Vector2i, to: Vector2i) -> void:
+		for x in range(mini(from.x, to.x), maxi(from.x, to.x) + 1):
+			for y in range(mini(from.y, to.y), maxi(from.y, to.y) + 1):
+				img.set_pixel(x, y, ICON_OUTLINE)
+	line.call(Vector2i(5, 8), Vector2i(7, 8))
+	line.call(Vector2i(7, 3), Vector2i(7, 12))
+	line.call(Vector2i(7, 3), Vector2i(10, 3))
+	line.call(Vector2i(7, 12), Vector2i(10, 12))
+	for box: Array in [[Vector2i(0, 5), ICON_RESEARCHED], [Vector2i(10, 0), ICON_AVAILABLE], [Vector2i(10, 9), ICON_LOCKED]]:
+		var at: Vector2i = box[0]
+		img.fill_rect(Rect2i(at, Vector2i(6, 6)), ICON_OUTLINE)
+		img.fill_rect(Rect2i(at + Vector2i.ONE, Vector2i(4, 4)), box[1])
+	return ImageTexture.create_from_image(img)
 
 # Battle speed under the resolution: a label, then a slider over GameState.BATTLE_SPEEDS with
 # the speed ("2x") after it.

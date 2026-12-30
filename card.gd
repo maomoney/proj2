@@ -148,8 +148,9 @@ const STAT_ICONS := {
 const STAT_COL1 := ["atk", "def", "hp"]
 const STAT_COL2 := ["range", "speed"]
 
-const UPKEEP_ICONS := {
+const RESOURCE_ICONS := {
 	"food":   preload("res://assets/icons/food.png"),
+	"lumber": preload("res://assets/icons/log-icon.png"),
 	"horse": preload("res://assets/icons/horse.png"),
 	"copper": preload("res://assets/icons/copper.png"),
 	"iron":   preload("res://assets/icons/iron.png"),
@@ -160,7 +161,7 @@ const UPKEEP_ICONS := {
 	"coal":    preload("res://assets/icons/coal.png"),
 }
 
-# const UPKEEP_ICONS_8 := {
+# const RESOURCE_ICONS_8 := {
 # 	"food":   preload("res://assets/icons/food8.png"),
 # 	"horse": preload("res://assets/icons/horse8.png"),
 # 	"copper": preload("res://assets/icons/copper8.png"),
@@ -365,7 +366,7 @@ func _draw() -> void:
 		var yld_per: Dictionary = data.get("yieldPerWorker", {})
 		if not yld.is_empty():
 			for res_name in yld:
-				var tex_icon: Texture2D = UPKEEP_ICONS.get(res_name)
+				var tex_icon: Texture2D = RESOURCE_ICONS.get(res_name)
 				if tex_icon == null:
 					continue
 				_tex(tex_icon, Vector2(bx - 19, by - 8), icon_size)
@@ -374,7 +375,7 @@ func _draw() -> void:
 		if not yld_per.is_empty():
 			# by += icon_size.y + gap
 			for res_name in yld_per:
-				var tex_icon: Texture2D = UPKEEP_ICONS.get(res_name)
+				var tex_icon: Texture2D = RESOURCE_ICONS.get(res_name)
 				if tex_icon == null:
 					continue
 				# _tex(tex_icon, Vector2(bx, by), icon_size)
@@ -382,25 +383,25 @@ func _draw() -> void:
 				_tex(WORKER_TEXTURE, Vector2(bx + 8.0 + 4*str(yld_per[res_name]).length(), by + 3.0), Vector2(8.0, 8.0))
 				# _icon_outline(WORKER_TEXTURE, Vector2(bx + icon_size.x + 4.0, by + 10.0), Vector2(8.0, 8.0))
 
-	# Upkeep icons
+	# Resource cost icons (spent placing the card), one per unit of each resource
 	var ux := 22.0
 	var uy := 68.0
 
 	if type_str != "Tech":
-		var upkeep: Dictionary = data.get("upkeep", {})
-		if not upkeep.is_empty():
+		var res_cost: Dictionary = data.get("resourceCost", {})
+		if not res_cost.is_empty():
 			var icon_size := Vector2(16.0, 16.0)
 			var gap := 1.0
-			for res_name in upkeep:
-				var count: int = int(upkeep[res_name])
-				var tex_icon: Texture2D = UPKEEP_ICONS.get(res_name) #if preview_only else UPKEEP_ICONS_8.get(res_name)
+			for res_name in res_cost:
+				var count: int = int(res_cost[res_name])
+				var tex_icon: Texture2D = RESOURCE_ICONS.get(res_name) #if preview_only else RESOURCE_ICONS_8.get(res_name)
 				if tex_icon == null:
 					continue
 				for i in count:
 					_tex(tex_icon, Vector2(ux, uy), icon_size)
 					ux += icon_size.x + gap
 		else:
-			_text(Vector2(ux + 2.0, uy + 15.0), "NO UPKEEP", FONT_SIZE, TEXT_COLOR, text_width, false, DESC_FONT)
+			_text(Vector2(ux + 2.0, uy + 15.0), "NO COST", FONT_SIZE, TEXT_COLOR, text_width, false, DESC_FONT)
 
 	else:
 		# _tex(BEAKER_TEXTURE, Vector2(ux, uy), Vector2(16.0, 16.0))
@@ -437,7 +438,7 @@ func _draw() -> void:
 
 	# Sell value, centered above the card (below would be off-screen for hand cards)
 	if show_cost:
-		var sell_value: int = int(int(data.get("cost", 0)) / 2.0)
+		var sell_value: int = int(int(data.get("storeCost", 0)) / 2.0)
 		var num_str := "%d" % sell_value
 		var coin_size := Vector2(16.0, 16.0)
 		var total_w := coin_size.x + 3.0 + _text_w(num_str, 10)
@@ -450,7 +451,7 @@ func _draw() -> void:
 		_text(Vector2(start_x + coin_size.x + 3.0, coin_center_y + 5.0), num_str, font_size, GOLD_COLOR)
 
 	if preview_only:
-		var cost: int = int(data.get("cost", 0))
+		var cost: int = int(data.get("storeCost", 0))
 		if preview_sell:
 			cost = int(cost / 2.0)
 		var is_tech := CardData.get_type(card_id) == "Tech" and not preview_sell

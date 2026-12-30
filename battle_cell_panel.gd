@@ -58,7 +58,7 @@ func _draw() -> void:
 	var tile := BuildingPanel.tile_rect(size)
 	var below := 0.0
 	if town_grid != null:
-		var tree: Texture2D = Grid.TREE_TEX if grid.has_tree(cell) else null
+		var tree: Texture2D = Grid.TREE_TEX if grid.has_tree(cell) else null  # under a Lumber Camp too
 		below = town_grid.draw_cell_alone(self, m, tile, tree)
 	if not _building.is_empty():
 		_draw_sprite(self, BuildingPanel.SPRITE_TOP)

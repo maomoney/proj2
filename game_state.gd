@@ -32,9 +32,33 @@ var run_won := false
 # Tallies for the game over screen, counted as each combat's summary is closed.
 const NEW_RUN_STATS := {"wins": 0, "losses": 0, "draws": 0, "enemies_defeated": 0}
 var run_stats: Dictionary = NEW_RUN_STATS.duplicate()
-# Card ids in the hand a new game starts with (see MainMenu).
-const STARTING_HAND: Array[String] = ["clubman", "clubman", "farm"]
-# Current turn; advances each time the player returns to the shop from the battlefield.
+# The openings a new game picks one of (see MainMenu), in the order they're offered: its name,
+# a line on the plan it sets up, the card ids its hand starts with, the techs it starts with
+# researched, and resources added to STARTING_RESOURCES.
+const START_PACKAGES: Dictionary = {
+	"hunters": {
+		"name": "Hunters",
+		"plan": "Bowmen massed behind a Clubman",
+		"hand": ["bowman", "bowman", "clubman", "farm"],
+		"techs": ["archery"],
+		"resources": {"food": 2},
+	},
+	"herders": {
+		"name": "Herders",
+		"plan": "Chariots that run down looters",
+		"hand": ["chariot", "pasture", "farm"],
+		"techs": ["herding"],
+		"resources": {"horse": 1},
+	},
+	"builders": {
+		"name": "Builders",
+		"plan": "A strong economy from the start",
+		"hand": ["farm", "farm", "lumber_camp", "worker", "clubman"],
+		"techs": [],
+		"resources": {"lumber": 2},
+	},
+}
+# Current turn; advances when a turn ends (after combat, or in town on the turns between).
 var turn := 1
 var techs_researched: Array[String] = []
 # The shop's refresh state, saved so reloading mid-shop doesn't reset it: the next paid
@@ -44,9 +68,10 @@ var shop_free_refreshes := -1
 # The run's random seed, drawn when a new game starts: rolls made with roll_rng (the shop's)
 # come out the same however the game is saved and reloaded.
 var run_seed := 0
-# Resources enemies looted in the current combat and kept so far (resource -> amount): taken off
-# available_resources until the turn ends. Not saved: a save during combat reloads to before it.
-var resources_looted := {}
+# The resources stockpiled (resource -> amount, every one of RESOURCES): each turn's yields add
+# to them after combat (add_turn_resources), and placing a building, worker or unit spends its
+# "resourceCost" (see spend_resources). Enemies loot from them.
+var resources := {}
 # The shop's rolls so far this turn: 0 for the turn's first offer, +1 per refresh (see roll_rng).
 var shop_roll := 0
 # Placed town tiles: [{"x": int, "y": int, "card_id": String, "workers": int}], workers being
@@ -62,11 +87,18 @@ var town_elevation: Array[int] = []
 # Town tree and water cells: [{"x": int, "y": int}]; generated with the elevation.
 var town_trees: Array = []
 var town_water: Array = []
-# Forests being chopped down (Chop in the cell panel): [{"x": int, "y": int, "turn": int}],
-# "turn" being the turn on whose arrival in town the forest is cleared for CHOP_GOLD.
-const CHOP_TURNS := 2
-const CHOP_GOLD := 12
-var town_chops: Array = []
+# Lumber a forest gives when chopped down (Chop in the cell panel), at once.
+const CHOP_LUMBER := 3
+# Offers: when the stockpile holds OFFER_THRESHOLD of a resource in OFFER_KINDS (checked as a
+# turn starts in town, and when chopping adds Lumber), OFFER_SIZE random cards of its card
+# types (OFFER_TYPES) are offered: Food for a unit or Worker, Lumber for a building. Taking one spends OFFER_THRESHOLD of it;
+# skipping keeps it, and that kind isn't offered again until the next turn.
+const OFFER_THRESHOLD := 10
+const OFFER_SIZE := 3
+const OFFER_KINDS: Dictionary[String, String] = {"food": "Unit or worker", "lumber": "Building"}
+const OFFER_TYPES: Dictionary = {"food": ["Unit", "Worker"], "lumber": ["Building"]}
+var offers_taken := 0      # seeds each offer's draw, so a reload shows the same cards
+var offer_skipped := {}    # resource -> the turn its offer was skipped
 # The town map's view (Grid.get_view) when leaving for the battlefield, which starts from it
 # before moving to the enemies; empty otherwise. Not saved.
 var town_view: Dictionary = {}
@@ -76,15 +108,17 @@ const SAVE_PATH := "user://save.json"
 # Where the run is saved: SAVE_PATH, unless redirected (the autoplay test keeps its own).
 var save_path := SAVE_PATH
 
-# Resources produced by buildings and spent as upkeep, in gold row order.
-const RESOURCES: Array[String] = ["food", "horse", "copper", "iron", "coal", "steel", "oil"]
+# Resources produced by buildings and spent placing cards, in gold row order.
+const RESOURCES: Array[String] = ["food", "lumber", "horse", "copper", "iron", "coal", "steel", "oil"]
+# The stockpile a new run starts with: enough to field the starting hand's units.
+const STARTING_RESOURCES := {"food": 4, "lumber": 2}
 
 # Gold and science gained every turn before any buildings, added at the end of each combat phase.
 # Base gold grows by BASE_GOLD_GROWTH each turn after the first.
 const BASE_GOLD_YIELD := 4
 const BASE_GOLD_GROWTH := 1
 const BASE_SCIENCE_YIELD := 3
-# The per-turn currencies, and the key card data uses for their yields and upkeep.
+# The per-turn currencies, and the key card data uses for their yields.
 const CURRENCY_KEYS: Dictionary[String, String] = {"gold": "coin", "science": "science"}
 
 func base_yield(currency: String) -> int:
@@ -92,25 +126,12 @@ func base_yield(currency: String) -> int:
 		return BASE_GOLD_YIELD + BASE_GOLD_GROWTH * (turn - 1)
 	return BASE_SCIENCE_YIELD
 
-# Gold or science gained per turn: the base yield, plus buildings' yields, minus upkeep.
+# Gold or science gained per turn: the base yield plus buildings' yields.
 func turn_yield(currency: String) -> int:
-	var breakdown := resource_breakdown(currency)
 	var amount := base_yield(currency)
-	for row: Dictionary in breakdown["yield"]:
+	for row: Dictionary in resource_breakdown(currency)["yield"]:
 		amount += row["amount"]
-	for row: Dictionary in breakdown["upkeep"]:
-		amount -= row["amount"]
 	return amount
-
-# Base gold each surplus unit of a resource sells for after combat.
-const RESOURCE_SELL_VALUES: Dictionary[String, int] = {
-	"food": 2, "horse": 5, "copper": 5, "iron": 7, "coal": 10, "steel": 30, "oil": 20,
-}
-
-# Gold one unit of resource r sells for: its base value plus the "sellBonus" of every building
-# in town (e.g. Markets).
-func sell_value(r: String) -> int:
-	return RESOURCE_SELL_VALUES.get(r, 0) + building_bonus("sellBonus")
 
 # Free shop refreshes per turn: the "freeRefreshes" of every building in town (e.g. Temples).
 func free_refreshes() -> int:
@@ -124,7 +145,7 @@ func building_bonus(field: String) -> int:
 		total += int(all.get(t["card_id"], {}).get(field, 0))
 	return total
 
-# Stats the town's buildings add to the player's units of card_id's "type": the summed
+# Stats the town's buildings add to units of card_id's "type" (both sides'): the summed
 # "unitBonus" {"types", "atk", "def"} of every building targeting it, as {"atk", "def"}.
 func unit_bonus(card_id: String) -> Dictionary:
 	var bonus := {"atk": 0, "def": 0}
@@ -137,27 +158,32 @@ func unit_bonus(card_id: String) -> Dictionary:
 				bonus[k] += int(ub.get(k, 0))
 	return bonus
 
-# Surplus resources (available after upkeep, above 0) and what they sell for, in RESOURCES
-# order: [{"resource": String, "quantity": int, "gold": int}].
-func surplus_sales() -> Array:
-	var avail := available_resources()
-	var sales := []
-	for r in RESOURCES:
-		if avail[r] > 0:
-			sales.append({"resource": r, "quantity": avail[r], "gold": avail[r] * sell_value(r)})
-	return sales
+# Where unit_bonus comes from: [building name, count, {"atk", "def"} from them all] per kind of
+# building in town giving card_id's type a bonus.
+func unit_bonus_sources(card_id: String) -> Array:
+	var by_kind := {}
+	var all := CardData.get_all()
+	var type: String = CardData.UNITS.get(card_id, {}).get("type", "")
+	for t in tiles:
+		var ub: Dictionary = all.get(t["card_id"], {}).get("unitBonus", {})
+		if not ub.get("types", []).has(type):
+			continue
+		var row: Array = by_kind.get_or_add(t["card_id"], [all[t["card_id"]].get("name", t["card_id"]), 0, {"atk": 0, "def": 0}])
+		row[1] += 1
+		for k in row[2]:
+			row[2][k] += int(ub.get(k, 0))
+	return by_kind.values()
 
 # The 4 cells sharing a side with a town cell: "adjacent" doesn't include diagonals.
 const ADJACENT_DIRS: Array[Vector2i] = [Vector2i.UP, Vector2i.LEFT, Vector2i.RIGHT, Vector2i.DOWN]
 # The 8 cells around a town cell, diagonals included: where an "adjacentBonus" reaches.
 const NEIGHBOR_DIRS: Array[Vector2i] = [Vector2i(-1, -1), Vector2i.UP, Vector2i(1, -1), Vector2i.LEFT,
 	Vector2i.RIGHT, Vector2i(-1, 1), Vector2i.DOWN, Vector2i(1, 1)]
-# Cell of a building placed nowhere in particular (lacking_resources without a cell).
-const NO_TILE_CELL := Vector2i(-1000, -1000)
 
 # Kinds of cell a "terrainBonus" or "placement" (card data) can name, with the name a bonus from it shows
-# under: "hill" is raised ground, "water" is next to a water cell (see ADJACENT_DIRS).
-const TERRAIN_NAMES: Dictionary[String, String] = {"hill": "Hill", "water": "Water"}
+# under: "hill" is raised ground, "water" is next to a water cell (see ADJACENT_DIRS), "forest"
+# a forest cell.
+const TERRAIN_NAMES: Dictionary[String, String] = {"hill": "Hill", "water": "Water", "forest": "Forest"}
 
 var _water_cells := {}  # Vector2i -> true, built from town_water (see _is_water)
 var _water_cells_of: Array = []  # the town_water array _water_cells was built from
@@ -183,6 +209,8 @@ func cell_is(c: Vector2i, terrain: String) -> bool:
 			return _elevation_at(c) > 0
 		"water":
 			return ADJACENT_DIRS.any(func(d: Vector2i) -> bool: return _is_water(c + d))
+		"forest":
+			return town_trees.any(func(t: Dictionary) -> bool: return int(t["x"]) == c.x and int(t["y"]) == c.y)
 	return false
 
 # The terrain bonuses card_id gets standing on town cell c: [[name, amount]] (see TERRAIN_NAMES).
@@ -370,17 +398,23 @@ func _with_workers(changes: Dictionary, fn: Callable) -> Variant:
 	tiles = saved
 	return result
 
-# Resources that would run short (below 0, and lower than now) if the workers in town changed
-# by `changes` ({cell: +n or -n}): placing one adds its yield there and its upkeep, taking one
-# out loses both. Empty if the change can be made.
+# The resource cost of changing the workers in town by `changes` ({cell: +n or -n}): each
+# worker added costs the worker card's "resourceCost", each taken out refunds it (a worker moved
+# between buildings costs nothing). Negative amounts are refunds.
+func workers_cost(changes: Dictionary) -> Dictionary:
+	var net := 0
+	for c: Vector2i in changes:
+		net += int(changes[c])
+	var out := {}
+	var each := cost_of(CardData.WORKER_ID)
+	for r: String in each:
+		out[r] = int(each[r]) * net
+	return out
+
+# Resources the stockpile can't cover for changing the workers by `changes` (see workers_cost);
+# empty if the change can be made.
 func workers_lacking(changes: Dictionary) -> Array[String]:
-	var before := available_resources()
-	var after: Dictionary = _with_workers(changes, available_resources)
-	var lacking: Array[String] = []
-	for r: String in after:
-		if after[r] < 0 and after[r] < before[r]:
-			lacking.append(r)
-	return lacking
+	return lacking(workers_cost(changes))
 
 # How changing the workers in town by `changes` ({cell: +n or -n}) would change all_yields().
 # Only nonzero changes, by card data key.
@@ -404,68 +438,78 @@ func total_yield() -> Dictionary:
 		_add_resources(total, src["amounts"], 1)
 	return total
 
-# Per-resource yield left after the upkeep of all buildings in town, the workers in them and
-# all units on the battlefield, and what enemies looted this combat (resources_looted).
+# The resources stockpiled, every one of RESOURCES (0 for none).
 func available_resources() -> Dictionary:
-	var avail := total_yield()
-	var all := CardData.get_all()
-	var worker_upkeep: Dictionary = all.get(CardData.WORKER_ID, {}).get("upkeep", {})
-	for t in tiles:
-		_add_resources(avail, all.get(t["card_id"], {}).get("upkeep", {}), -1)
-		_add_resources(avail, worker_upkeep, -int(t.get("workers", 0)))
-	for u in battle_units:
-		_add_resources(avail, all.get(u["card_id"], {}).get("upkeep", {}), -1)
-	_add_resources(avail, resources_looted, -1)
-	return avail
+	var out := _zero_resources()
+	for r: String in resources:
+		if out.has(r):
+			out[r] = int(resources[r])
+	return out
 
-# Resources in card_id's upkeep that would go negative if it were placed, empty if it can be.
-# A building counts at `cell` in town, with its own yield and the bonuses it gives or gets there.
-func lacking_resources(card_id: String, cell := NO_TILE_CELL) -> Array[String]:
-	var data: Dictionary = CardData.get_all().get(card_id, {})
-	var after: Dictionary
-	if CardData.get_type(card_id) == "Building":
-		tiles.append({"x": cell.x, "y": cell.y, "card_id": card_id})
-		after = available_resources()
-		tiles.pop_back()
-	else:
-		after = available_resources()
-		_add_resources(after, data.get("yield", {}), 1)
-		_add_resources(after, data.get("upkeep", {}), -1)
+# The resources placing card_id costs (its "resourceCost"; empty for none).
+func cost_of(card_id: String) -> Dictionary:
+	return CardData.get_all().get(card_id, {}).get("resourceCost", {})
+
+# Resources the stockpile can't cover for placing card_id; empty if it can be placed.
+func lacking_resources(card_id: String) -> Array[String]:
+	return lacking(cost_of(card_id))
+
+# Resources in cost (resource -> amount) the stockpile has less of.
+func lacking(cost: Dictionary) -> Array[String]:
+	var have := available_resources()
 	var lacking: Array[String] = []
-	for r: String in data.get("upkeep", {}):
-		if after.get(r, 0) < 0:
+	for r: String in cost:
+		if int(cost[r]) > 0 and int(have.get(r, 0)) < int(cost[r]):
 			lacking.append(r)
 	return lacking
 
-# Where resource r (or currency "gold"/"science") comes from and goes: {"yield": rows,
-# "upkeep": rows}, each row {"card_id", "count", "amount"} for one card type, largest amount
-# first. Yields are buildings in town, with workers' yields credited to the worker card (count:
-# how many workers), adjacency bonuses to the bonus building (count: how many give one) and
-# terrain bonuses to the terrain, e.g. "Hill" (count: how many buildings get one); upkeep is
-# buildings and their workers in town, and units on the battlefield.
+# Takes cost (resource -> amount; negative amounts give back, as a refund) off the stockpile,
+# none below 0.
+func spend_resources(cost: Dictionary) -> void:
+	var have := available_resources()
+	for r: String in cost:
+		if have.has(r):
+			have[r] = maxi(0, int(have[r]) - int(cost[r]))
+	resources = have
+
+# Gives back what placing card_id cost (it went back to the hand).
+func refund_resources(card_id: String) -> void:
+	var cost := cost_of(card_id)
+	var back := {}
+	for r: String in cost:
+		back[r] = -int(cost[r])
+	spend_resources(back)
+
+# Adds this turn's yield of every resource (total_yield) to the stockpile; returns what it added
+# (resource -> amount, nonzero only).
+func add_turn_resources() -> Dictionary:
+	var added := {}
+	var yields := total_yield()
+	var have := available_resources()
+	for r: String in yields:
+		if int(yields[r]) != 0:
+			added[r] = int(yields[r])
+			have[r] = maxi(0, int(have[r]) + int(yields[r]))
+	resources = have
+	return added
+
+# Where resource r (or currency "gold"/"science") comes from: {"yield": rows}, each row
+# {"card_id", "count", "amount"} for one card type, largest amount first: buildings in town,
+# with workers' yields credited to the worker card (count: how many workers), adjacency bonuses
+# to the bonus building (count: how many give one) and terrain bonuses to the terrain, e.g.
+# "Hill" (count: how many buildings get one).
 func resource_breakdown(r: String) -> Dictionary:
 	r = CURRENCY_KEYS.get(r, r)  # gold yields are "coin" in card data
-	var all := CardData.get_all()
 	var yields := {}  # card_id -> row
-	var upkeep := {}
 	for src: Dictionary in yield_sources():
 		_tally(yields, src["card_id"], int(src["amounts"].get(r, 0)), src["cell"], src.get("count", 1))
-	var worker_upkeep := int(all.get(CardData.WORKER_ID, {}).get("upkeep", {}).get(r, 0))
-	for t in tiles:
-		var c := Vector2i(t["x"], t["y"])
-		_tally(upkeep, t["card_id"], int(all.get(t["card_id"], {}).get("upkeep", {}).get(r, 0)), c)
-		var n := int(t.get("workers", 0))
-		_tally(upkeep, CardData.WORKER_ID, worker_upkeep * n, c, n)
-	for u in battle_units:
-		_tally(upkeep, u["card_id"], int(all.get(u["card_id"], {}).get("upkeep", {}).get(r, 0)), Vector2i(u["x"], u["y"]))
-	for rows: Dictionary in [yields, upkeep]:
-		for row: Dictionary in rows.values():
-			var count := 0
-			for n: int in row["cells"].values():
-				count += n
-			row["count"] = count
-			row.erase("cells")
-	return {"yield": _sorted_rows(yields), "upkeep": _sorted_rows(upkeep)}
+	for row: Dictionary in yields.values():
+		var count := 0
+		for n: int in row["cells"].values():
+			count += n
+		row["count"] = count
+		row.erase("cells")
+	return {"yield": _sorted_rows(yields)}
 
 # Adds amount to card_id's row, noting the cell it came from and how many of the card are
 # there (rows count those over distinct cells: a building giving several bonuses counts once).
@@ -496,7 +540,23 @@ static func _add_resources(into: Dictionary, amounts: Dictionary, factor: int) -
 
 const ENEMIES := preload("res://enemies.gd")
 
-# The enemies of this turn's battle, unit id -> count: the ones already placed on the
+# Combat comes every COMBAT_INTERVAL turns, on the turns it divides (3, 6, 9, ...); on the turns
+# between, the town's Done ends the turn without one and the next turn starts in town (see
+# Town._end_turn_without_combat): the shop opens only after a battle.
+const COMBAT_INTERVAL := 3
+
+func is_combat_turn(t := -1) -> bool:
+	return (turn if t < 0 else t) % COMBAT_INTERVAL == 0
+
+# The turn of the next combat: this one, if it's a combat turn.
+func next_combat_turn() -> int:
+	return turn + (COMBAT_INTERVAL - turn % COMBAT_INTERVAL) % COMBAT_INTERVAL
+
+# Turns until the next combat: 0 on a combat turn.
+func turns_until_combat() -> int:
+	return next_combat_turn() - turn
+
+# The enemies of the next battle, unit id -> count: the ones already placed on the
 # battlefield (battle_enemies), else the ones it will spawn, drawn as the battlefield draws
 # them (same seeded rolls, see Battlefield), so the two always match.
 func incoming_enemies() -> Dictionary:
@@ -505,7 +565,8 @@ func incoming_enemies() -> Dictionary:
 		for u: Dictionary in battle_enemies:
 			counts[u["card_id"]] = int(counts.get(u["card_id"], 0)) + 1
 		return counts
-	return ENEMIES.get_enemies(turn, roll_rng(["enemies", turn]))
+	var t := next_combat_turn()
+	return ENEMIES.get_enemies(t, roll_rng(["enemies", t]))
 
 # A fresh seed for run_seed: positive and below 2^31, so it survives JSON (stored as a double).
 static func new_run_seed() -> int:
@@ -518,12 +579,16 @@ func roll_rng(keys: Array) -> RandomNumberGenerator:
 	rng.seed = hash([run_seed] + keys)
 	return rng
 
-# p_hp, p_launch: the HP and launch progress to save, or -1 for the current ones.
-func save_game(p_cards: Array, p_hand_cards: Array[String], p_gold: int, p_science: int = 0, p_scene: String = "shop", p_hp := -1, p_launch := -1) -> void:
+# p_hp, p_launch: the HP and launch progress to save, or -1 for the current ones; p_resources:
+# the stockpile to save, or empty for the current one.
+func save_game(p_cards: Array, p_hand_cards: Array[String], p_gold: int, p_science: int = 0, p_scene: String = "shop", p_hp := -1, p_launch := -1, p_resources := {}) -> void:
 	var data := {
+		"resources":        resources if p_resources.is_empty() else p_resources,
 		"hp":               hp if p_hp < 0 else p_hp,
 		"run_stats":        run_stats,
 		"launch_progress":  launch_progress if p_launch < 0 else p_launch,
+		"offers_taken":     offers_taken,
+		"offer_skipped":    offer_skipped,
 		"gold":             p_gold,
 		"science":          p_science,
 		"hand_cards":       p_hand_cards,
@@ -536,7 +601,6 @@ func save_game(p_cards: Array, p_hand_cards: Array[String], p_gold: int, p_scien
 		"town_elevation":   town_elevation,
 		"town_trees":       town_trees,
 		"town_water":       town_water,
-		"town_chops":       town_chops,
 		"battle_units":     battle_units,
 		"battle_enemies":   battle_enemies,
 		"turn":             turn,
@@ -569,6 +633,11 @@ func load_game() -> Dictionary:
 	turn = int(raw.get("turn", 1))
 	hp = int(raw.get("hp", STARTING_HP))
 	launch_progress = int(raw.get("launch_progress", 0))
+	offers_taken = int(raw.get("offers_taken", 0))
+	offer_skipped = {}
+	var skipped: Dictionary = raw.get("offer_skipped", {})
+	for r: String in skipped:
+		offer_skipped[r] = int(skipped[r])
 	run_stats = NEW_RUN_STATS.duplicate()
 	var saved_stats: Dictionary = raw.get("run_stats", {})
 	for k: String in run_stats:
@@ -592,13 +661,14 @@ func load_game() -> Dictionary:
 	town_water = []
 	for w in raw.get("town_water", []):
 		town_water.append({"x": int(w["x"]), "y": int(w["y"])})
-	town_chops = []
-	for t in raw.get("town_chops", []):
-		town_chops.append({"x": int(t["x"]), "y": int(t["y"]), "turn": int(t["turn"])})
 	saved_scene = raw.get("scene", "shop")
 	shop_refresh_cost = int(raw.get("refresh_cost", 0))
 	shop_free_refreshes = int(raw.get("free_refreshes", -1))
-	resources_looted = {}
+	resources = _zero_resources()
+	var saved_resources: Dictionary = raw.get("resources", {})
+	for r: String in saved_resources:
+		if resources.has(r):
+			resources[r] = int(saved_resources[r])
 	run_seed = int(raw.get("run_seed", 0))
 	if run_seed <= 0:  # saves from before run seeds: one from now on
 		run_seed = new_run_seed()
@@ -614,32 +684,43 @@ func load_game() -> Dictionary:
 		"scene":            raw.get("scene", "shop"),
 	}
 
-# Turns until the forest on c is cleared (counting down to 1 on the turn before), or 0 if
-# it isn't being chopped.
-func chop_turns_left(c: Vector2i) -> int:
-	for t in town_chops:
-		if t["x"] == c.x and t["y"] == c.y:
-			return maxi(int(t["turn"]) - turn, 1)
-	return 0
+# The resource whose offer is due (see OFFER_THRESHOLD), Food first, or "" if none is.
+func pending_offer() -> String:
+	for r: String in OFFER_KINDS:
+		if int(resources.get(r, 0)) >= OFFER_THRESHOLD and int(offer_skipped.get(r, 0)) < turn:
+			return r
+	return ""
 
-func start_chop(c: Vector2i) -> void:
-	if chop_turns_left(c) == 0:
-		town_chops.append({"x": c.x, "y": c.y, "turn": turn + CHOP_TURNS})
+# The cards resource r's offer shows: up to OFFER_SIZE distinct cards of its OFFER_TYPES
+# whose techs are researched, drawn from their own seed (the same however often it's loaded).
+func offer_cards(r: String) -> Array[String]:
+	var all := CardData.get_all()
+	var pool: Array[String] = []
+	for id: String in all:
+		if not OFFER_TYPES[r].has(CardData.get_type(id)):
+			continue
+		var reqs: Array = all[id].get("requires", [])
+		if reqs.all(func(t: String) -> bool: return techs_researched.has(t)):
+			pool.append(id)
+	var out: Array[String] = []
+	var rng := roll_rng(["offer", r, offers_taken])
+	while not pool.is_empty() and out.size() < OFFER_SIZE:
+		out.append(pool.pop_at(rng.randi() % pool.size()))
+	return out
 
-# Clears every forest whose chop is due this turn: removes its tree and adds CHOP_GOLD per
-# forest. Called on entering the town; returns the cleared cells.
-func finish_chops() -> Array[Vector2i]:
-	var done: Array[Vector2i] = []
-	for t in town_chops:
-		if int(t["turn"]) <= turn:
-			done.append(Vector2i(int(t["x"]), int(t["y"])))
-	if done.is_empty():
-		return done
-	town_chops = town_chops.filter(func(t: Dictionary) -> bool: return int(t["turn"]) > turn)
+# A card of resource r's offer was taken: OFFER_THRESHOLD of r is spent.
+func take_offer(r: String) -> void:
+	spend_resources({r: OFFER_THRESHOLD})
+	offers_taken += 1
+
+func skip_offer(r: String) -> void:
+	offer_skipped[r] = turn
+
+# Chops down the forest on town cell c: removes its tree and adds CHOP_LUMBER to the stockpile.
+func chop(c: Vector2i) -> void:
 	town_trees = town_trees.filter(func(t: Dictionary) -> bool:
-		return not done.has(Vector2i(int(t["x"]), int(t["y"]))))
-	gold += CHOP_GOLD * done.size()
-	return done
+		return Vector2i(int(t["x"]), int(t["y"])) != c)
+	spend_resources({"lumber": -CHOP_LUMBER})
 
 # HP lost to a combat: none for a win or draw, else one per enemy left, at most MAX_HP_LOSS.
 func hp_loss(victory: bool, enemy_left: int) -> int:

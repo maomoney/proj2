@@ -10,8 +10,8 @@ const TEMPLE_FREE_REFRESHES := 2
 const GRANARY_YIELD_BONUS := 1
 const CRANE_YIELD_BONUS := 1
 const TRAIN_YIELD_BONUS := 3
-# Gold off the cost of exploring a cell from each Scout Camp in town (costs never go below 0).
-const SCOUT_CAMP_EXPLORE_DISCOUNT := 5
+# Food off the cost of exploring a cell from each Scout Camp in town (costs never go below 0).
+const SCOUT_CAMP_EXPLORE_DISCOUNT := 1
 # Yield added by the cell a building stands on: +amount on every resource it yields. Mines on
 # a hill (raised ground).
 const HILL_MINE_YIELD_BONUS := 1
@@ -24,15 +24,23 @@ const FACTORY_ATK_BONUS := 1
 const FACTORY_DEF_BONUS := 1
 # Extra attack a unit deals to units of a type (its "atkBonus"): Spearman vs cavalry.
 const SPEARMAN_CAV_ATK_BONUS := 5
+# A unit's "neighborBonus" (neighbor card id or unit type -> stats): added once per such ally on
+# the 8 cells around it when combat starts (see Battle._apply_neighbor_bonuses). Bowmen massed
+# together, Clubmen in a line of melee units.
+const BOWMAN_MASSED_ATK_BONUS := 1
+const CLUBMAN_LEVY_DEF_BONUS := 1
+# Extra attack a unit deals to fleeing enemies (its "fleeingAtkBonus"): Chariots run them down.
+const CHARIOT_FLEEING_ATK_BONUS := 3
 # Launch progress added after each combat by each Launch Site in town.
 const LAUNCH_SITE_PROGRESS := 1
 
 const UNITS: Dictionary = {
 	"clubman": {
 		"name":        "Clubman",
-		"description": "Ancient melee unit",
-		"cost":        5,
-		"upkeep": 		{"food": 1 },
+		"description": "Ancient melee unit. +%d def per adjacent melee unit" % CLUBMAN_LEVY_DEF_BONUS,
+		"neighborBonus":	{"melee": {"def": CLUBMAN_LEVY_DEF_BONUS}},
+		"storeCost":        5,
+		"resourceCost": 	{},
 		"atk":			3,
 		"hp":			18,
 		"def":          0,
@@ -46,9 +54,9 @@ const UNITS: Dictionary = {
 	"axeman": {
 		"name":        "Axeman",
 		"description": "Bronze age melee unit",
-		"cost":        10,
+		"storeCost":        10,
 		"requires":	   ["bronze_working"],
-		"upkeep": 		{"food": 1, "copper": 1},
+		"resourceCost": 	{},
 		"atk":			5,
 		"hp":			25,
 		"def":          1,
@@ -62,9 +70,9 @@ const UNITS: Dictionary = {
 	"spearman": {
 		"name":        "Spearman",
 		"description": "Bronze age melee unit. +%d atk vs cav units" % SPEARMAN_CAV_ATK_BONUS,
-		"cost":        10,
+		"storeCost":        10,
 		"requires":	   ["bronze_working"],
-		"upkeep": 		{"food": 1, "copper": 1},
+		"resourceCost": 	{},
 		"atk":			3,
 		"hp":			30,
 		"def":          1,
@@ -79,9 +87,9 @@ const UNITS: Dictionary = {
 	"swordsman": {
 		"name":        "Swordsman",
 		"description": "Iron age melee unit",
-		"cost":        5,
+		"storeCost":        5,
 		"requires":	   ["iron_working"],
-		"upkeep": 		{"food": 1, "iron": 1},
+		"resourceCost": 	{},
 		"atk":			7,
 		"hp":			50,
 		"def":          1,
@@ -95,9 +103,9 @@ const UNITS: Dictionary = {
 	"pikeman": {
 		"name":        "Pikeman",
 		"description": "Medieval melee unit. +%d atk vs cav units",
-		"cost":        5,
+		"storeCost":        5,
 		"requires":	   ["engineering"],
-		"upkeep": 		{"food": 1, "iron": 1},
+		"resourceCost": 	{},
 		"atk":			6,
 		"hp":			40,
 		"def":          1,
@@ -111,11 +119,12 @@ const UNITS: Dictionary = {
 	},
 	"bowman": {
 		"name":        "Bowman",
-		"description": "Ancient ranged unit",
-		"cost":        6,
+		"description": "Ancient ranged unit. +%d atk per adjacent Bowman" % BOWMAN_MASSED_ATK_BONUS,
+		"neighborBonus":	{"bowman": {"atk": BOWMAN_MASSED_ATK_BONUS}},
+		"storeCost":        6,
 		"requires":	   ["archery"],
 		"icon":    	 	Vector2i(5, 0),
-		"upkeep": 		{"food": 1},
+		"resourceCost": 	{},
 		"atk":			3,
 		"hp":			12,
 		"def":          0,
@@ -132,10 +141,10 @@ const UNITS: Dictionary = {
 	"crossbowman": {
 		"name":        "Crossbowman",
 		"description": "Medieval ranged unit",
-		"cost":        7,
+		"storeCost":        7,
 		"requires":	   ["engineering"],
 		"icon":    	 	Vector2i(5, 0),
-		"upkeep": 		{"food": 1, "iron": 1},
+		"resourceCost": 	{},
 		"atk":			7,
 		"hp":			20,
 		"def":          0,
@@ -151,11 +160,12 @@ const UNITS: Dictionary = {
 	},
 	"chariot": {
 		"name":        "Chariot",
-		"description": "Ancient cavalry unit",
-		"cost":        10,
+		"description": "Ancient cavalry unit. +%d atk vs fleeing units" % CHARIOT_FLEEING_ATK_BONUS,
+		"fleeingAtkBonus":	CHARIOT_FLEEING_ATK_BONUS,
+		"storeCost":        10,
 		"requires":	   ["herding"],
 		"icon":    	 	Vector2i(10, 0),
-		"upkeep": 		{"food": 1, "horse": 1},
+		"resourceCost": 	{},
 		"atk":			4,
 		"hp":			30,
 		"def":          1,
@@ -169,10 +179,10 @@ const UNITS: Dictionary = {
 	"horseman": {
 		"name":        "Horseman",
 		"description": "Cavalry unit",
-		"cost":        15,
+		"storeCost":        15,
 		"requires":	   ["saddle"],
 		"icon":    	 	Vector2i(10, 0),
-		"upkeep": 		{"food": 1, "horse": 1},
+		"resourceCost": 	{},
 		"atk":			6,
 		"hp":			50,
 		"def":          2,
@@ -186,10 +196,10 @@ const UNITS: Dictionary = {
 	"knight": {
 		"name":        "Knight",
 		"description": "Medieval cavalry unit",
-		"cost":        5,
+		"storeCost":        5,
 		"icon":    	 	Vector2i(10, 0),
 		"requires":	   ["feudalism"],
-		"upkeep": 		{"food": 1, "iron": 1, "horse": 1},
+		"resourceCost": 	{},
 		"atk":			12,
 		"hp":			100,
 		"def":          4,
@@ -203,10 +213,10 @@ const UNITS: Dictionary = {
 	"ballista": {
 		"name":        "Ballista",
 		"description": "Fires piercing projectile",
-		"cost":        7,
+		"storeCost":        7,
 		"requires":	   ["machinery"],
 		"icon":    	 	Vector2i(5, 0),
-		"upkeep": 		{"copper": 2},
+		"resourceCost": 	{},
 		"atk":			8,
 		"hp":			5,
 		"def":          0,
@@ -225,10 +235,10 @@ const UNITS: Dictionary = {
 	"cannon": {
 		"name":        "Cannon",
 		"description": "Stronger than ballista",
-		"cost":        7,
+		"storeCost":        7,
 		"requires":	   ["ballistics"],
 		"icon":    	 	Vector2i(5, 0),
-		"upkeep": 		{"iron": 2},
+		"resourceCost": 	{},
 		"atk":			8,
 		"hp":			10,
 		"def":          0,
@@ -245,10 +255,10 @@ const UNITS: Dictionary = {
 	"artillery": {
 		"name":        "Artillery",
 		"description": "Stronger than cannon",
-		"cost":        7,
+		"storeCost":        7,
 		"requires":	   ["assembly_line"],
 		"icon":    	 	Vector2i(5, 0),
-		"upkeep": 		{"steel": 2},
+		"resourceCost": 	{},
 		"atk":			8,
 		"hp":			10,
 		"def":          0,
@@ -265,10 +275,10 @@ const UNITS: Dictionary = {
 	"musketman": {
 		"name":        "Musketman",
 		"description": "Early gunpowder unit",
-		"cost":        7,
+		"storeCost":        7,
 		"requires":	   ["chemistry"],
 		"icon":    	 	Vector2i(5, 0),
-		"upkeep": 		{"food": 1},
+		"resourceCost": 	{},
 		"atk":			12,
 		"hp":			20,
 		"def":          1,
@@ -285,10 +295,10 @@ const UNITS: Dictionary = {
 	"rifleman": {
 		"name":        "Rifleman",
 		"description": "Intermediate gunpowder unit",
-		"cost":        7,
+		"storeCost":        7,
 		"requires":	   ["rifling"],
 		"icon":    	 	Vector2i(5, 0),
-		"upkeep": 		{"food": 1},
+		"resourceCost": 	{},
 		"atk":			2,
 		"hp":			10,
 		"def":          0,
@@ -305,10 +315,10 @@ const UNITS: Dictionary = {
 	"tank": {
 		"name":        "Tank",
 		"description": "Modern gunpowder unit",
-		"cost":        7,
+		"storeCost":        7,
 		"requires":	   ["combustion"],
 		"icon":    	 	Vector2i(5, 0),
-		"upkeep": 		{"steel": 1, "oil": 2},
+		"resourceCost": 	{},
 		"atk":			2,
 		"hp":			10,
 		"def":          0,
@@ -328,9 +338,9 @@ const BUILDINGS: Dictionary = {
 	"farm": {
 		"name":        	"Farm",
 		"description": 	"Produces Food. Must be built next to Water",
-		"cost":        	12,
+		"storeCost":        	12,
 		"placement":		"water",  # must stand on this kind of cell (see Grid.can_build)
-		"upkeep": 		{},
+		"resourceCost": 	{},
 		"yield": 			{"food": 2},
 		"yieldPerWorker":	{"food": 2},
 		"sprite": 			"assets/buildings/farm4.png",
@@ -340,8 +350,9 @@ const BUILDINGS: Dictionary = {
 	"granary": {
 		"name":        	"Granary",
 		"description": 	"Surrounding Farms +%d Yield (no stacking)" % GRANARY_YIELD_BONUS,
-		"cost":        	18,
+		"storeCost":        	18,
 		"requires":	   	["pottery"],
+		"resourceCost": 	{},
 		"adjacentBonus":	{"targets": ["farm"], "amount": GRANARY_YIELD_BONUS},
 		"sprite": 			"assets/buildings/granary2.png",
 		"spriteFPS": 		"4",
@@ -350,9 +361,9 @@ const BUILDINGS: Dictionary = {
 	"library": {
 		"name":        	"Library",
 		"description": 	"Produces Science",
-		"cost":        	24,
+		"storeCost":        	24,
 		"requires":	   ["writing"],
-		"upkeep": 		{},
+		"resourceCost": 	{},
 		"yield": 			{"science": 5},
 		"yieldPerWorker":	{"science": 3},
 		"sprite": 			"assets/buildings/library2.png",
@@ -362,21 +373,33 @@ const BUILDINGS: Dictionary = {
 	"university": {
 		"name":        	"University",
 		"description": 	"Produces Science",
-		"cost":        	48,
+		"storeCost":        	48,
 		"requires":	   ["paper"],
-		"upkeep": 		{},
+		"resourceCost": 	{},
 		"yield": 			{"science": 10},
 		"yieldPerWorker":	{"science": 5},
 		"sprite": 			"assets/buildings/university.png",
 		"spriteFPS": 		"4",
 		"spriteRes": 		"64,64"
 	},
+	"lumber_camp": {
+		"name":        	"Lumber Camp",
+		"description": 	"Produces Lumber. Must be built on a Forest",
+		"storeCost":        	12,
+		"placement":		"forest",  # on a forest cell, its tree kept (see Grid.can_build)
+		"resourceCost": 	{},
+		"yield": 			{"lumber": 1},
+		"yieldPerWorker":	{"lumber": 1},
+		"sprite": 			"assets/buildings/lumber_camp_front.png",
+		"spriteFPS": 		"4",
+		"spriteRes": 		"64,64"
+	},
 	"pasture": {
 		"name":        	"Pasture",
-		"description": 	"Produces Horses. Consumes Food",
-		"cost":        	12,
+		"description": 	"Produces Horses",
+		"storeCost":        	12,
 		"requires":	   	["herding"],
-		"upkeep": 		{"food": 1},
+		"resourceCost": 	{},
 		"icon":    	 	Vector2i(10, 3),
 		"yield": 			{"horse": 1},
 		"yieldPerWorker":	{"horse": 1},
@@ -387,7 +410,8 @@ const BUILDINGS: Dictionary = {
 	"market": {
 		"name":        	"Market",
 		"description": 	"Resources sell for +%d Gold" % MARKET_SELL_BONUS,
-		"cost":        	24,
+		"storeCost":        	24,
+		"resourceCost": 	{},
 		"requires":	   	["currency"],
 		"sellBonus":		MARKET_SELL_BONUS,  # gold added to every resource's sell value
 		"sprite": 			"assets/buildings/market.png",
@@ -396,10 +420,10 @@ const BUILDINGS: Dictionary = {
 	},
 	"copper_mine": {
 		"name":        	"Copper Mine",
-		"description": 	"Produces Copper. Consumes Food",
-		"cost":        	15,
+		"description": 	"Produces Copper",
+		"storeCost":        	15,
 		"requires":	   	["bronze_working"],
-		"upkeep": 		{"food": 1},
+		"resourceCost": 	{},
 		"terrainBonus":		{"hill": HILL_MINE_YIELD_BONUS},  # see GameState.TERRAIN_NAMES
 		"icon":    	 	Vector2i(10, 3),
 		"yield": 			{"copper": 1},
@@ -410,10 +434,10 @@ const BUILDINGS: Dictionary = {
 	},
 	"iron_mine": {
 		"name":        	"Iron Mine",
-		"description": 	"Produces Iron. Consumes Food",
-		"cost":        	15,
+		"description": 	"Produces Iron",
+		"storeCost":        	15,
 		"requires":	   	["iron_working"],
-		"upkeep": 		{"food": 1},
+		"resourceCost": 	{},
 		"terrainBonus":		{"hill": HILL_MINE_YIELD_BONUS},  # see GameState.TERRAIN_NAMES
 		"icon":    	 	Vector2i(10, 3),
 		"yield": 			{"iron": 1},
@@ -424,10 +448,10 @@ const BUILDINGS: Dictionary = {
 	},
 	"coal_mine": {
 		"name":        	"Coal Mine",
-		"description": 	"Produces Coal. Consumes Food",
-		"cost":        	15,
+		"description": 	"Produces Coal",
+		"storeCost":        	15,
 		"requires":	   	["chemistry"],
-		"upkeep": 		{"food": 1},
+		"resourceCost": 	{},
 		"terrainBonus":		{"hill": HILL_MINE_YIELD_BONUS},  # see GameState.TERRAIN_NAMES
 		"icon":    	 	Vector2i(10, 3),
 		"yield": 			{"coal": 1},
@@ -439,7 +463,8 @@ const BUILDINGS: Dictionary = {
 	"temple": {
 		"name":        	"Temple",
 		"description": 	"+%d free Refresh per turn" % TEMPLE_FREE_REFRESHES,
-		"cost":        	20,
+		"storeCost":        	20,
+		"resourceCost": 	{},
 		"requires":	   	["priesthood"],
 		"freeRefreshes":	TEMPLE_FREE_REFRESHES,  # free shop refreshes per turn
 		"sprite": 			"assets/buildings/temple.png",
@@ -449,10 +474,10 @@ const BUILDINGS: Dictionary = {
 	"blacksmith": {
 		"name":        	"Blacksmith",
 		"description": 	"Melee, Cav units +%d atk" % BLACKSMITH_ATK_BONUS,
-		"cost":        	20,
+		"storeCost":        	20,
 		"requires":	   	["iron_working"],
 		"unitBonus":		{"types": ["melee", "cavalry"], "atk": BLACKSMITH_ATK_BONUS},
-		"upkeep": 		{"iron": 3},
+		"resourceCost": 	{},
 		"sprite": 			"assets/buildings/blacksmith.png",
 		"spriteFPS": 		"4",
 		"spriteRes": 		"64,64"
@@ -460,10 +485,10 @@ const BUILDINGS: Dictionary = {
 	"fletcher": {
 		"name":        	"Fletcher",
 		"description": 	"Ranged units +%d atk" % FLETCHER_ATK_BONUS,
-		"cost":        	20,
+		"storeCost":        	20,
 		"requires":	   	["engineering"],
 		"unitBonus":		{"types": ["ranged"], "atk": FLETCHER_ATK_BONUS},
-		"upkeep": 		{"iron": 3},
+		"resourceCost": 	{},
 		"sprite": 			"assets/buildings/fletcher.png",
 		"spriteFPS": 		"4",
 		"spriteRes": 		"64,64"
@@ -471,10 +496,10 @@ const BUILDINGS: Dictionary = {
 	"armorer": {
 		"name":        	"Armorer",
 		"description": 	"Melee, Cav units +%d def" % ARMORER_DEF_BONUS,
-		"cost":        	10,
+		"storeCost":        	10,
 		"requires":	   	["feudalism"],
 		"unitBonus":		{"types": ["melee", "cavalry"], "def": ARMORER_DEF_BONUS},
-		"upkeep": 		{"iron": 2},
+		"resourceCost": 	{},
 		"sprite": 			"assets/buildings/armorer.png",
 		"spriteFPS": 		"4",
 		"spriteRes": 		"64,64"
@@ -482,10 +507,10 @@ const BUILDINGS: Dictionary = {
 	"crane": {
 		"name":        	"Treadwheel Crane",
 		"description": 	"Surrounding Mines +%d Yield (no stacking)" % CRANE_YIELD_BONUS,
-		"cost":        	15,
+		"storeCost":        	15,
 		"requires":	   	["engineering"],
 		"adjacentBonus":	{"targets": ["copper_mine", "iron_mine", "coal_mine"], "amount": CRANE_YIELD_BONUS},
-		"upkeep": 		{},
+		"resourceCost": 	{},
 		"icon":    	 	Vector2i(10, 3),
 		"sprite": 			"assets/buildings/crane.png",
 		"spriteFPS": 		"4",
@@ -494,9 +519,9 @@ const BUILDINGS: Dictionary = {
 	"bank": {
 		"name":        	"Bank",
 		"description": 	"Produces Gold",
-		"cost":        	40,
+		"storeCost":        	40,
 		"requires":	   ["banking"],
-		"upkeep": 		{},
+		"resourceCost": 	{},
 		"yield": 			{"coin": 20},
 		"yieldPerWorker":	{"coin": 10},
 		"sprite": 			"assets/buildings/bank.png",
@@ -506,9 +531,9 @@ const BUILDINGS: Dictionary = {
 	"foundry": {
 		"name":        	"Steel Foundry",
 		"description": 	"Produces Steel",
-		"cost":        	15,
+		"storeCost":        	15,
 		"requires":	   	["steel_working"],
-		"upkeep": 		{"iron": 2, "coal": 1},
+		"resourceCost": 	{},
 		"icon":    	 	Vector2i(10, 3),
 		"yield": 			{"steel": 3},
 		"yieldPerWorker":	{"steel": 1},
@@ -519,10 +544,10 @@ const BUILDINGS: Dictionary = {
 	"factory": {
 		"name":        	"Factory",
 		"description": 	"Gunpowder units +%d atk, +%d def" % [FACTORY_ATK_BONUS, FACTORY_DEF_BONUS],
-		"cost":        	15,
+		"storeCost":        	15,
 		"requires":	   	["assembly_line"],
 		"unitBonus":		{"types": ["gunpowder"], "atk": FACTORY_ATK_BONUS, "def": FACTORY_DEF_BONUS},
-		"upkeep": 		{"steel": 2},
+		"resourceCost": 	{},
 		"icon":    	 	Vector2i(10, 3),
 		"sprite": 			"assets/buildings/factory.png",
 		"spriteFPS": 		"4",
@@ -531,7 +556,8 @@ const BUILDINGS: Dictionary = {
 	"pumpjack": {
 		"name":        	"Pumpjack",
 		"description": 	"Produces Oil",
-		"cost":        	15,
+		"storeCost":        	15,
+		"resourceCost": 	{},
 		"requires":	   	["combustion"],
 		"icon":    	 	Vector2i(10, 3),
 		"yield": 			{"oil": 1},
@@ -543,10 +569,10 @@ const BUILDINGS: Dictionary = {
 	"train": {
 		"name":        	"Train Station",
 		"description": 	"Surrounding Farms, Mines +%d Yield (no stacking)" % TRAIN_YIELD_BONUS,
-		"cost":        	15,
+		"storeCost":        	15,
 		"requires":	   	["steel_working"],
 		"adjacentBonus":	{"targets": ["farm", "copper_mine", "iron_mine", "coal_mine"], "amount": TRAIN_YIELD_BONUS},
-		"upkeep": 		{"steel": 1, "coal": 1},
+		"resourceCost": 	{},
 		"icon":    	 	Vector2i(10, 3),
 		"sprite": 			"assets/buildings/train.png",
 		"spriteFPS": 		"4",
@@ -555,9 +581,9 @@ const BUILDINGS: Dictionary = {
 	"monastery": {
 		"name":        	"Monastery",
 		"description": 	"Remove 1 non-tech card from Shop",
-		"cost":        	15,
+		"storeCost":        	15,
 		"requires":	   	["theology"],
-		"upkeep": 		{},
+		"resourceCost": 	{},
 		"icon":    	 	Vector2i(10, 3),
 		"sprite": 			"assets/buildings/monastery.png",
 		"spriteFPS": 		"4",
@@ -565,11 +591,11 @@ const BUILDINGS: Dictionary = {
 	},
 	"scout_camp": {
 		"name":        	"Scout Camp",
-		"description": 	"Exploring costs -%d Gold" % SCOUT_CAMP_EXPLORE_DISCOUNT,
-		"cost":        	15,
+		"description": 	"Exploring costs -%d Food" % SCOUT_CAMP_EXPLORE_DISCOUNT,
+		"storeCost":        	15,
 		"requires":	   	["saddle"],
-		"exploreDiscount":	SCOUT_CAMP_EXPLORE_DISCOUNT,  # gold off each explore
-		"upkeep": 		{"horse": 1},
+		"exploreDiscount":	SCOUT_CAMP_EXPLORE_DISCOUNT,  # food off each explore
+		"resourceCost": 	{},
 		"icon":    	 	Vector2i(10, 3),
 		"sprite": 			"assets/buildings/scout_camp.png",
 		"spriteFPS": 		"4",
@@ -579,9 +605,9 @@ const BUILDINGS: Dictionary = {
 		"name":        	"Launch Site",
 		"description": 	"+%d Launch Progress / turn" % LAUNCH_SITE_PROGRESS,
 		"launchProgress": LAUNCH_SITE_PROGRESS,
-		"cost":        	1,
+		"storeCost":        	1,
 		"requires":	   	["rocketry"],
-		# "upkeep": 		{"copper": 1, "steel": 1, "oil": 1},
+		# "resourceCost": 	{},
 		"icon":    	 	Vector2i(10, 3),
 		"sprite": 			"assets/buildings/launch_site.png",
 		"spriteFPS": 		"4",
@@ -592,128 +618,128 @@ const BUILDINGS: Dictionary = {
 const TECHS: Dictionary = {
 	"archery": {
 		"name":        "Archery",
-		"cost":        7,
+		"storeCost":        7,
 	},
 	"pottery": {
 		"name":        "Pottery",
-		"cost":        10,
+		"storeCost":        10,
 	},
 	"herding": {
 		"name":        "Herding",
-		"cost":        10,
+		"storeCost":        10,
 	},
 	"writing": {
 		"name":        "Writing",
-		"cost":        20,
+		"storeCost":        20,
 		"requires":	   ["pottery"],
 		"additionalCards": 1
 	},
 	"currency": {
 		"name":        "Currency",
-		"cost":        40,
+		"storeCost":        40,
 		"requires":	   ["writing"],
 		"additionalCards": 1
 	},
 	"priesthood": {
 		"name":        "Priesthood",
-		"cost":        40,
+		"storeCost":        40,
 		"requires":	   ["writing"]
 	},
 	"paper": {
 		"name":        "Paper",
-		"cost":        60,
+		"storeCost":        60,
 		"requires":	   ["currency"],
 		"additionalCards": 1
 	},
 	"chemistry": {
 		"name":        "Chemistry",
-		"cost":        80,
+		"storeCost":        80,
 		"requires":	   ["paper"]
 	},
 	"steel_working": {
 		"name":        "Steel Working",
-		"cost":        120,
+		"storeCost":        120,
 		"requires":	   ["chemistry","engineering"]
 	},
 	"combustion": {
 		"name":        "Combustion",
-		"cost":        200,
+		"storeCost":        200,
 		"requires":	   ["steel_working","rifling"]
 	},
 	"rocketry": {
 		"name":        "Rocketry",
-		"cost":        500,
+		"storeCost":        500,
 		"requires":	   ["combustion","assembly_line"]
 	},
 	"bronze_working": {
 		"name":        "Bronze Working",
-		"cost":        20,
+		"storeCost":        20,
 		"requires":	   ["pottery"]
 	},
 	"iron_working": {
 		"name":        "Iron Working",
-		"cost":        40,
+		"storeCost":        40,
 		"requires":	   ["bronze_working"]
 	},
 	"machinery": {
 		"name":        "Machinery",
-		"cost":        40,
+		"storeCost":        40,
 		"requires":	   ["bronze_working","archery"]
 	},
 	"engineering": {
 		"name":        "Engineering",
-		"cost":        80,
+		"storeCost":        80,
 		"requires":	   ["machinery","iron_working"]
 	},
 	"ballistics": {
 		"name":        "Ballistics",
-		"cost":        120,
+		"storeCost":        120,
 		"requires":	   ["engineering"]
 	},
 	"rifling": {
 		"name":        "Rifling",
-		"cost":        180,
+		"storeCost":        180,
 		"requires":	   ["ballistics","chemistry"],
 	},
 	"assembly_line": {
 		"name":        "Assembly Line",
-		"cost":        200,
+		"storeCost":        200,
 		"requires":	   ["rifling","steel_working"],
 	},
 	"saddle": {
 		"name":        "Saddle",
-		"cost":        20,
+		"storeCost":        20,
 		"requires":	   ["herding"]
 	},
 	"feudalism": {
 		"name":        "Feudalism",
-		"cost":        80,
+		"storeCost":        80,
 		"requires":	   ["saddle","iron_working"]
 	},
 	"banking": {
 		"name":        "Banking",
-		"cost":        120,
+		"storeCost":        120,
 		"requires":	   ["feudalism","paper"],
 		"additionalCards": 1
 	},
 	"economics": {
 		"name":        "Economics",
-		"cost":        200,
+		"storeCost":        200,
 		"requires":	   ["banking"],
 		"additionalCards": 1
 	},
 	"theology": {
 		"name":        "Theology",
-		"cost":        100,
+		"storeCost":        100,
 		"requires":	   ["feudalism","priesthood"]
 	}
 }
 const WORKERS: Dictionary = {
 	"worker": {
 		"name":        "Worker",
-		"description": "Increases Yield. Consumes Food",
-		"cost":        8,
-		"upkeep": 		{"food": 1},
+		"description": "Increases Yield",
+		"storeCost":        8,
+		"resourceCost": 	{},
 		"sprite": 		"assets/units/worker_template.png",
 		"spriteRes": 	"64,80",
 		"spriteFPS": 	"4",

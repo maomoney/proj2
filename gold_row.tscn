@@ -1,4 +1,4 @@
-[gd_scene load_steps=14 format=3]
+[gd_scene load_steps=15 format=3]
 
 [ext_resource type="Texture2D" uid="uid://dr1tp4swwkgw5" path="res://assets/icons/coin.png" id="1"]
 [ext_resource type="FontVariation" path="res://assets/game_font.tres" id="2"]
@@ -13,6 +13,7 @@
 [ext_resource type="Script" path="res://gold_row.gd" id="11"]
 [ext_resource type="PackedScene" path="res://menu_overlay.tscn" id="12"]
 [ext_resource type="Texture2D" path="res://assets/icons/hp16.png" id="13"]
+[ext_resource type="Texture2D" path="res://assets/icons/log-icon.png" id="14"]
 
 [sub_resource type="LabelSettings" id="LabelSettings_gold"]
 font = ExtResource("2")
@@ -101,6 +102,26 @@ custom_minimum_size = Vector2(3, 0)
 layout_mode = 2
 
 [node name="FoodLabel" type="Label" parent="."]
+layout_mode = 2
+theme_override_colors/font_outline_color = Color(0, 0, 0, 1)
+theme_override_constants/outline_size = 8
+theme_override_fonts/font = ExtResource("2")
+text = "0/0"
+
+[node name="SpacerLumber" type="Control" parent="."]
+layout_mode = 2
+
+[node name="LumberIcon" type="TextureRect" parent="."]
+layout_mode = 2
+texture = ExtResource("14")
+expand_mode = 1
+stretch_mode = 4
+
+[node name="LumberGap" type="Control" parent="."]
+custom_minimum_size = Vector2(3, 0)
+layout_mode = 2
+
+[node name="LumberLabel" type="Label" parent="."]
 layout_mode = 2
 theme_override_colors/font_outline_color = Color(0, 0, 0, 1)
 theme_override_constants/outline_size = 8

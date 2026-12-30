@@ -28,8 +28,9 @@ static func make_grid(parent: Node) -> BattleGrid:
 	grid.set_map(GameState.town_elevation, GameState.town_water, GameState.town_trees,
 			GameState.tiles, GameState.explored)
 	if GameState.battle_enemies.is_empty():
-		var rng := GameState.roll_rng(["enemies", GameState.turn])
-		grid.spawn_enemies(ENEMIES.get_enemies(GameState.turn, rng), rng)
+		var t := GameState.next_combat_turn()  # the next battle's, on the turns between too
+		var rng := GameState.roll_rng(["enemies", t])
+		grid.spawn_enemies(ENEMIES.get_enemies(t, rng), rng)
 	else:
 		grid.load_units(GameState.battle_enemies, true)
 	return grid
@@ -70,11 +71,17 @@ static func cost(result: Dictionary) -> float:
 	return float(result["loot"]) + HP_GOLD * int(result["hp_lost"]) \
 		+ (0.0 if result["victory"] else NOT_WON_GOLD)
 
-# Gold worth of loot amounts: gold and science 1 each, a resource its sell value.
+# The bot's gold worth of one unit of each resource (resources can't be sold: this only ranks
+# loot kept and yields against gold).
+const RESOURCE_WORTH := {
+	"food": 2, "lumber": 3, "horse": 5, "copper": 5, "iron": 7, "coal": 10, "steel": 30, "oil": 20,
+}
+
+# Gold worth of loot amounts: gold and science 1 each, a resource its RESOURCE_WORTH.
 static func loot_worth(amounts: Dictionary) -> float:
 	var worth := 0.0
 	for k: String in amounts:
-		var each := float(GameState.sell_value(k)) if GameState.RESOURCES.has(k) else 1.0
+		var each := float(RESOURCE_WORTH.get(k, 0)) if GameState.RESOURCES.has(k) else 1.0
 		worth += each * int(amounts[k])
 	return worth
 

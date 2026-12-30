@@ -110,7 +110,7 @@ func _ready() -> void:
 					var data: Dictionary = CardData.get_all().get(cards[i].card_id, {})
 					var saved_is_tech := CardData.get_type(cards[i].card_id) == "Tech"
 					var lbl := cards[i].get_meta("cost_label") as Label
-					lbl.text = "%d" % int(data.get("cost", 0))
+					lbl.text = "%d" % int(data.get("storeCost", 0))
 					lbl.add_theme_color_override("font_color", SCIENCE_LABEL_COLOR if saved_is_tech else COST_LABEL_COLOR)
 					if cards[i].has_meta("cost_label_icon"):
 						(cards[i].get_meta("cost_label_icon") as TextureRect).texture = BEAKER_TEXTURE if saved_is_tech else COIN_TEXTURE
@@ -238,7 +238,7 @@ func _add_cost_label(card: Node2D) -> void:
 	hbox.add_child(icon_rect)
 
 	var label := Label.new()
-	label.text = "%d" % int(data.get("cost", 0))
+	label.text = "%d" % int(data.get("storeCost", 0))
 	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	label.add_theme_color_override("font_color", SCIENCE_LABEL_COLOR if is_tech else COST_LABEL_COLOR)
@@ -327,7 +327,7 @@ func _reindex_shop_cards() -> void:
 
 func _sell_hand_card(card: Node2D) -> void:
 	var data: Dictionary = CardData.get_all().get(card.card_id, {})
-	var refund: int = int(int(data.get("cost", 0)) / 2.0)
+	var refund: int = int(int(data.get("storeCost", 0)) / 2.0)
 	var is_tech := CardData.get_type(card.card_id) == "Tech"
 	if is_tech:
 		_change_science(refund)
@@ -393,7 +393,7 @@ func _update_cost_label_colors() -> void:
 	for card in cards:
 		if not card.has_meta("cost_label"):
 			continue
-		var cost := int(CardData.get_all().get(card.card_id, {}).get("cost", 0))
+		var cost := int(CardData.get_all().get(card.card_id, {}).get("storeCost", 0))
 		var is_tech := CardData.get_type(card.card_id) == "Tech"
 		var color := SCIENCE_LABEL_COLOR if is_tech else COST_LABEL_COLOR
 		if (science if is_tech else gold) < cost:
@@ -447,7 +447,7 @@ func _change_science(amount: int) -> void:
 
 func _on_card_purchased(card: Node2D) -> void:
 	var data: Dictionary = CardData.get_all().get(card.card_id, {})
-	var cost: int = data.get("cost", 0)
+	var cost: int = data.get("storeCost", 0)
 	var is_tech := CardData.get_type(card.card_id) == "Tech"
 	var currency := science if is_tech else gold
 	if currency < cost:
@@ -501,8 +501,6 @@ func _on_done_button_pressed() -> void:
 	GameState.gold = gold
 	GameState.science = science
 	GameState.techs_researched.assign(techs_researched)
-	# Slide cards town hides off-screen and close the gaps before switching scenes
-	await _hand.set_filter(HandManager.town_filter).finished
 	GameState.swap_scene("res://town.tscn")
 
 # Screen-space center of a card, accounting for its parent, scale and rotation.

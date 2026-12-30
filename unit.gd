@@ -53,6 +53,7 @@ const LOOT_ICONS := {
 	"gold":    preload("res://assets/icons/coin8.png"),
 	"science": preload("res://assets/icons/flask8.png"),
 	"food":    preload("res://assets/icons/food8.png"),
+	"lumber":  preload("res://assets/icons/log8.png"),
 	"horse":   preload("res://assets/icons/horse8.png"),
 	"copper":  preload("res://assets/icons/copper8.png"),
 	"iron":    preload("res://assets/icons/iron8.png"),
@@ -172,6 +173,13 @@ var fire_rate := 1.0
 # unit deals to units of that type (see atk_against).
 var unit_type := ""
 var atk_bonus := {}
+# Card "fleeingAtkBonus": extra atk this unit deals to fleeing enemies (see Battle._hit).
+var fleeing_atk_bonus := 0
+# Card "neighborBonus" totals from the allies around it, set by Battle when combat starts (see
+# Battle._apply_neighbor_bonuses); 0 outside combat.
+var neighbor_atk := 0
+var neighbor_def := 0
+var neighbor_rows: Array = []  # where they come from (see Battle.neighbor_bonus)
 
 var _tex: Texture2D = null
 var _frame_size := CardData.DEFAULT_SPRITE_RES
@@ -352,10 +360,10 @@ func _load_data() -> void:
 	hp    = float(data.get("hp", 0))
 	max_hp = hp
 	def   = int(data.get("def", 0))
-	if not enemy:  # town buildings (Blacksmith, ...) boost only the player's units
-		var bonus := GameState.unit_bonus(card_id)
-		atk += bonus["atk"]
-		def += bonus["def"]
+	# Town buildings (Blacksmith, ...) boost both sides' units alike.
+	var bonus := GameState.unit_bonus(card_id)
+	atk += bonus["atk"]
+	def += bonus["def"]
 	speed = float(data.get("speed", 0.0))
 	attack_range = int(data.get("range", MELEE_RANGE))
 	projectile_tex = _load_tex(data.get("projectile", ""))
@@ -364,6 +372,7 @@ func _load_data() -> void:
 	fire_rate = maxf(0.01, float(data.get("fireRate", 1.0)))
 	unit_type = str(data.get("type", ""))
 	atk_bonus = data.get("atkBonus", {})
+	fleeing_atk_bonus = int(data.get("fleeingAtkBonus", 0))
 	var tex := _load_tex(data.get("sprite", ""))
 	if tex == null:
 		return
@@ -434,9 +443,14 @@ func strike_time_left() -> float:
 func cycle_time_left() -> float:
 	return maxf(0.0, float(_cycle_len() - _frame) / _anim_fps() - _accum)
 
-# Attack against other: atk plus any bonus against other's type (e.g. a Spearman vs cavalry).
+# Attack against other: atk plus the neighbor bonus and any bonus against other's type (e.g. a
+# Spearman vs cavalry).
 func atk_against(other: Unit) -> int:
-	return atk + int(atk_bonus.get(other.unit_type, 0))
+	return atk + neighbor_atk + int(atk_bonus.get(other.unit_type, 0))
+
+# Defense in combat: def plus the neighbor bonus.
+func combat_def() -> int:
+	return def + neighbor_def
 
 # Frames per second the current animation plays at: walking scaled by move_anim_scale,
 # attacking by fire_rate.

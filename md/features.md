@@ -89,7 +89,7 @@ feature:
 - implement building yields
 - gold_row displays $available/$total_yield for each resource
 - total_yield = total yields of all buildings currently in town
-- available = total yield - upkeep of all buildings in town + upkeep of all units in battlefield
+- resources are a stockpile: each turn's yield is added to it after combat, and placing a unit, building or worker spends its resource cost (units returned to hand, workers taken out refund it)
 - cannot place units or buildings if resources not available - flash red + return to hand
 
 feature:

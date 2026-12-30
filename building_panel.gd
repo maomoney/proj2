@@ -3,7 +3,7 @@ class_name BuildingPanel
 
 # The selected town building's stats panel (see StatsPanel; an empty cell gets a CellPanel):
 # its name, animated sprite on its cell's terrain, its yield with each bonus it gets (from
-# neighbors and terrain), the bonuses it gives its neighbors, its upkeep, and its description.
+# neighbors and terrain), the bonuses it gives its neighbors, and its description.
 # Hidden while nothing is shown. A building that takes workers shows its worker slots on its
 # sprite (as the map does), and under it a "Workers: 2/3" heading with - and + buttons, over
 # what one more worker would yield.
@@ -22,7 +22,7 @@ const SECTION_GAP := 4.0
 const ICON_SIZE := Vector2(16, 16)
 const ICON_X := 10.0
 const VALUE_X := 30.0
-const RESOURCE_ICONS: Dictionary = preload("res://card.gd").UPKEEP_ICONS  # by card data key
+const RESOURCE_ICONS: Dictionary = preload("res://card.gd").RESOURCE_ICONS  # by card data key
 # The workers section: "Workers: 2/3" with - and + buttons after it, then what one more worker
 # would yield as its line.
 const BUTTON_SIZE := Vector2(11, 11)  # odd, so the sign has a center pixel
@@ -58,11 +58,9 @@ func clear() -> void:
 	card_id = ""
 	visible = false
 
-# Whether the - button is shown usable: a worker to take out, and the town's resources would
-# still cover every upkeep without it. (Clicking it while they wouldn't still asks, so the town
-# can flash the resources that would run short.)
+# Whether the - button is shown usable: a worker to take out (its resource cost is refunded).
 func _can_remove_worker() -> bool:
-	return GameState.workers_at(cell) > 0 and GameState.workers_lacking({cell: -1}).is_empty()
+	return GameState.workers_at(cell) > 0
 
 func _can_add_worker() -> bool:
 	return can_add_worker and GameState.workers_at(cell) < CardData.worker_slots(card_id)
@@ -96,7 +94,9 @@ func _draw() -> void:
 	_draw_title(str(data.get("name", card_id)))
 	# The cell's terrain as the map draws it (see Grid.draw_cell_alone), the sprite over it.
 	var tile := tile_rect(size)
-	var below := grid.draw_cell_alone(self, cell, tile) if grid != null else 0.0
+	# A Lumber Camp's forest shows under it.
+	var tree: Texture2D = Grid.TREE_TEX if grid != null and grid.has_tree(cell) else null
+	var below := grid.draw_cell_alone(self, cell, tile, tree) if grid != null else 0.0
 	_draw_sprite(self, SPRITE_TOP)
 	var workers := GameState.workers_at(cell)
 	var slots := CardData.worker_slots(card_id)
@@ -145,12 +145,6 @@ func _draw() -> void:
 		for k: String in given:
 			lines.append([k, "+%d" % given[k]])
 		y = _draw_section("Adjacent bonus", lines, y)
-	var upkeep: Dictionary = data.get("upkeep", {})
-	if not upkeep.is_empty():
-		var lines := []
-		for k: String in upkeep:
-			lines.append([k, "-%d" % int(upkeep[k])])
-		y = _draw_section("Upkeep", lines, y)
 	var desc := str(data.get("description", ""))
 	if not desc.is_empty():
 		draw_multiline_string(FONT, Vector2(TEXT_X, y), desc, HORIZONTAL_ALIGNMENT_LEFT,

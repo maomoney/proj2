@@ -25,7 +25,7 @@ class_name Battle
 # a building not yet looted this battle, and not guarded (a player unit on it or on a cell next
 # to it, diagonals included), takes its loot (see _building_loot) and carries it (Unit.loot)
 # until it's killed, which gives it back (loot_returned). Loot never takes more than the player
-# has: gold, science and resources (this turn's, after upkeep) never go below 0. An enemy with
+# has: gold, science and stockpiled resources never go below 0. An enemy with
 # no player unit within LOOT_THRESHOLD heads for the nearest building it could loot (else it
 # fights). One carrying loot flees at once: it stops fighting and heads for the battlefield's
 # edge (BattleGrid.is_escape_cell), escaping with what it carries. An enemy left standing idle
@@ -68,7 +68,7 @@ const LOOT_THRESHOLD := 2
 # look searches for a route, the battle's costliest step).
 const LOOT_RETRY_DELAY := 0.5
 # Seconds an enemy may stand idle (not walking, attacking or holding position) before it flees.
-const IDLE_FLEE_THRESHOLD := 30.0
+const IDLE_FLEE_THRESHOLD := 5.0
 # A unit killed this close (seconds) to the end of its attack cycle lands that hit before it
 # dies (see _hit). Covers part of a step's head start (a step takes ~0.5 s at speed 1), so
 # even 1v1 fights can end in a draw.
@@ -152,7 +152,44 @@ func start(grid: BattleGrid, players: Array, enemies: Array) -> void:
 		for y in BattleGrid.GRID_ROWS:
 			if grid.is_escape_cell(Vector2i(x, y)):
 				_escape_cells.append(Vector2i(x, y))
+	_apply_neighbor_bonuses()
 	_check_end()
+
+# Each unit's neighbor bonus (see neighbor_bonus), from the allies around it where they stand
+# as combat starts, kept all combat.
+func _apply_neighbor_bonuses() -> void:
+	for f in _fighters:
+		var allies: Array[Unit] = []
+		for d: Vector2i in GameState.NEIGHBOR_DIRS:
+			var o: Fighter = _occupant.get(f.cell + d)
+			if o != null and o.enemy == f.enemy:
+				allies.append(o.unit)
+		var bonus := neighbor_bonus(f.unit, allies)
+		f.unit.neighbor_atk = bonus["atk"]
+		f.unit.neighbor_def = bonus["def"]
+		f.unit.neighbor_rows = bonus["rows"]
+
+# What u's card "neighborBonus" (neighbor card id or unit type -> {"atk"/"def": n}) adds with
+# allies on the 8 cells around it: n per ally of that card or type (both, if it matches both).
+# {"atk", "def", "rows": [label, value] per key matched, e.g. ["Near Bowman x2", "+2 atk"]}.
+static func neighbor_bonus(u: Unit, allies: Array[Unit]) -> Dictionary:
+	var out := {"atk": 0, "def": 0, "rows": []}
+	var bonus: Dictionary = CardData.get_all().get(u.card_id, {}).get("neighborBonus", {})
+	for key: String in bonus:
+		var n := 0
+		for a in allies:
+			if a.card_id == key or a.unit_type == key:
+				n += 1
+		if n == 0:
+			continue
+		var stats: Dictionary = bonus[key]
+		var name: String = CardData.UNITS[key]["name"] if CardData.UNITS.has(key) else key.capitalize()
+		for stat in ["atk", "def"]:
+			var amount := n * int(stats.get(stat, 0))
+			if amount != 0:
+				out[stat] += amount
+				out["rows"].append(["Near %s x%d" % [name, n], "%+d %s" % [amount, stat]])
+	return out
 
 # Loot the enemies took and kept (amounts by key, see `looted`): what escaped with them, plus
 # what the ones still on the field carry (all of it once the battle is over).
@@ -319,7 +356,7 @@ static func _loot_for(m: Vector2i, card_id: String) -> Dictionary:
 		if total[k] > 0:
 			loot[k] = ceili(total[k] * LOOT_FRACTION)
 	if total.values().all(func(v: int) -> bool: return v <= 0):
-		var gold := ceili(int(CardData.get_all().get(card_id, {}).get("cost", 0)) * LOOT_FRACTION)
+		var gold := ceili(int(CardData.get_all().get(card_id, {}).get("storeCost", 0)) * LOOT_FRACTION)
 		if gold > 0:
 			loot["gold"] = gold
 	return loot
@@ -363,9 +400,9 @@ func _loot_take(c: Vector2i) -> Dictionary:
 			take[k] = amount
 	return take
 
-# What the player has to lose, by loot key: gold, science, and each resource's amount available
-# this turn after upkeep (what enemies took off already; see GameState.resources_looted), none
-# below 0. Cached until loot changes hands.
+# What the player has to lose, by loot key: gold, science, and each resource's stockpile (what
+# enemies took off already is gone from it, see Battlefield), none below 0. Cached until loot
+# changes hands.
 func _stocks() -> Dictionary:
 	if _stock_cache.is_empty():
 		_stock_cache = {"gold": maxi(0, GameState.gold), "science": maxi(0, GameState.science)}
@@ -816,11 +853,13 @@ func _shoot_piercing(f: Fighter, t: Fighter) -> void:
 	_projectiles.append(p)
 	_grid.add_effect(p)
 
-# Deals attacker's damage to t (its atk, plus any bonus against t's type, see Unit.atk_against):
-# less t's defense (at least 1), more from higher ground
+# Deals attacker's damage to t (its atk, plus any bonus against t's type, see Unit.atk_against,
+# and its fleeingAtkBonus if t is fleeing): less t's defense in combat (at least 1), more from
+# higher ground
 # (attacker_elev is the attacker's height), less if t is in forest.
 func _hit(attacker: Unit, attacker_elev: int, t: Fighter) -> void:
-	var base := float(maxi(1, attacker.atk_against(t.unit) - t.unit.def))
+	var atk := attacker.atk_against(t.unit) + (attacker.fleeing_atk_bonus if t.fleeing else 0)
+	var base := float(maxi(1, atk - t.unit.combat_def()))
 	var total := base
 	if attacker_elev > _grid.elevation_at(t.cell):
 		total *= HIGH_GROUND_BONUS

@@ -1,7 +1,7 @@
 #!/bin/bash
 # Plays a whole run (see tests/autoplay.gd) and fails if it gets stuck, hits the turn limit, or
 # the engine logs any script error along the way.
-#   tests/autoplay.sh [--headed] [--speed=N] [seed] [max_turns]
+#   tests/autoplay.sh [--headed] [--speed=N] [--start=hunters|herders|builders] [seed] [max_turns]
 # Headless by default (as fast as possible); --headed plays in a window at normal speed, or at
 # --speed=N times that. GODOT overrides the engine binary.
 GODOT="${GODOT:-/Users/bli/Downloads/Godot.app/Contents/MacOS/Godot}"
@@ -12,7 +12,7 @@ POS=()
 for arg in "$@"; do
 	case "$arg" in
 		--headed) MODE=() ;;
-		--speed=*|--verbose) EXTRA+=("$arg") ;;
+		--speed=*|--start=*|--verbose) EXTRA+=("$arg") ;;
 		*) POS+=("$arg") ;;
 	esac
 done

@@ -1,20 +1,34 @@
 extends Node2D
 
 const GRID_SCENE := preload("res://grid.tscn")
-const COIN_TEX := preload("res://assets/icons/coin.png")
 const GAME_FONT := preload("res://assets/game_font.tres")
-const EXPLORE_COST := 5
-const EXPLORE_COST_INC := 5
-# Distance of the nearest explorable ring, just outside the start region.
-const EXPLORE_COST_BASE_DISTANCE := Grid.START_RADIUS + 1
+# Exploring a cell costs this much of EXPLORE_RESOURCE from the stockpile, wherever it is.
+const EXPLORE_RESOURCE := "food"
+const EXPLORE_COST := 1
 const TOOLTIP_OFFSET := Vector2(16, 16)
-const GOLD_COLOR := Color(0.949, 0.761, 0.051, 1)
-const NO_GOLD_COLOR := Color(0.9, 0.25, 0.25, 1)
+const LACK_COLOR := Color(0.9, 0.25, 0.25, 1)
+# Ending a turn without combat (see _end_turn_without_combat): the gold row counts its yields
+# up over PEACE_COUNT_T, their float texts rising from PEACE_TEXT_DROP below the labels, and
+# the next shop opens PEACE_SETTLE_T later.
+const PEACE_COUNT_T := 0.4
+const PEACE_TEXT_DROP := 40.0
+const PEACE_SETTLE_T := 1.0
+# An offer (see _show_next_offer): its cards, OFFER_CARD_SCALE times hand size and OFFER_GAP
+# apart, centered over a dimmed screen under a title ("Choose a unit (10 Food)"), each growing
+# by OFFER_HOVER_GROW under the mouse; Skip under them.
+const OFFER_LAYER := 12  # above the hand (10), below tooltips (15) and the menu (20)
+const OFFER_DIM := Color(0.0, 0.0, 0.0, 0.55)
+const OFFER_TITLE_SIZE := 24
+const OFFER_CARD_SCALE := 1.5
+const OFFER_HOVER_GROW := 1.08
+const OFFER_GAP := 24.0
+const OFFER_TITLE_GAP := 40.0  # px from the title's bottom to the cards' top
+const OFFER_SKIP_GAP := 20.0   # px from the cards' bottom to Skip
 const YIELD_GAIN_COLOR := Color(0.45, 0.9, 0.45, 1)
 const YIELD_LOSS_COLOR := Color(0.95, 0.4, 0.4, 1)
 const YIELD_ICON_SIZE := 16.0
 const YIELD_ENTRY_GAP := 8.0  # px between one resource's "+ (icon) n" and the next
-const RESOURCE_ICONS: Dictionary = preload("res://card.gd").UPKEEP_ICONS  # by card data key
+const RESOURCE_ICONS: Dictionary = preload("res://card.gd").RESOURCE_ICONS  # by card data key
 const CARD_SCRIPT := preload("res://card.gd")
 # Dragging a building with workers this far (screen px) takes one of them out.
 const DRAG_THRESHOLD := 4.0
@@ -42,6 +56,19 @@ var _press_pos := Vector2.ZERO
 # over the map, the whole card over the hand). The building already shows one worker fewer.
 var _worker_from := Grid.NO_CELL
 var _worker_card: Node2D = null
+# A deployed unit: its stats panel (when one is selected), the one pressed but not yet dragged
+# (a click selects it), and the one being dragged to another cell.
+var _unit_panel: UnitPanel
+var _unit_press: Unit = null
+var _dragged_unit: Unit = null
+# The offer while it's open (see _show_next_offer): the resource it's for, its layer, and its
+# cards with where each sits unhovered.
+var _offer_resource := ""
+var _offer: CanvasLayer = null
+var _offer_cards: Array[Node2D] = []
+var _offer_spots: Array[Vector2] = []
+# The turn's start (its offers, see _show_next_offer) is done: the town is ready to play.
+var _turn_started := false
 
 func _ready() -> void:
 	_grid = GRID_SCENE.instantiate()
@@ -53,7 +80,7 @@ func _ready() -> void:
 
 	_hand = HandManager.new()
 	_hand.show_sell_value = false
-	_hand.card_filter = HandManager.town_filter
+	_hand.card_filter = HandManager.show_all
 	_hand.preview_left = true
 	_hand.strip_card_above_hand = true
 	_hand.setup(self, _top_layer)
@@ -77,8 +104,11 @@ func _ready() -> void:
 		_grid.set_elevation(GameState.town_elevation)
 		_grid.load_water(GameState.town_water)
 		_grid.load_trees(GameState.town_trees)
-	_finish_chops()
+	_grid.load_units(GameState.battle_units)  # after the elevation: they stand on raised ground
 	_build_explore_tooltip()
+	$UI/DoneButton.grow_horizontal = Control.GROW_DIRECTION_BEGIN  # at the right edge: grow leftward
+	_update_turn_ui()
+	_start_turn.call_deferred()
 	_build_yield_tooltip()
 	_panel = BuildingPanel.new()
 	_panel.grid = _grid
@@ -91,10 +121,15 @@ func _ready() -> void:
 	_cell_panel.below = $UI/GoldRow
 	_cell_panel.chop_requested.connect(_on_chop_requested)
 	$UI.add_child(_cell_panel)
+	_unit_panel = UnitPanel.new()
+	_unit_panel.allies_fn = _allies_around
+	_unit_panel.below = $UI/GoldRow
+	$UI.add_child(_unit_panel)
 
-# Hand drop handler: a card released over an empty grid cell becomes a tile, if the town's
-# resources cover its upkeep; otherwise it flashes red and returns to the hand. A worker card
-# released over a building with a free worker slot goes in it, on the same terms.
+# Hand drop handler: a card released over an empty grid cell becomes a tile, if the stockpile
+# covers its resource cost (spent); otherwise it flashes red and returns to the hand. A worker
+# card released over a building with a free worker slot goes in it, and a unit card over
+# explored ground is deployed there, on the same terms.
 func _on_card_dropped(card: Node2D) -> bool:
 	_grid.highlight_cell = Grid.NO_CELL
 	var c := _drop_cell(card)
@@ -102,10 +137,12 @@ func _on_card_dropped(card: Node2D) -> bool:
 		return false
 	return place_card(card, c)
 
-# Puts hand card `card` on cell c (one _drop_cell allows): a worker into the building there, a
-# building as a new tile, if the town's resources cover the upkeep; otherwise it flashes red.
+# Puts hand card `card` on cell c (one _drop_cell allows): a unit deployed there, a worker into
+# the building there, a building as a new tile, if the stockpile covers its resource cost (spent); otherwise it flashes red.
 # Returns whether it was placed (the card has left the hand).
 func place_card(card: Node2D, c: Vector2i) -> bool:
+	if CardData.get_type(card.card_id) == "Unit":
+		return _deploy(card, c)
 	if CardData.get_type(card.card_id) == "Worker":
 		if not _change_workers({c: 1}):
 			_hand.flash_reject(card)
@@ -113,37 +150,142 @@ func place_card(card: Node2D, c: Vector2i) -> bool:
 		_hand.remove_card(card)
 		GameState.hand_cards.assign(_hand.hand_cards)
 		return true
-	var lacking := GameState.lacking_resources(card.card_id, c)
+	var lacking := GameState.lacking_resources(card.card_id)
 	if not lacking.is_empty():
 		_hand.flash_reject(card)
 		$UI/GoldRow.flash_resources(lacking)
 		return false
+	GameState.spend_resources(GameState.cost_of(card.card_id))
 	_grid.place_tile(c, card.card_id)
 	_hand.remove_card(card)
 	GameState.tiles = _grid.tiles_to_state()
 	return true
 
-# Grid cell the card would go on, or Grid.NO_CELL if it can't be placed there: for a worker, a
-# building with a free worker slot; for anything else, a cell it can be built on (explored, empty,
-# dry, no tree, and its "placement", see Grid.can_build). Uses the sprite (centered on the cursor)
-# once the card is stripped, else the card's center.
-func _drop_cell(card: Node2D) -> Vector2i:
-	var point: Vector2
+# Deploys unit card `card` from the hand on town cell c: onto its free battle cell nearest the
+# card (see Grid.deploy_cell), where it stands when the battle comes, if the stockpile covers
+# its resource cost (spent); otherwise it flashes red. Deployed units can be moved in town
+# (see _update_unit_drag) and on the battlefield. Returns whether it was deployed (the card has
+# left the hand).
+func _deploy(card: Node2D, c: Vector2i) -> bool:
+	var at := _grid.deploy_cell(c, _drop_point(card))
+	if at == Grid.NO_CELL:
+		return false
+	var lacking := GameState.lacking_resources(card.card_id)
+	if not lacking.is_empty():
+		_hand.flash_reject(card)
+		$UI/GoldRow.flash_resources(lacking)
+		return false
+	GameState.spend_resources(GameState.cost_of(card.card_id))
+	GameState.battle_units.append({"x": at.x, "y": at.y, "card_id": card.card_id, "hold": 0.0})
+	_grid.load_units(GameState.battle_units)
+	_hand.remove_card(card)
+	GameState.hand_cards.assign(_hand.hand_cards)
+	_select_unit(_grid.units[at])
+	return true
+
+# Shows deployed unit u's stats, in place of any other selection.
+func _select_unit(u: Unit) -> void:
+	_grid.selected_cell = Grid.NO_CELL
+	_panel.clear()
+	_cell_panel.clear()
+	_unit_panel.units = [u]
+
+# Deployed units of the player's on the 8 battle cells around u (for its neighbor bonuses).
+func _allies_around(u: Unit) -> Array[Unit]:
+	var out: Array[Unit] = []
+	for d: Vector2i in GameState.NEIGHBOR_DIRS:
+		var o: Unit = _grid.units.get(u.cell + d)
+		if o != null:
+			out.append(o)
+	return out
+
+# A pressed deployed unit becomes a drag once the mouse moves DRAG_THRESHOLD; while dragged it
+# follows the cursor (held by its center), the cell it would go to highlighted, and is put
+# down on release (see _drop_unit). True while a unit is dragged.
+func _update_unit_drag() -> bool:
+	if _unit_press != null:
+		if not is_instance_valid(_unit_press) or not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+			_unit_press = null
+		elif get_viewport().get_mouse_position().distance_to(_press_pos) > DRAG_THRESHOLD:
+			_dragged_unit = _unit_press
+			_unit_press = null
+			_select_cell(Grid.NO_CELL)
+	if _dragged_unit == null:
+		return false
+	var mouse := get_global_mouse_position()
+	if not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+		_drop_unit(mouse)
+		return true
+	var half := Vector2(BattleGrid.CELL_SIZE, BattleGrid.CELL_SIZE) / 2.0
+	_dragged_unit.lift = 0.0  # drawn right at the cursor; _stand restores it
+	_dragged_unit.z_index = 1
+	_dragged_unit.position = _grid.to_local(mouse) - half
+	var target := _unit_target(_dragged_unit, mouse)
+	_grid.highlight_cell = BattleGrid.map_cell_of(target) if target != Grid.NO_CELL else Grid.NO_CELL
+	_grid.show_lines = true
+	return true
+
+# Where deployed unit u dropped at global_pos goes: the battle cell under it if another unit
+# stands there (they trade places), else the free one of that town cell nearest it (see
+# Grid.deploy_cell); NO_CELL off explored dry ground.
+func _unit_target(u: Unit, global_pos: Vector2) -> Vector2i:
+	var m := _grid.cell_at(global_pos)
+	if m == Grid.NO_CELL or not _grid.is_explored(m) or _grid.has_water(m):
+		return Grid.NO_CELL
+	var under := _grid.battle_cell_at(m, global_pos)
+	if _grid.units.has(under):
+		return under
+	return _grid.deploy_cell(m, global_pos, u)
+
+# Puts the dragged unit down where _unit_target says (back where it was if nowhere), trading
+# places with a unit there, and selects it.
+func _drop_unit(global_pos: Vector2) -> void:
+	var u := _dragged_unit
+	_dragged_unit = null
+	var target := _unit_target(u, global_pos)
+	var moves := {u: u.cell if target == Grid.NO_CELL else target}
+	var other: Unit = _grid.units.get(target)
+	if other != null and other != u:
+		moves[other] = u.cell
+	_grid.move_units(moves)
+	GameState.battle_units = _grid.units_to_state()
+	_grid.highlight_cell = Grid.NO_CELL
+	_grid.show_lines = false
+	_select_unit(u)
+
+# Where a card points at the map: its sprite (centered on the cursor) once the card is
+# stripped, else its center.
+static func _drop_point(card: Node2D) -> Vector2:
 	if card.is_chrome_visible():
-		point = card.global_position + card.card_size * card.scale / 2.0
-	else:
-		point = card.to_global(card.drag_offset)
+		return card.global_position + card.card_size * card.scale / 2.0
+	return card.to_global(card.drag_offset)
+
+# Grid cell the card would go on, or Grid.NO_CELL if it can't be placed there: for a unit, a
+# cell it can be deployed on (see Grid.deploy_cell); for a worker, a building with a free
+# worker slot; for anything else, a cell it can be built on (explored, empty, dry, no tree,
+# and its "placement", see Grid.can_build).
+func _drop_cell(card: Node2D) -> Vector2i:
+	var point := _drop_point(card)
 	var c := _grid.cell_at(point)
 	if c == Grid.NO_CELL:
 		return Grid.NO_CELL
+	if CardData.get_type(card.card_id) == "Unit":
+		return c if _grid.deploy_cell(c, point) != Grid.NO_CELL else Grid.NO_CELL
 	if CardData.get_type(card.card_id) == "Worker":
 		return c if _grid.has_worker_slot(c) else Grid.NO_CELL
 	return c if _grid.can_build(c, card.card_id) else Grid.NO_CELL
 
 func _process(_delta: float) -> void:
+	if _offer != null:
+		_update_offer_hover()
+		return
 	_hand.process_drag()
 	_update_press()
-	_hand.external_drag = _worker_card != null
+	_hand.external_drag = _worker_card != null or _dragged_unit != null
+	if _update_unit_drag():
+		_update_explore_tooltip(Grid.NO_CELL)
+		_update_yield_tooltip({})
+		return
 	var dragging := _hand._hand_card_dragging
 	var is_dragging := is_instance_valid(dragging)
 	var explore_cell := Grid.NO_CELL
@@ -154,7 +296,7 @@ func _process(_delta: float) -> void:
 	elif is_dragging:
 		var c := _drop_cell(dragging)
 		_grid.highlight_cell = c
-		if CardData.get_type(dragging.card_id) == "Worker":
+		if CardData.get_type(dragging.card_id) in ["Worker", "Unit"]:
 			# Stripped sprite matches a placed Unit on screen (1:1 with the grid), following zoom.
 			dragging.strip_sprite_screen_scale = _grid.scale.x
 			if c != Grid.NO_CELL:
@@ -181,14 +323,15 @@ func _worker_in_hand() -> Node2D:
 			return card
 	return null
 
-# Changes the workers in town by `changes` ({cell: +n or -n}), if the town's resources still
-# cover every upkeep afterwards; otherwise flashes the resources that would run short.
-# Returns whether the change was made.
+# Changes the workers in town by `changes` ({cell: +n or -n}), if the stockpile covers what the
+# added workers cost (see GameState.workers_cost: spent, or refunded for workers taken out);
+# otherwise flashes the resources that run short. Returns whether the change was made.
 func _change_workers(changes: Dictionary) -> bool:
 	var lacking := GameState.workers_lacking(changes)
 	if not lacking.is_empty():
 		$UI/GoldRow.flash_resources(lacking)
 		return false
+	GameState.spend_resources(GameState.workers_cost(changes))
 	for c: Vector2i in changes:
 		_grid.set_workers(c, _grid.workers_at(c) + changes[c])
 	GameState.tiles = _grid.tiles_to_state()
@@ -267,9 +410,9 @@ func _worker_changes(over_hand: bool, to: Vector2i) -> Dictionary:
 		return {_worker_from: -1, to: 1}
 	return {}
 
-# Released over the hand: the worker becomes a card again. Over a building with a free slot:
-# it moves there, which is then selected. Anywhere else, or if the town's resources wouldn't
-# cover every upkeep after the move (they flash): back to the building it came from.
+# Released over the hand: the worker becomes a card again (its resource cost refunded). Over a
+# building with a free slot: it moves there (free), which is then selected. Anywhere else: back
+# to the building it came from.
 func _drop_worker() -> void:
 	var over_hand := _over_hand()
 	var to := Grid.NO_CELL if over_hand else _worker_target()
@@ -303,13 +446,10 @@ func _explore_cell() -> Vector2i:
 		return Grid.NO_CELL
 	return c
 
-# Gold cost to explore a cell: the base cost for the nearest ring, plus an increment for each
-# additional tile of distance from the center beyond that, less the "exploreDiscount" of every
+# EXPLORE_RESOURCE cost to explore a cell: EXPLORE_COST, less the "exploreDiscount" of every
 # building in town (e.g. Scout Camps), down to 0.
-func _explore_cost(c: Vector2i) -> int:
-	var extra_dist := _grid.distance_from_center(c) - EXPLORE_COST_BASE_DISTANCE
-	var cost := EXPLORE_COST + EXPLORE_COST_INC * maxi(0, extra_dist)
-	return maxi(0, cost - GameState.building_bonus("exploreDiscount"))
+func _explore_cost(_c: Vector2i) -> int:
+	return maxi(0, EXPLORE_COST - GameState.building_bonus("exploreDiscount"))
 
 func _build_explore_tooltip() -> void:
 	_explore_tooltip = PanelContainer.new()
@@ -325,13 +465,13 @@ func _build_explore_tooltip() -> void:
 	spacer.custom_minimum_size = Vector2(8, 0)
 	row.add_child(spacer)
 	var icon := TextureRect.new()
-	icon.texture = COIN_TEX
+	icon.texture = RESOURCE_ICONS[EXPLORE_RESOURCE]
 	icon.custom_minimum_size = Vector2(16, 16)
 	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_child(icon)
-	_explore_cost_label = _tooltip_label(str(EXPLORE_COST), GOLD_COLOR)
+	_explore_cost_label = _tooltip_label(str(EXPLORE_COST), Color.WHITE)
 	row.add_child(_explore_cost_label)
 	$UI.add_child(_explore_tooltip)
 
@@ -352,9 +492,9 @@ func _update_explore_tooltip(c: Vector2i) -> void:
 	if not _explore_tooltip.visible:
 		return
 	var cost := _explore_cost(c)
-	var affordable := GameState.gold >= cost
+	var affordable := int(GameState.available_resources()[EXPLORE_RESOURCE]) >= cost
 	_explore_cost_label.text = str(cost)
-	_explore_cost_label.add_theme_color_override("font_color", GOLD_COLOR if affordable else NO_GOLD_COLOR)
+	_explore_cost_label.add_theme_color_override("font_color", Color.WHITE if affordable else LACK_COLOR)
 	_place_tooltip(_explore_tooltip)
 
 # Keeps a tooltip on screen near the cursor.
@@ -412,6 +552,7 @@ func _update_yield_tooltip(delta: Dictionary) -> void:
 # or else the cell's terrain and the yield bonuses it offers. Anything else (NO_CELL, a cell
 # not explored) clears the selection.
 func _select_cell(c: Vector2i) -> void:
+	_unit_panel.units = []
 	if c == Grid.NO_CELL or not _grid.is_explored(c):
 		_grid.selected_cell = Grid.NO_CELL
 		_panel.clear()
@@ -456,13 +597,21 @@ func _has_neighbor(c: Vector2i, card_id: String) -> bool:
 	return GameState.NEIGHBOR_DIRS.any(func(d: Vector2i) -> bool:
 		return _grid.tiles.has(c + d) and _grid.tiles[c + d].card_id == card_id)
 
-# A click on an explorable cell spends gold to reveal it; on an explored cell, it selects it
+# A click on an explorable cell spends food to reveal it; on an explored cell, it selects it
 # (see _select_cell); anywhere else, it clears the selection.
 func _unhandled_input(event: InputEvent) -> void:
 	var mb := event as InputEventMouseButton
 	if mb == null or not mb.pressed or mb.button_index != MOUSE_BUTTON_LEFT:
 		return
 	if is_instance_valid(_hand._hand_card_dragging) or _hand.hand_card_hovered != null or _worker_card != null:
+		return
+	# A deployed unit: selected, and dragged once the mouse moves (see _update_unit_drag).
+	var u := _grid.unit_at(get_global_mouse_position())
+	if u != null:
+		_select_unit(u)
+		_unit_press = u
+		_press_pos = mb.position
+		get_viewport().set_input_as_handled()
 		return
 	var c := _explore_cell()
 	if c == Grid.NO_CELL:
@@ -475,55 +624,213 @@ func _unhandled_input(event: InputEvent) -> void:
 	if explore(c):
 		get_viewport().set_input_as_handled()
 
-# Spends gold to reveal explorable cell c (see Grid.can_explore). Returns whether it did (false
-# if the gold doesn't cover _explore_cost).
+# Spends EXPLORE_RESOURCE from the stockpile to reveal explorable cell c (see
+# Grid.can_explore). Returns whether it did; if the stockpile doesn't cover _explore_cost, the
+# resource's label flashes red.
 func explore(c: Vector2i) -> bool:
 	var cost := _explore_cost(c)
-	if not _grid.can_explore(c) or GameState.gold < cost:
+	if not _grid.can_explore(c):
 		return false
-	GameState.gold -= cost
-	$UI/GoldRow/GoldLabel.text = str(GameState.gold)
+	var lacking := GameState.lacking({EXPLORE_RESOURCE: cost})
+	if not lacking.is_empty():
+		$UI/GoldRow.flash_resources(lacking)
+		return false
+	GameState.spend_resources({EXPLORE_RESOURCE: cost})
 	_grid.explore(c)
 	GameState.explored = _grid.explored_to_state()
-	FloatText.spawn(_top_layer, _grid.cell_screen_center(c), -cost, false)
+	if cost > 0:
+		FloatText.spawn_parts(_top_layer, _grid.cell_screen_center(c), [["-", Color.WHITE],
+			RESOURCE_ICONS[EXPLORE_RESOURCE], [str(cost), Color.WHITE]])
 	return true
 
+# On a combat turn the town's Done leads to the battlefield; on the turns between, it ends the
+# turn here (see _end_turn_without_combat).
 func _on_done_button_pressed() -> void:
 	if _leaving:
 		return
 	_leaving = true
 	GameState.hand_cards.assign(_hand.hand_cards)
-	# Slide non-unit cards off-screen and bring units up before switching scenes
-	await _hand.set_filter(HandManager.battle_filter).finished
+	if not GameState.is_combat_turn():
+		await _end_turn_without_combat()
+		return
+	# Slide the hand off-screen before switching scenes (the battlefield shows none)
+	await _hand.set_filter(HandManager.no_cards).finished
 	GameState.town_view = _grid.get_view()  # the battlefield starts from this view
 	GameState.swap_scene("res://battlefield.tscn")
 
-# On entering the town: clears the forests whose chop is due (their gold counted up in the
-# gold row and floating up from each), and marks the rest with their turns left.
-func _finish_chops() -> void:
-	var gold_before := GameState.gold
-	var cleared := GameState.finish_chops()
-	for c in cleared:
-		_grid.remove_tree(c)
-	_update_chops()
-	if cleared.is_empty():
+# A turn without combat ends in town: its gold, science and resource yields and launch progress
+# come in at once (float texts by their gold row labels and the launch bar), then, after
+# PEACE_SETTLE_T, the next turn starts right here (the shop opens only after a battle; no scene
+# change, so the map stays as it is), unless the launch is complete (the run is won).
+func _end_turn_without_combat() -> void:
+	GameState.input_blocked = true
+	var row: Node = $UI/GoldRow
+	for currency: String in GameState.CURRENCY_KEYS:
+		var science := currency == "science"
+		var have := GameState.science if science else GameState.gold
+		var amount := maxi(GameState.turn_yield(currency), -maxi(have, 0))
+		if amount == 0:
+			continue
+		FloatText.spawn(_top_layer, _label_float_pos(row.resource_label(currency)), amount, science)
+		if science:
+			row.count_science(GameState.science, GameState.science + amount, PEACE_COUNT_T)
+			GameState.science += amount
+		else:
+			row.count_gold(GameState.gold, GameState.gold + amount, PEACE_COUNT_T)
+			GameState.gold += amount
+	var added := GameState.add_turn_resources()
+	for r: String in added:
+		FloatText.spawn_parts(_top_layer, _label_float_pos(row.resource_label(r)),
+			[["+", Color.WHITE], row.resource_icon(r).texture, [str(added[r]), Color.WHITE]])
+	var launch := GameState.launch_yield()
+	if launch > 0:
+		var bar: LaunchBar = row.launch_bar
+		bar.count_to(GameState.launch_progress, GameState.launch_progress + launch, PEACE_COUNT_T)
+		GameState.launch_progress += launch
+	await get_tree().create_timer(PEACE_SETTLE_T).timeout
+	GameState.input_blocked = false
+	if GameState.launch_progress >= GameState.LAUNCH_GOAL:
+		GameState.run_won = true
+		GameState.delete_save()
+		get_tree().change_scene_to_file("res://game_over.tscn")
 		return
-	GameState.town_trees = _grid.trees_to_state()
-	$UI/GoldRow.count_gold(gold_before, GameState.gold, 0.5)
-	await get_tree().process_frame  # the grid's view is set by now
-	for c in cleared:
-		FloatText.spawn(_top_layer, _grid.cell_screen_center(c), GameState.CHOP_GOLD, false)
+	_turn_started = false
+	GameState.turn += 1
+	_update_turn_ui()
+	_leaving = false
+	_start_turn()
 
-func _update_chops() -> void:
-	var chops := {}
-	for t in GameState.town_chops:
-		var c := Vector2i(int(t["x"]), int(t["y"]))
-		chops[c] = GameState.chop_turns_left(c)
-	_grid.chops = chops
+# As a turn starts in town: the offers due open, one after another (see _show_next_offer).
+func _start_turn() -> void:
+	await get_tree().process_frame  # laid out, for the offer's placement
+	_show_next_offer()
+	_turn_started = true
 
+# The offer due, if any (see GameState.pending_offer): its cards over the dimmed town, input
+# elsewhere blocked until one is picked (it joins the hand, spending the resource) or Skip is
+# pressed; then the next one due, if any.
+func _show_next_offer() -> void:
+	if _offer != null:
+		return
+	var r := GameState.pending_offer()
+	if r == "":
+		return
+	var ids := GameState.offer_cards(r)
+	if ids.is_empty():
+		GameState.skip_offer(r)
+		_show_next_offer()
+		return
+	_offer_resource = r
+	GameState.input_blocked = true
+	_offer = CanvasLayer.new()
+	_offer.layer = OFFER_LAYER
+	add_child(_offer)
+	var dim := ColorRect.new()
+	dim.color = OFFER_DIM
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	dim.gui_input.connect(_on_offer_input)
+	_offer.add_child(dim)
+	var view := get_viewport_rect().size
+	var probe: Node2D = CARD_SCRIPT.new()
+	var card_size: Vector2 = probe.card_size * OFFER_CARD_SCALE
+	probe.free()
+	var row_w := ids.size() * card_size.x + (ids.size() - 1) * OFFER_GAP
+	var top := roundf((view.y - card_size.y) / 2.0)
+	var kind := GameState.OFFER_KINDS[r].to_lower()
+	var title := _tooltip_label("Choose a %s (%d %s)" % [kind, GameState.OFFER_THRESHOLD, r.capitalize()], Color.WHITE)
+	title.add_theme_font_size_override("font_size", OFFER_TITLE_SIZE)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.size = Vector2(view.x, OFFER_TITLE_SIZE)
+	title.position = Vector2(0.0, top - OFFER_TITLE_GAP - OFFER_TITLE_SIZE)
+	_offer.add_child(title)
+	for i in ids.size():
+		var card: Node2D = CARD_SCRIPT.new()
+		card.card_id = ids[i]
+		card.scale = Vector2.ONE * OFFER_CARD_SCALE
+		var spot := Vector2(roundf((view.x - row_w) / 2.0 + i * (card_size.x + OFFER_GAP)), top)
+		card.position = spot
+		_offer.add_child(card)
+		_offer_cards.append(card)
+		_offer_spots.append(spot)
+	var skip := Button.new()
+	skip.text = "Skip"
+	skip.add_theme_font_override("font", GAME_FONT)
+	_offer.add_child(skip)
+	skip.position = Vector2(roundf((view.x - skip.get_combined_minimum_size().x) / 2.0), top + card_size.y + OFFER_SKIP_GAP)
+	skip.pressed.connect(skip_offer)
+
+# The offered card under screen point p, or null.
+func _offer_card_at(p: Vector2) -> Node2D:
+	for card in _offer_cards:
+		if Rect2(card.position, card.card_size * card.scale).has_point(p):
+			return card
+	return null
+
+func _on_offer_input(event: InputEvent) -> void:
+	var mb := event as InputEventMouseButton
+	if mb != null and mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT:
+		var card := _offer_card_at(mb.position)
+		if card != null:
+			take_offer(card.card_id)
+
+# The offered card under the mouse grows a little, about its center.
+func _update_offer_hover() -> void:
+	var hovered := _offer_card_at(get_viewport().get_mouse_position())
+	for i in _offer_cards.size():
+		var card := _offer_cards[i]
+		var grow := OFFER_HOVER_GROW if card == hovered else 1.0
+		var base: Vector2 = card.card_size * OFFER_CARD_SCALE
+		card.scale = Vector2.ONE * OFFER_CARD_SCALE * grow
+		card.position = (_offer_spots[i] - base * (grow - 1.0) / 2.0).round()
+		card.z_index = 1 if card == hovered else 0
+
+# Takes offered card id into the hand (from where its card was), spending the offer's
+# resource, then shows the next offer due.
+func take_offer(id: String) -> void:
+	for card in _offer_cards:
+		if card.card_id == id:
+			_hand.add_cards([id] as Array[String], card.position)
+			GameState.hand_cards.assign(_hand.hand_cards)
+			GameState.take_offer(_offer_resource)
+			break
+	_close_offer()
+	_show_next_offer()
+
+# Skips the open offer: its resource is kept, and not offered again this turn.
+func skip_offer() -> void:
+	GameState.skip_offer(_offer_resource)
+	_close_offer()
+	_show_next_offer()
+
+func _close_offer() -> void:
+	_offer_resource = ""
+	_offer.queue_free()
+	_offer = null
+	_offer_cards.clear()
+	_offer_spots.clear()
+	GameState.input_blocked = false
+
+# The turn label, and Done's text, which says where it leads: to the battlefield, or on to the
+# next turn.
+func _update_turn_ui() -> void:
+	$UI/TurnLabel.refresh()
+	$UI/DoneButton.text = "Battle!" if GameState.is_combat_turn() else "End Turn"
+
+# Where a float text for a gold row label starts: PEACE_TEXT_DROP below its center.
+func _label_float_pos(label: Control) -> Vector2:
+	return label.get_global_rect().get_center() + Vector2(0, PEACE_TEXT_DROP)
+
+# Chops down the forest on c at once: CHOP_LUMBER floats up from it into the stockpile, and
+# the cell, now open ground, is selected again to show what can be built there.
 func _on_chop_requested(c: Vector2i) -> void:
-	GameState.start_chop(c)
-	_update_chops()
+	if not _grid.has_tree(c):
+		return
+	GameState.chop(c)
+	_grid.remove_tree(c)
+	FloatText.spawn_parts(_top_layer, _grid.cell_screen_center(c), [["+", Color.WHITE],
+		RESOURCE_ICONS["lumber"], [str(GameState.CHOP_LUMBER), Color.WHITE]])
+	_select_cell(c)
+	_show_next_offer()  # the Lumber may have reached a building offer
 
 func quick_save() -> void:
 	GameState.hand_cards.assign(_hand.hand_cards)

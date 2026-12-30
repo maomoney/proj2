@@ -86,12 +86,6 @@ const TREE_DENSITY := Vector2(15, 15)
 const TREE_CLUSTER_SIZE := Vector2i(1, 3)
 const TREE_SORT_NUDGE := 0.01  # see set_trees
 # Forests being chopped (see chops): an axe, then the turns left, centered on the cell.
-const CHOP_ICON := preload("res://assets/icons/axe.png")
-const CHOP_FONT: Font = preload("res://assets/desc_font.tres")
-const CHOP_FONT_SIZE := 16
-const CHOP_OUTLINE_SIZE := 4
-const CHOP_OUTLINE_COLOR := Color.BLACK
-const CHOP_TEXT_GAP := 2.0  # px between the axe and the number
 # Rivers: this many per 100 cells, each a winding stream of flat (elevation 0) ground,
 # starting at the map edge and running until it reaches the far edge or is blocked. Each has
 # a flow direction (inward from the edge) it never turns against: it meanders sideways at
@@ -126,11 +120,10 @@ var explored: Dictionary = {}  # Vector2i -> true
 var elevation: Array[int] = []
 var trees: Dictionary = {}  # Vector2i -> Node2D: the tree on each tree cell (in _object_layer)
 var water: Dictionary = {}  # Vector2i -> true for each water cell
-# Vector2i -> turns left, for each forest being chopped (marked with an axe and the number).
-var chops: Dictionary = {}:
-	set(value):
-		chops = value
-		_overlay.queue_redraw()
+# The player's deployed units (GameState.battle_units), shown where they'll stand on the
+# battlefield: battle cell (BattleGrid.SUBDIV per map cell each way) -> Unit. The town can
+# move them (see move_units) as the battlefield can.
+var units: Dictionary = {}
 # Tiles and trees. They're y-sorted in their own layer: a y-sorted node sorts itself at its
 # origin (the grid's center), which would hide those above the center under the ground.
 var _object_layer := Node2D.new()
@@ -303,12 +296,15 @@ func has_water(c: Vector2i) -> bool:
 	return water.has(c)
 
 # An explored, dry, treeless cell with no tile yet; for card_id, also the kind of cell its
-# "placement" names, if any (a GameState.TERRAIN_NAMES kind, e.g. Farms next to water).
+# "placement" names, if any (a GameState.TERRAIN_NAMES kind, e.g. Farms next to water). A
+# "forest" placement (Lumber Camps) goes on a forest instead.
 func can_build(c: Vector2i, card_id := "") -> bool:
-	if not is_explored(c) or has_tile(c) or has_water(c) or has_tree(c):
+	if not is_explored(c) or has_tile(c) or has_water(c):
 		return false
 	var placement: String = CardData.get_all().get(card_id, {}).get("placement", "")
-	return placement == "" or GameState.cell_is(c, placement)
+	if placement == "forest":
+		return has_tree(c)
+	return not has_tree(c) and (placement == "" or GameState.cell_is(c, placement))
 
 func place_tile(c: Vector2i, card_id: String, workers := 0) -> void:
 	var tile := Tile.new()
@@ -321,7 +317,92 @@ func place_tile(c: Vector2i, card_id: String, workers := 0) -> void:
 	tile.lift = lift_of(c)
 	_object_layer.add_child(tile)
 	tiles[c] = tile
+	_update_trees()
 	_overlay.queue_redraw()  # explore costs can depend on the buildings (e.g. Scout Camps)
+
+# Shows the deployed units data (GameState.battle_units: [{"x", "y", "card_id", ...}], battle
+# cells), replacing those shown.
+func load_units(data: Array) -> void:
+	for u: Unit in units.values():
+		u.queue_free()
+	units.clear()
+	for d: Dictionary in data:
+		var c := Vector2i(int(d["x"]), int(d["y"]))
+		var m := BattleGrid.map_cell_of(c)
+		var unit := Unit.new()
+		unit.cell_size = BattleGrid.CELL_SIZE
+		unit.cell = c
+		unit.card_id = str(d["card_id"])
+		unit.hold_position_seconds = float(d.get("hold", 0.0))
+		_object_layer.add_child(unit)
+		_stand(unit, c)
+		units[c] = unit
+
+# Puts unit on battle cell c's ground (doesn't change `units`).
+func _stand(unit: Unit, c: Vector2i) -> void:
+	var m := BattleGrid.map_cell_of(c)
+	unit.cell = c
+	unit.position = _cell_pos(m) + Vector2(c - m * BattleGrid.SUBDIV) * BattleGrid.CELL_SIZE
+	unit.lift = lift_of(m)
+	unit.z_index = 0
+
+# Moves deployed units to new battle cells (moves: Unit -> cell), all at once, so they can
+# trade places.
+func move_units(moves: Dictionary) -> void:
+	for u: Unit in moves:
+		units.erase(u.cell)
+	for u: Unit in moves:
+		_stand(u, moves[u])
+		units[u.cell] = u
+
+# The deployed units as GameState.battle_units stores them.
+func units_to_state() -> Array:
+	var out: Array = []
+	for c: Vector2i in units:
+		var u: Unit = units[c]
+		out.append({"x": c.x, "y": c.y, "card_id": u.card_id, "hold": u.hold_position_seconds})
+	return out
+
+# The deployed unit standing (on its raised ground) at global_pos, or null; the lowest on
+# screen (drawn on top) wins.
+func unit_at(global_pos: Vector2) -> Unit:
+	var p := to_local(global_pos)
+	var best: Unit = null
+	for u: Unit in units.values():
+		var size := Vector2(BattleGrid.CELL_SIZE, BattleGrid.CELL_SIZE)
+		if Rect2(u.position - Vector2(0.0, u.lift), size).has_point(p):
+			if best == null or u.position.y > best.position.y:
+				best = u
+	return best
+
+# The battle cell of town cell m under global_pos (clamped to m's ground).
+func battle_cell_at(m: Vector2i, global_pos: Vector2) -> Vector2i:
+	var p := to_local(global_pos) - _surface_rect(m).position
+	var i := (p / BattleGrid.CELL_SIZE).floor()
+	var top := BattleGrid.SUBDIV - 1
+	return m * BattleGrid.SUBDIV + Vector2i(clampi(int(i.x), 0, top), clampi(int(i.y), 0, top))
+
+# The battle cell a unit deployed on map cell m would stand on: the free one (no deployed unit
+# but `ignore`, e.g. the one being moved) of its BattleGrid.SUBDIV x SUBDIV nearest
+# global_pos. NO_CELL if m isn't explored, dry ground, or has no free battle cell.
+func deploy_cell(m: Vector2i, global_pos: Vector2, ignore: Unit = null) -> Vector2i:
+	if m == NO_CELL or not is_explored(m) or has_water(m):
+		return NO_CELL
+	var p := to_local(global_pos)
+	var ground := _surface_rect(m)
+	var best := NO_CELL
+	var best_d := INF
+	for dy in BattleGrid.SUBDIV:
+		for dx in BattleGrid.SUBDIV:
+			var c := m * BattleGrid.SUBDIV + Vector2i(dx, dy)
+			if units.has(c) and units[c] != ignore:
+				continue
+			var center := ground.position + (Vector2(dx, dy) + Vector2(0.5, 0.5)) * BattleGrid.CELL_SIZE
+			var d := center.distance_squared_to(p)
+			if d < best_d:
+				best = c
+				best_d = d
+	return best
 
 func load_tiles(data: Array) -> void:
 	for t in data:
@@ -690,14 +771,14 @@ func remove_tree(c: Vector2i) -> void:
 	if trees.has(c):
 		trees[c].queue_free()
 		trees.erase(c)
-	chops.erase(c)
 	_overlay.queue_redraw()
 
-# Trees show on explored ground, faded on explorable ground, and not at all elsewhere.
+# Trees show on explored ground, faded on explorable ground, and not at all elsewhere; under a
+# building too (a Lumber Camp's forest), sorted just behind it (see TREE_SORT_NUDGE).
 func _update_trees() -> void:
 	for c in trees:
 		var tree: Node2D = trees[c]
-		tree.visible = _is_drawn(c)
+		tree.visible = _is_drawn(c)  # under a building too (a Lumber Camp stands in its forest)
 		tree.modulate.a = 1.0 if explored.has(c) else FOG_ALPHA
 
 func trees_to_state() -> Array:
@@ -1030,9 +1111,6 @@ func _draw_overlay() -> void:
 	_draw_effect_area()
 	if selected_cell != NO_CELL:
 		_overlay.draw_rect(_surface_rect(selected_cell), SELECT_LINE, false, SELECT_LINE_WIDTH)
-	for c: Vector2i in chops:
-		if _is_drawn(c):
-			_draw_chop(c, chops[c])
 	if not explore_cost_fn.is_valid():
 		return
 	for x in GRID_COLS:
@@ -1041,24 +1119,7 @@ func _draw_overlay() -> void:
 			if can_explore(c):
 				_draw_explore_cost(c)
 
-# A forest being chopped: the axe, then the turns left (outlined), centered on its ground.
-# Counteracts the grid's zoom, like the explore costs, so it reads at a constant screen size.
-func _draw_chop(c: Vector2i, turns: int) -> void:
-	var rect := _surface_rect(c)
-	var k := 1.0 / scale.x  # world px per screen px
-	var text := str(turns)
-	var font_size := roundi(CHOP_FONT_SIZE * k)
-	var icon := Vector2(CHOP_ICON.get_size()) * k
-	var gap := CHOP_TEXT_GAP * k
-	var text_w := CHOP_FONT.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
-	var x := rect.position.x + (rect.size.x - icon.x - gap - text_w) / 2.0
-	var bottom := rect.position.y + (rect.size.y + icon.y) / 2.0
-	_overlay.draw_texture_rect(CHOP_ICON, Rect2(Vector2(x, bottom - icon.y), icon), false)
-	var text_pos := Vector2(x + icon.x + gap, bottom)
-	_overlay.draw_string_outline(CHOP_FONT, text_pos, text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, roundi(CHOP_OUTLINE_SIZE * k), CHOP_OUTLINE_COLOR)
-	_overlay.draw_string(CHOP_FONT, text_pos, text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, Color.WHITE)
-
-# The gold cost to reveal an explorable cell, centered on its ground.
+# The food cost to reveal an explorable cell, centered on its ground.
 func _draw_explore_cost(c: Vector2i) -> void:
 	var rect := _surface_rect(c)
 	var cost: int = explore_cost_fn.call(c)

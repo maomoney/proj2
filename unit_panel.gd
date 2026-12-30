@@ -2,8 +2,9 @@ extends StatsPanel
 class_name UnitPanel
 
 # The selected units' stats panel (see StatsPanel). For one unit: its name, idle sprite,
-# combat stats, the elevation of the cell it stands on and that ground's combat effects
-# (see Battle.terrain_effects). For several: how many, and their
+# combat stats (with bonuses, "5 (+2)"), the elevation of the cell it stands on and that
+# ground's combat effects (see Battle.terrain_effects), then its bonuses and where they come
+# from (see _bonuses). For several: how many, and their
 # names. Hidden while `units` is empty. While `hold_editable`, a slider along the bottom sets
 # the units' hold position time (for all of them at once when several are selected).
 
@@ -18,7 +19,7 @@ const ICON_X := 10.0
 const VALUE_X := 22.0
 const HP_ICON_GAP := 2.0       # between an icon and its value in the list
 const LIST_ITEM_GAP := 4.0     # between the hold time and the hp in the list
-const TERRAIN_GAP := 4.0       # extra px above the terrain's effects
+const TERRAIN_GAP := 4.0       # extra px above the terrain's effects, and above the bonuses
 const ELEVATION_ICON_COLOR := Grid.CLIFF_COLOR
 # Hold position slider: hourglass, track, then the value ("3"), along the panel's bottom.
 const HOLD_MAX := 15.0
@@ -38,6 +39,9 @@ const ENEMIES := preload("res://enemies.gd")
 
 # Provides the elevation under the unit.
 var grid: BattleGrid = null
+# Without a grid (the town): returns the allies around a unit, Array[Unit], for its neighbor
+# bonuses as they stand.
+var allies_fn: Callable
 var units: Array[Unit] = []:
 	set(value):
 		if units == value:
@@ -105,10 +109,11 @@ func _draw() -> void:
 		return
 	var data: Dictionary = CardData.UNITS.get(unit.card_id, {})
 	_draw_title(str(data.get("name", unit.card_id)))
+	var bonuses := _bonuses(unit)
 	var lines := [
 		[STAT_ICONS["hp"], _hp_str(unit)],
-		[STAT_ICONS["atk"], str(unit.atk)],
-		[STAT_ICONS["def"], str(unit.def)],
+		[STAT_ICONS["atk"], _stat_str(int(data.get("atk", 0)), bonuses["atk"])],
+		[STAT_ICONS["def"], _stat_str(int(data.get("def", 0)), bonuses["def"])],
 		[STAT_ICONS["range"], str(unit.attack_range)],
 		[STAT_ICONS["speed"], String.num(unit.speed)],
 	]
@@ -129,6 +134,68 @@ func _draw() -> void:
 			for row: Array in rows:
 				y += LINE_H
 				_effect_row(row, y + ICON_SIZE.y)
+	_draw_bonuses(bonuses["rows"], y + LINE_H + TERRAIN_GAP)
+
+# "Bonuses" over one row per bonus, from line top y, as many as fit above the slider (or the
+# panel's bottom); "+N more" in the last line that fits if they don't all.
+func _draw_bonuses(rows: Array, y: float) -> void:
+	if rows.is_empty():
+		return
+	var bottom := (_slider_y() - HOLD_LABEL_RISE - LINE_H) if hold_editable else (size.y - 6.0)
+	if y + ICON_SIZE.y > bottom:
+		return
+	draw_string(FONT, Vector2(TEXT_X, y + ICON_SIZE.y), "Bonuses", HORIZONTAL_ALIGNMENT_LEFT, -1, FONT_SIZE, DIM_COLOR)
+	for i in rows.size():
+		y += LINE_H
+		var baseline := y + ICON_SIZE.y
+		if baseline + LINE_H > bottom and i < rows.size() - 1:
+			_effect_row(["+%d more" % (rows.size() - i), ""], baseline)
+			return
+		_effect_row(rows[i], baseline)
+
+# A stat with its bonus: "5 (+2)" (the total, then the bonus), or just "3".
+static func _stat_str(base: int, bonus: int) -> String:
+	return str(base + bonus) if bonus == 0 else "%d (%+d)" % [base + bonus, bonus]
+
+# u's bonuses over its card's atk and def: {"atk", "def", "rows": [label, value] each}. From
+# the town's buildings (Blacksmith, ...: both sides alike), the allies around it (its card's
+# "neighborBonus": as they stood when combat started, else as they stand now), and the extra
+# attack it deals some foes (its "atkBonus" vs types, its "fleeingAtkBonus"), which only shows
+# as rows.
+func _bonuses(u: Unit) -> Dictionary:
+	var out := {"atk": 0, "def": 0, "rows": []}
+	for src: Array in GameState.unit_bonus_sources(u.card_id):
+		var label: String = src[0] + (" x%d" % src[1] if src[1] > 1 else "")
+		for stat in ["atk", "def"]:
+			var amount: int = src[2][stat]
+			if amount != 0:
+				out[stat] += amount
+				out["rows"].append([label, "%+d %s" % [amount, stat]])
+	var near := {"atk": u.neighbor_atk, "def": u.neighbor_def, "rows": u.neighbor_rows}
+	if not u.sim_clock and grid != null:  # before combat: as the allies stand now
+		near = Battle.neighbor_bonus(u, _allies_around(u))
+	elif grid == null and allies_fn.is_valid():
+		var allies: Array[Unit] = []
+		allies.assign(allies_fn.call(u))
+		near = Battle.neighbor_bonus(u, allies)
+	for stat in ["atk", "def"]:
+		out[stat] += int(near[stat])
+	out["rows"].append_array(near["rows"])
+	for type: String in u.atk_bonus:
+		out["rows"].append(["Vs %s" % type, "%+d atk" % int(u.atk_bonus[type])])
+	if u.fleeing_atk_bonus != 0:
+		out["rows"].append(["Vs fleeing", "%+d atk" % u.fleeing_atk_bonus])
+	return out
+
+# u's side's units on the 8 battle cells around it.
+func _allies_around(u: Unit) -> Array[Unit]:
+	var side: Dictionary = grid.enemies if u.enemy else grid.units
+	var out: Array[Unit] = []
+	for d: Vector2i in GameState.NEIGHBOR_DIRS:
+		var o: Unit = side.get(u.cell + d)
+		if o != null and o != u:
+			out.append(o)
+	return out
 
 # A terrain effect row ([label, value]) at baseline y: the label left, the value right-aligned.
 func _effect_row(row: Array, y: float) -> void:

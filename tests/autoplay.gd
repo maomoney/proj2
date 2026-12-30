@@ -57,6 +57,8 @@ var _started_msec := 0
 var _headed := DisplayServer.get_name() != "headless"
 var _step := 0.0  # extra pause after each move (see HEADED_STEP)
 var _verbose := false  # --verbose: log the bot's decisions too
+# --start=id: the opening (a GameState.START_PACKAGES key); by default they take turns by seed.
+var _start := ""
 
 func _ready() -> void:
 	var time_scale := HEADED_TIME_SCALE if _headed else TIME_SCALE
@@ -67,6 +69,8 @@ func _ready() -> void:
 			_max_turns = int(arg.get_slice("=", 1))
 		elif arg == "--verbose":
 			_verbose = true
+		elif arg.begins_with("--start="):
+			_start = arg.get_slice("=", 1)
 		elif arg.begins_with("--speed="):
 			time_scale = maxf(0.1, float(arg.get_slice("=", 1)))
 	GameState.save_path = SAVE_PATH
@@ -84,10 +88,13 @@ func _run() -> void:
 	get_tree().root.add_child(menu)
 	get_tree().current_scene = menu
 	await get_tree().process_frame
-	_log("seed %d, max turns %d, %s at %.1fx" % [_seed, _max_turns,
+	var starts := GameState.START_PACKAGES.keys()
+	if not starts.has(_start):
+		_start = starts[posmod(_seed - 1, starts.size())]
+	_log("seed %d, start %s, max turns %d, %s at %.1fx" % [_seed, _start, _max_turns,
 		"headed" if _headed else "headless", Engine.time_scale])
 	seed(_seed)  # the map and the run seed (shop rolls, enemy armies) follow from it
-	menu.call("_start_new_game")
+	menu.call("_start_new_game", _start)
 	while true:
 		var scene := await _next_scene()
 		match scene.scene_file_path:
@@ -97,6 +104,9 @@ func _run() -> void:
 					return
 				await _play_shop(scene)
 			"res://town.tscn":
+				if GameState.turn > _max_turns:
+					_finish(2, "turn limit reached")
+					return
 				await _play_town(scene)
 			"res://battlefield.tscn":
 				await _play_battle(scene)
@@ -136,7 +146,7 @@ func _next_scene() -> Node:
 # it simulates the next battle (see BattleSim) with the units it has, then with the cheapest
 # additions from the shop's unit cards, and buys the cheapest that doesn't lose (no HP lost);
 # all the rest goes into resource output: techs, then the buildings and workers that add the
-# most yield (in gold worth, upkeep taken off) per gold. It refreshes while that leaves gold
+# most yield (in gold worth) per gold. It refreshes while that leaves gold
 # unspent or the army short.
 
 func _play_shop(shop: Node) -> void:
@@ -209,8 +219,8 @@ func _buy_army(shop: Node) -> bool:
 	return best_total < 0.0
 
 # Sets of the shop's unit cards (each card once per unit in its stack) the gold covers and
-# the town can upkeep along with army: the cheapest first (the empty set first of all), but
-# the largest one moved up to the last that MAX_ARMY_SIMS reaches, so it's tried when nothing
+# whose resource costs (with army's) the stockpile pays: the cheapest first (the empty set
+# first of all), but the largest one moved up to the last that MAX_ARMY_SIMS reaches, so it's tried when nothing
 # cheaper wins.
 func _unit_combos(offers: Array[Node2D], gold: int, army: Array) -> Array:
 	var picks: Array[Node2D] = []
@@ -224,7 +234,7 @@ func _unit_combos(offers: Array[Node2D], gold: int, army: Array) -> Array:
 			if combo.size() < MAX_UNITS_BOUGHT:
 				more.append(combo + [card])
 		combos.append_array(more)
-	# One of each distinct multiset (stacks repeat), affordable, upkeep covered.
+	# One of each distinct multiset (stacks repeat), affordable, resource costs covered.
 	var seen := {}
 	var out: Array = []
 	for combo: Array in combos:
@@ -237,7 +247,7 @@ func _unit_combos(offers: Array[Node2D], gold: int, army: Array) -> Array:
 		var spend := 0
 		for id: String in ids:
 			spend += _cost(id)
-		if spend <= gold and (ids.is_empty() or _upkeep_fits(army + ids)):
+		if spend <= gold and (ids.is_empty() or _costs_fit(army + ids)):
 			out.append([spend, combo])
 	out.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0])
 	var sets: Array = out.map(func(e: Array) -> Array: return e[1])
@@ -295,11 +305,11 @@ func _buy_economy(shop: Node) -> bool:
 	return true
 
 # Gold worth per turn a building id adds at the best cell open to it (its yield and the bonuses
-# it gives and gets, less its upkeep), or LAUNCH_VALUE for a Launch Site; 0 if it has nowhere to
-# go (cells left over after the buildings already in hand) or the town can't upkeep it.
+# it gives and gets), or LAUNCH_VALUE for a Launch Site; 0 if it has nowhere to go (cells left
+# over after the buildings already in hand) or the stockpile can't pay its resource cost.
 func _building_value(id: String, hand: Array[String]) -> float:
 	var data: Dictionary = CardData.get_all().get(id, {})
-	if not GameState.lacking_resources(id).is_empty():
+	if not _lacking_with_chops(GameState.cost_of(id)).is_empty():
 		return 0.0
 	var cells := _open_cells(id)
 	var queued := hand.filter(func(h: String) -> bool: return CardData.get_type(h) == "Building").size()
@@ -310,10 +320,10 @@ func _building_value(id: String, hand: Array[String]) -> float:
 	var best := 0.0
 	for c: Vector2i in cells:
 		best = maxf(best, _worth(GameState.yield_delta(id, c)))
-	return best - _worth(data.get("upkeep", {}))
+	return best
 
 # Gold worth per turn one more worker adds in the best free slot (not counting slots the
-# workers in hand will take), less its upkeep; 0 if there's no slot.
+# workers in hand will take); 0 if there's no slot.
 func _worker_value(hand: Array[String]) -> float:
 	var gains: Array[float] = []
 	for t: Dictionary in GameState.tiles:
@@ -328,29 +338,31 @@ func _worker_value(hand: Array[String]) -> float:
 	var queued := hand.count(CardData.WORKER_ID)
 	if gains.size() <= queued:
 		return 0.0
-	var upkeep: Dictionary = CardData.get_all().get(CardData.WORKER_ID, {}).get("upkeep", {})
-	return gains[queued] - _worth(upkeep)
+	return gains[queued]
 
-# Gold worth of yield amounts (card data keys): coin and science 1 each, a resource its sell
-# value (a surplus sells after combat).
+# Gold worth of yield amounts (card data keys): coin and science 1 each, a resource its
+# BattleSim.RESOURCE_WORTH.
 static func _worth(amounts: Dictionary) -> float:
 	var worth := 0.0
 	for k: String in amounts:
-		var each := 1.0 if k == "coin" or k == "science" else float(GameState.sell_value(k))
+		var each := 1.0 if k == "coin" or k == "science" else float(BattleSim.RESOURCE_WORTH.get(k, 0))
 		worth += each * int(amounts[k])
 	return worth
 
 # Explored town cells building id could go on now, from GameState (the town isn't loaded in
-# the shop): dry, no tree, no building, and its "placement" if any.
+# the shop): dry, no building, no tree (but a forest for a "forest" placement), and its
+# "placement" if any.
 static func _open_cells(id: String) -> Array[Vector2i]:
+	var placement: String = CardData.get_all().get(id, {}).get("placement", "")
 	var blocked := {}
 	for t: Dictionary in GameState.tiles:
 		blocked[Vector2i(t["x"], t["y"])] = true
 	for t: Dictionary in GameState.town_trees:
-		blocked[Vector2i(int(t["x"]), int(t["y"]))] = true
+		var c := Vector2i(int(t["x"]), int(t["y"]))
+		if placement != "forest":
+			blocked[c] = true
 	for w: Dictionary in GameState.town_water:
 		blocked[Vector2i(int(w["x"]), int(w["y"]))] = true
-	var placement: String = CardData.get_all().get(id, {}).get("placement", "")
 	var out: Array[Vector2i] = []
 	for e: Dictionary in GameState.explored:
 		var c := Vector2i(int(e["x"]), int(e["y"]))
@@ -359,16 +371,16 @@ static func _open_cells(id: String) -> Array[Vector2i]:
 	return out
 
 static func _cost(id: String) -> int:
-	return int(CardData.get_all().get(id, {}).get("cost", 0))
+	return int(CardData.get_all().get(id, {}).get("storeCost", 0))
 
-# Whether the town's resources cover the upkeep of units ids (those not on the battlefield
-# yet: battle_units are already counted in available_resources).
-func _upkeep_fits(ids: Array) -> bool:
+# Whether the stockpile covers the resource costs of units ids not on the battlefield yet
+# (battle_units were paid for when placed).
+func _costs_fit(ids: Array) -> bool:
 	var all := CardData.get_all()
 	var avail := GameState.available_resources()
 	var placed := GameState.battle_units.size()
 	for i in range(placed, ids.size()):
-		var up: Dictionary = all.get(ids[i], {}).get("upkeep", {})
+		var up: Dictionary = all.get(ids[i], {}).get("resourceCost", {})
 		for r: String in up:
 			avail[r] = int(avail.get(r, 0)) - int(up[r])
 			if int(avail[r]) < 0:
@@ -377,24 +389,29 @@ func _upkeep_fits(ids: Array) -> bool:
 
 # --- Town ---
 #
-# Puts each building where it adds the most yield (exploring a cell for it if none is open),
-# and each worker where it adds the most; then explores (see _explore_more) and chops every
-# explored forest (free gold, and room to build).
+# Answers the offers due (see _pick_offers), puts each building where it adds the most yield
+# (exploring a cell for it if none is open), and each worker where it adds the most; then
+# explores (see _explore_more), deploys units, and chops forests while that completes a
+# building offer or open land is short (the rest are kept for Lumber Camps).
 
-# Exploring: a forest is worth exploring to chop while it costs less than CHOP_GOLD; more land
-# is explored while fewer than MIN_OPEN_CELLS cells are open to build on; both keep
-# EXPLORE_RESERVE gold for the next shop. Land next to water (farms) or on a hill (mines)
-# counts as EXPLORE_TERRAIN_BONUS gold cheaper. Exploring moves the enemies' side out (they
-# spawn on explorable ground), so a cell is only explored if the next battle, simulated,
-# doesn't fare worse for it (see _safe_to_explore).
+# Exploring (food): a forest while the forests at hand can't make a building offer, more land
+# while fewer than MIN_OPEN_CELLS cells are open to build on; both keep EXPLORE_FOOD_RESERVE
+# food. Land next to water (farms) or on a hill (mines) is preferred. Exploring moves the
+# enemies' side out (they spawn on explorable ground), so a cell is only explored if the next
+# battle, simulated, doesn't fare worse for it (see _safe_to_explore).
 const MIN_OPEN_CELLS := 3
-const EXPLORE_RESERVE := 10
+const EXPLORE_FOOD_RESERVE := 2
 const EXPLORE_TERRAIN_BONUS := 2.0
+
 
 func _play_town(town: Node) -> void:
 	var grid: Grid = town.get("_grid")
 	var hand: HandManager = town.get("_hand")
+	await _until(func() -> bool: return town.get("_turn_started"), "turn start")
+	await _pick_offers(town)
 	for card in _hand_cards(hand, "Building"):
+		while GameState.lacking_resources(card.card_id).has("lumber") and _chop_one(town, grid):
+			await _pause(0.1 + _step)
 		var c := _best_build_cell(grid, card.card_id)
 		if c == Grid.NO_CELL and _explore_for(town, grid, card.card_id):
 			c = _best_build_cell(grid, card.card_id)
@@ -407,27 +424,73 @@ func _play_town(town: Node) -> void:
 			town.call("place_card", card, c)
 			await _pause(0.1 + _step)
 	await _explore_more(town, grid)
-	for c: Vector2i in grid.trees:
-		if grid.is_explored(c) and GameState.chop_turns_left(c) == 0:
-			town.call("_on_chop_requested", c)
+	# Units are deployed in town (the battlefield only rearranges them, see _arrange): each on
+	# the explored ground nearest the center with room.
+	for card in _hand_cards(hand, "Unit"):
+		var c := _deploy_cell(grid)
+		if c != Grid.NO_CELL:
+			town.call("place_card", card, c)  # refused (stays in hand) if resources run short
+			await _pause(0.1 + _step)
+	while (_chop_completes_offer() or _open_land(grid) < MIN_OPEN_CELLS) and _chop_one(town, grid):
+		await _pause(0.1 + _step)
+		await _pick_offers(town)
 	await _pause(0.2 + _step)
+	if not GameState.is_combat_turn():
+		_log("turn %3d  no combat (next on turn %d)  gold %4d  science %4d  launch %2d/%d  buildings %2d  workers %2d  explored %3d  food %3d  lumber %3d" % [
+			GameState.turn, GameState.next_combat_turn(), GameState.gold, GameState.science,
+			GameState.launch_progress, GameState.LAUNCH_GOAL, GameState.tiles.size(), _workers(),
+			GameState.explored.size(), _food(), _lumber()])
+	var turn := GameState.turn
+	var combat := GameState.is_combat_turn()
 	town.call("_on_done_button_pressed")
+	if combat:
+		return
+	# No combat: the next turn starts in this same town (or the run is won and the scene changes).
+	await _until(func() -> bool:
+		return GameState.turn != turn or get_tree().current_scene != town, "turn end")
+	if get_tree().current_scene != town:
+		return
+	if GameState.turn > _max_turns:
+		_finish(2, "turn limit reached")
+		return
+	await _play_town(town)
 
-# Explores, cheapest first: forests that pay for themselves once chopped (CHOP_GOLD), then land
-# while too few cells are open to build on (MIN_OPEN_CELLS), keeping EXPLORE_RESERVE gold.
+# Answers every open offer (see Town._show_next_offer): a unit or worker offer takes the
+# priciest card (the strongest, as the shop prices them); a building offer takes the building worth the most
+# (see _building_value), or is skipped if none is worth anything.
+func _pick_offers(town: Node) -> void:
+	while town.get("_offer") != null:
+		var cards: Array = town.get("_offer_cards")
+		var units: bool = GameState.OFFER_TYPES[town.get("_offer_resource")].has("Unit")
+		var best := ""
+		var best_value := 0.0
+		for card: Node2D in cards:
+			var value := float(_cost(card.card_id)) if units else _building_value(card.card_id, GameState.hand_cards)
+			if value > best_value:
+				best = card.card_id
+				best_value = value
+		_debug("offer %s: %s" % [cards.map(func(c: Node2D) -> String: return c.card_id), best if best != "" else "skip"])
+		if best != "":
+			town.call("take_offer", best)
+		else:
+			town.call("skip_offer")
+		await _pause(0.1 + _step)
+
+# Explores, best first (see above), keeping EXPLORE_FOOD_RESERVE food.
 func _explore_more(town: Node, grid: Grid) -> void:
 	var refused := {}  # cells the battle check turned down: not worth simulating again
 	while true:
 		var best := Grid.NO_CELL
 		var best_score := INF
 		var land := _open_land(grid) < MIN_OPEN_CELLS
+		var wood := _lumber() + GameState.CHOP_LUMBER * _choppable(grid).size() < GameState.OFFER_THRESHOLD
 		for c in _explorable(grid):
 			if refused.has(c) or grid.has_water(c):
 				continue
 			var cost: int = town.call("_explore_cost", c)
 			var score := float(cost)
 			if grid.has_tree(c):
-				if cost >= GameState.CHOP_GOLD:
+				if not wood:
 					continue
 			elif land:
 				if GameState.cell_is(c, "water"):
@@ -436,7 +499,7 @@ func _explore_more(town: Node, grid: Grid) -> void:
 					score -= EXPLORE_TERRAIN_BONUS
 			else:
 				continue
-			if GameState.gold >= cost + EXPLORE_RESERVE and score < best_score:
+			if _food() >= cost + EXPLORE_FOOD_RESERVE and score < best_score:
 				best = c
 				best_score = score
 		if best == Grid.NO_CELL:
@@ -483,13 +546,13 @@ static func _hand_cards(hand: HandManager, type: String) -> Array[Node2D]:
 			out.append(n)
 	return out
 
-# The explored cell building id adds the most yield on (and the town can upkeep it there),
+# The explored cell building id adds the most yield on (if the stockpile pays its cost),
 # nearest the center on ties; NO_CELL if none.
 static func _best_build_cell(grid: Grid, id: String) -> Vector2i:
 	var best := Grid.NO_CELL
 	var best_score := -INF
 	for c: Vector2i in grid.explored:
-		if not grid.can_build(c, id) or not GameState.lacking_resources(id, c).is_empty():
+		if not grid.can_build(c, id) or not GameState.lacking_resources(id).is_empty():
 			continue
 		var gain := 0
 		for v: int in GameState.yield_delta(id, c).values():
@@ -500,20 +563,70 @@ static func _best_build_cell(grid: Grid, id: String) -> Vector2i:
 			best_score = score
 	return best
 
-# Explores the cheapest explorable cell building id could then stand on, if the gold covers
+# Explores the cheapest explorable cell building id could then stand on, if the food covers
 # it. True if it explored one.
 static func _explore_for(town: Node, grid: Grid, id: String) -> bool:
 	var placement: String = CardData.get_all().get(id, {}).get("placement", "")
 	var best := Grid.NO_CELL
 	var best_cost := 0
 	for c: Vector2i in _explorable(grid):
-		if grid.has_water(c) or grid.has_tree(c) or (placement != "" and not GameState.cell_is(c, placement)):
+		if grid.has_water(c) or grid.has_tree(c) != (placement == "forest") \
+				or (placement not in ["", "forest"] and not GameState.cell_is(c, placement)):
 			continue
 		var cost: int = town.call("_explore_cost", c)
 		if best == Grid.NO_CELL or cost < best_cost:
 			best = c
 			best_cost = cost
-	return best != Grid.NO_CELL and GameState.gold >= best_cost and town.call("explore", best)
+	return best != Grid.NO_CELL and _food() >= best_cost and town.call("explore", best)
+
+static func _food() -> int:
+	return int(GameState.available_resources()["food"])
+
+# Whether one more chop brings the Lumber to a building offer (see GameState.OFFER_THRESHOLD).
+static func _chop_completes_offer() -> bool:
+	var after := _lumber() + GameState.CHOP_LUMBER
+	return _lumber() < GameState.OFFER_THRESHOLD and after >= GameState.OFFER_THRESHOLD
+
+static func _lumber() -> int:
+	return int(GameState.available_resources()["lumber"])
+
+# Explored forests with no building (a Lumber Camp stands on one) that could be chopped.
+static func _choppable(grid: Grid) -> Array[Vector2i]:
+	var out: Array[Vector2i] = []
+	for c: Vector2i in grid.trees:
+		if grid.is_explored(c) and not grid.tiles.has(c):
+			out.append(c)
+	return out
+
+# Chops the explored forest nearest the center for lumber. False if there's none.
+static func _chop_one(town: Node, grid: Grid) -> bool:
+	var cells := _choppable(grid)
+	if cells.is_empty():
+		return false
+	cells.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
+		return grid.distance_from_center(a) < grid.distance_from_center(b))
+	town.call("_on_chop_requested", cells[0])
+	return true
+
+# Resources in cost the stockpile lacks even after chopping every explored forest (from
+# GameState: the town isn't loaded in the shop).
+static func _lacking_with_chops(cost: Dictionary) -> Array[String]:
+	var have := GameState.available_resources()
+	var trees := {}
+	for t: Dictionary in GameState.town_trees:
+		trees[Vector2i(int(t["x"]), int(t["y"]))] = true
+	for t: Dictionary in GameState.tiles:
+		trees.erase(Vector2i(t["x"], t["y"]))
+	var forests := 0
+	for e: Dictionary in GameState.explored:
+		if trees.has(Vector2i(int(e["x"]), int(e["y"]))):
+			forests += 1
+	have["lumber"] = int(have["lumber"]) + GameState.CHOP_LUMBER * forests
+	var out: Array[String] = []
+	for r: String in cost:
+		if int(have.get(r, 0)) < int(cost[r]):
+			out.append(r)
+	return out
 
 static func _explorable(grid: Grid) -> Array[Vector2i]:
 	var out: Array[Vector2i] = []
@@ -523,8 +636,8 @@ static func _explorable(grid: Grid) -> Array[Vector2i]:
 				out.append(c + d)
 	return out
 
-# The building with a free worker slot a worker adds the most yield to (and the town can upkeep
-# it there); NO_CELL if none.
+# The building with a free worker slot a worker adds the most yield to (if the stockpile pays
+# the worker's cost); NO_CELL if none.
 static func _best_worker_cell(grid: Grid) -> Vector2i:
 	var best := Grid.NO_CELL
 	var best_gain := -INF
@@ -550,11 +663,6 @@ const HOLDS := [[0.0, 0.0], [0.0, 10.0], [5.0, 15.0]]
 
 func _play_battle(field: Node) -> void:
 	var grid: BattleGrid = field.get("_grid")
-	var hand: HandManager = field.get("_hand")
-	for card in _hand_cards(hand, "Unit"):
-		var c := _front_cell(grid)
-		if c != BattleGrid.NO_CELL:
-			field.call("place_card", card, c)  # refused (stays in hand) if upkeep runs short
 	var predicted := await _arrange(grid)
 	GameState.battle_units = grid.units_to_state()
 	var units := grid.units.size()
@@ -564,10 +672,11 @@ func _play_battle(field: Node) -> void:
 	var modal: Control = field.get_node("UI/SummaryModal")
 	await _until(func() -> bool: return modal.visible and not field.get("_settling"), "battle", BATTLE_TIMEOUT)
 	var result: String = (field.get_node("UI/SummaryModal/MarginContainer/VBox/ResultLabel") as Label).text
-	_log("turn %3d  %-11s (sim: %-4s) units %2d vs %2d  hp %2d  gold %4d  science %4d  launch %2d/%d  buildings %2d  workers %2d  explored %3d" % [
+	_log("turn %3d  %-11s (sim: %-4s) units %2d vs %2d  hp %2d  gold %4d  science %4d  launch %2d/%d  buildings %2d  workers %2d  explored %3d  food %3d  lumber %3d" % [
 		GameState.turn, result, "win" if predicted.get("victory", false) else "loss", units, enemies,
 		GameState.hp, GameState.gold, GameState.science, GameState.launch_progress,
-		GameState.LAUNCH_GOAL, GameState.tiles.size(), _workers(), GameState.explored.size()])
+		GameState.LAUNCH_GOAL, GameState.tiles.size(), _workers(), GameState.explored.size(),
+		_food(), _lumber()])
 	await _pause(_step * 3)  # headed: time to read the summary
 	field.call("_on_return_to_shop_pressed")
 
@@ -610,24 +719,15 @@ static func _workers() -> int:
 static func _range_of(id: String) -> int:
 	return int(CardData.get_all().get(id, {}).get("range", 1))
 
-# The free player-side cell nearest the enemies' center; NO_CELL if none.
-static func _front_cell(grid: BattleGrid) -> Vector2i:
-	var target := Vector2.ZERO
-	for c: Vector2i in grid.enemies:
-		target += Vector2(c)
-	if not grid.enemies.is_empty():
-		target /= grid.enemies.size()
-	var best := BattleGrid.NO_CELL
-	var best_d := INF
-	for y in BattleGrid.GRID_ROWS:
-		for x in BattleGrid.GRID_COLS:
-			var c := Vector2i(x, y)
-			if not grid.is_player_side(c) or not grid.is_free(c):
-				continue
-			var d := Vector2(c).distance_squared_to(target)
-			if d < best_d:
-				best = c
-				best_d = d
+# Explored town cell nearest the center a unit can be deployed on (see Grid.deploy_cell), or
+# NO_CELL.
+static func _deploy_cell(grid: Grid) -> Vector2i:
+	var best := Grid.NO_CELL
+	for c: Vector2i in grid.explored:
+		if grid.deploy_cell(c, grid.cell_screen_center(c)) == Grid.NO_CELL:
+			continue
+		if best == Grid.NO_CELL or grid.distance_from_center(c) < grid.distance_from_center(best):
+			best = c
 	return best
 
 # --- Helpers ---

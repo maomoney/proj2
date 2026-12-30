@@ -62,11 +62,9 @@ var _deal_tween: Tween = null
 static func show_all(_card_id: String) -> bool:
 	return true
 
-static func town_filter(card_id: String) -> bool:
-	return CardData.get_type(card_id) != "Unit"
-
-static func battle_filter(card_id: String) -> bool:
-	return CardData.get_type(card_id) == "Unit"
+# The battlefield's: units are deployed from the town, so nothing shows there.
+static func no_cards(_card_id: String) -> bool:
+	return false
 
 var _parent: Node2D
 var _top_layer: CanvasLayer
@@ -363,9 +361,10 @@ func _restack() -> void:
 				unhover(n)
 
 # A loose card (and any it carried in) arrived at its slot: it joins the end of its stack.
-func _settle(card: Node2D) -> void:
-	if not is_instance_valid(card) or not hand_nodes.has(card):
+func _settle(card_ref) -> void:  # untyped: the card may be freed (placed) before it settles
+	if not is_instance_valid(card_ref) or not hand_nodes.has(card_ref):
 		return
+	var card: Node2D = card_ref
 	var group: Array[Node2D] = [card]
 	for n in hand_nodes:
 		if _carrier(n) == card:
