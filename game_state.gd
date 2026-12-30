@@ -53,8 +53,8 @@ const START_PACKAGES: Dictionary = {
 	"builders": {
 		"name": "Builders",
 		"plan": "A strong economy from the start",
-		"hand": ["farm", "farm", "lumber_camp", "worker", "clubman"],
-		"techs": [],
+		"hand": ["farm", "copper_mine", "lumber_camp", "worker", "clubman"],
+		"techs": ["bronze_working"],
 		"resources": {"lumber": 2},
 	},
 }
@@ -89,14 +89,19 @@ var town_trees: Array = []
 var town_water: Array = []
 # Lumber a forest gives when chopped down (Chop in the cell panel), at once.
 const CHOP_LUMBER := 3
-# Offers: when the stockpile holds OFFER_THRESHOLD of a resource in OFFER_KINDS (checked as a
-# turn starts in town, and when chopping adds Lumber), OFFER_SIZE random cards of its card
-# types (OFFER_TYPES) are offered: Food for a unit or Worker, Lumber for a building. Taking one spends OFFER_THRESHOLD of it;
-# skipping keeps it, and that kind isn't offered again until the next turn.
-const OFFER_THRESHOLD := 10
+# Offers: when the stockpile holds the "threshold" of a resource in OFFERS (checked as a turn
+# starts in town, and when chopping adds Lumber), OFFER_SIZE random cards of its card "types"
+# (and, for units, of its "unit_types" if given) are offered, under its "kind". Food (any unit
+# or a Worker) and Lumber (a building) for every town; each archetype's own resource for its
+# own units: Horses (Pastures) for cavalry, Copper (Copper Mines) for melee. Taking one spends
+# the threshold; skipping keeps it, and that resource isn't offered again until the next turn.
 const OFFER_SIZE := 3
-const OFFER_KINDS: Dictionary[String, String] = {"food": "Unit or worker", "lumber": "Building"}
-const OFFER_TYPES: Dictionary = {"food": ["Unit", "Worker"], "lumber": ["Building"]}
+const OFFERS: Dictionary = {
+	"food":   {"kind": "Unit or worker", "types": ["Unit", "Worker"], "threshold": 10},
+	"lumber": {"kind": "Building", "types": ["Building"], "threshold": 10},
+	"horse":  {"kind": "Cavalry unit", "types": ["Unit"], "unit_types": ["cavalry"], "threshold": 5},
+	"copper": {"kind": "Melee unit", "types": ["Unit"], "unit_types": ["melee"], "threshold": 5},
+}
 var offers_taken := 0      # seeds each offer's draw, so a reload shows the same cards
 var offer_skipped := {}    # resource -> the turn its offer was skipped
 # The town map's view (Grid.get_view) when leaving for the battlefield, which starts from it
@@ -145,34 +150,75 @@ func building_bonus(field: String) -> int:
 		total += int(all.get(t["card_id"], {}).get(field, 0))
 	return total
 
-# Stats the town's buildings add to units of card_id's "type" (both sides'): the summed
-# "unitBonus" {"types", "atk", "def"} of every building targeting it, as {"atk", "def"}.
-func unit_bonus(card_id: String) -> Dictionary:
+# Stats the town's buildings add to units of card_id's types (both sides', see CardData.unit_types): the summed
+# "unitBonus" {"types", "atk", "def", "perWorker": {stat: n more per worker in it}} of every
+# building targeting it, as {"atk", "def"}. With holding, those of the bonuses only units
+# holding position get ("holding": true, e.g. the Drill Yard's), else the rest.
+func unit_bonus(card_id: String, holding := false) -> Dictionary:
 	var bonus := {"atk": 0, "def": 0}
-	var all := CardData.get_all()
-	var type: String = CardData.UNITS.get(card_id, {}).get("type", "")
-	for t in tiles:
-		var ub: Dictionary = all.get(t["card_id"], {}).get("unitBonus", {})
-		if ub.get("types", []).has(type):
-			for k in bonus:
-				bonus[k] += int(ub.get(k, 0))
+	for src: Array in unit_bonus_sources(card_id, holding):
+		for k in bonus:
+			bonus[k] += int(src[2][k])
 	return bonus
 
 # Where unit_bonus comes from: [building name, count, {"atk", "def"} from them all] per kind of
-# building in town giving card_id's type a bonus.
-func unit_bonus_sources(card_id: String) -> Array:
+# building in town giving card_id's type a bonus (holding: as in unit_bonus).
+func unit_bonus_sources(card_id: String, holding := false) -> Array:
 	var by_kind := {}
 	var all := CardData.get_all()
-	var type: String = CardData.UNITS.get(card_id, {}).get("type", "")
+	var types := CardData.unit_types(card_id)
 	for t in tiles:
 		var ub: Dictionary = all.get(t["card_id"], {}).get("unitBonus", {})
-		if not ub.get("types", []).has(type):
+		if not _any_in(types, ub.get("types", [])) or bool(ub.get("holding", false)) != holding:
 			continue
 		var row: Array = by_kind.get_or_add(t["card_id"], [all[t["card_id"]].get("name", t["card_id"]), 0, {"atk": 0, "def": 0}])
 		row[1] += 1
+		var per: Dictionary = ub.get("perWorker", {})
 		for k in row[2]:
-			row[2][k] += int(ub.get(k, 0))
+			row[2][k] += int(ub.get(k, 0)) + int(t.get("workers", 0)) * int(per.get(k, 0))
 	return by_kind.values()
+
+# Stats the town's buildings give a unit of card_id standing on town cell m: each kind of
+# building with a "siteBonus" {"radius", "types"/"cards" it's for (all units without), "atk",
+# "def", "range"} within radius of m (diagonals counting as 1), once per kind. {"atk", "def",
+# "range", "rows": [building name, "+1 def"] per stat given}.
+func site_bonus(card_id: String, m: Vector2i) -> Dictionary:
+	var out := {"atk": 0, "def": 0, "range": 0, "rows": []}
+	var all := CardData.get_all()
+	var types := CardData.unit_types(card_id)
+	var counted := {}
+	for t in tiles:
+		var id: String = t["card_id"]
+		var sb: Dictionary = all.get(id, {}).get("siteBonus", {})
+		if sb.is_empty() or counted.has(id):
+			continue
+		var d := Vector2i(t["x"], t["y"]) - m
+		if maxi(absi(d.x), absi(d.y)) > int(sb.get("radius", 0)):
+			continue
+		if (sb.has("types") and not _any_in(types, sb["types"])) or (sb.has("cards") and not sb["cards"].has(card_id)):
+			continue
+		counted[id] = true
+		for stat: String in ["atk", "def", "range"]:
+			var n := int(sb.get(stat, 0))
+			if n != 0:
+				out[stat] += n
+				out["rows"].append([all[id].get("name", id), "%+d %s" % [n, stat]])
+	return out
+
+# Whether any of items is in pool.
+static func _any_in(items: Array, pool: Array) -> bool:
+	return items.any(func(x) -> bool: return pool.has(x))
+
+# What the player gets for each fleeing enemy killed: the summed "fleeingKillReward" (resource
+# -> amount) of every building in town (Bounty Posts).
+func fleeing_kill_reward() -> Dictionary:
+	var out := {}
+	var all := CardData.get_all()
+	for t in tiles:
+		var reward: Dictionary = all.get(t["card_id"], {}).get("fleeingKillReward", {})
+		for r: String in reward:
+			out[r] = int(out.get(r, 0)) + int(reward[r])
+	return out
 
 # The 4 cells sharing a side with a town cell: "adjacent" doesn't include diagonals.
 const ADJACENT_DIRS: Array[Vector2i] = [Vector2i.UP, Vector2i.LEFT, Vector2i.RIGHT, Vector2i.DOWN]
@@ -684,23 +730,30 @@ func load_game() -> Dictionary:
 		"scene":            raw.get("scene", "shop"),
 	}
 
-# The resource whose offer is due (see OFFER_THRESHOLD), Food first, or "" if none is.
+# How much of resource r its offer needs (see OFFERS); 0 for a resource with no offer.
+static func offer_threshold(r: String) -> int:
+	return int(OFFERS.get(r, {}).get("threshold", 0))
+
+# The resource whose offer is due (see OFFERS), in OFFERS order (Food first), or "" if none is.
 func pending_offer() -> String:
-	for r: String in OFFER_KINDS:
-		if int(resources.get(r, 0)) >= OFFER_THRESHOLD and int(offer_skipped.get(r, 0)) < turn:
+	for r: String in OFFERS:
+		if int(resources.get(r, 0)) >= offer_threshold(r) and int(offer_skipped.get(r, 0)) < turn:
 			return r
 	return ""
 
-# The cards resource r's offer shows: up to OFFER_SIZE distinct cards of its OFFER_TYPES
-# whose techs are researched, drawn from their own seed (the same however often it's loaded).
+# The cards resource r's offer shows: up to OFFER_SIZE distinct cards of its types (and unit
+# types) whose techs are researched, drawn from their own seed (the same however often it's
+# loaded).
 func offer_cards(r: String) -> Array[String]:
 	var all := CardData.get_all()
+	var offer: Dictionary = OFFERS[r]
 	var pool: Array[String] = []
 	for id: String in all:
-		if not OFFER_TYPES[r].has(CardData.get_type(id)):
+		if not offer["types"].has(CardData.get_type(id)):
 			continue
-		var reqs: Array = all[id].get("requires", [])
-		if reqs.all(func(t: String) -> bool: return techs_researched.has(t)):
+		if offer.has("unit_types") and not _any_in(CardData.unit_types(id), offer["unit_types"]):
+			continue
+		if CardData.requirements_met(id, techs_researched):
 			pool.append(id)
 	var out: Array[String] = []
 	var rng := roll_rng(["offer", r, offers_taken])
@@ -708,9 +761,9 @@ func offer_cards(r: String) -> Array[String]:
 		out.append(pool.pop_at(rng.randi() % pool.size()))
 	return out
 
-# A card of resource r's offer was taken: OFFER_THRESHOLD of r is spent.
+# A card of resource r's offer was taken: its threshold of r is spent.
 func take_offer(r: String) -> void:
-	spend_resources({r: OFFER_THRESHOLD})
+	spend_resources({r: offer_threshold(r)})
 	offers_taken += 1
 
 func skip_offer(r: String) -> void:

@@ -189,22 +189,23 @@ func _update_tooltip(stock: Dictionary) -> void:
 	_tooltip.position = Vector2(minf(pos.x, view.x - tip_size.x), minf(pos.y, view.y - tip_size.y))
 	_tooltip.size = tip_size
 
-# A resource: how much is stored, then what's added to it after each combat, by card type.
+# A resource: how much is stored, then what's added to it each peace turn (battle turns yield
+# nothing), by card type.
 func _fill_tooltip(r: String, breakdown: Dictionary, stock: int) -> void:
 	_clear_tooltip()
 	_tooltip_row(r.capitalize(), TOOLTIP_TITLE_COLOR, "%d stored" % stock, TOOLTIP_TITLE_COLOR)
 	var per_turn: int = GameState.total_yield()[r]
-	_tooltip_row("Per turn", TOOLTIP_SECTION_COLOR, "%+d" % per_turn if per_turn != 0 else "0", TOOLTIP_YIELD_COLOR)
-	if GameState.OFFER_KINDS.has(r):  # see GameState.OFFER_THRESHOLD
-		_tooltip_row("%s offer at" % GameState.OFFER_KINDS[r], TOOLTIP_SECTION_COLOR,
-			str(GameState.OFFER_THRESHOLD), TOOLTIP_TITLE_COLOR)
+	_tooltip_row("Per peace turn", TOOLTIP_SECTION_COLOR, "%+d" % per_turn if per_turn != 0 else "0", TOOLTIP_YIELD_COLOR)
+	if GameState.OFFERS.has(r):  # see GameState.OFFERS
+		_tooltip_row("%s offer at" % GameState.OFFERS[r]["kind"], TOOLTIP_SECTION_COLOR,
+			str(GameState.offer_threshold(r)), TOOLTIP_TITLE_COLOR)
 	_tooltip_sections(breakdown)
 
 # Gold or science: what's gained per turn, from the base yield and buildings.
 func _fill_currency_tooltip(r: String, breakdown: Dictionary) -> void:
 	_clear_tooltip()
 	var per_turn := GameState.turn_yield(r)
-	_tooltip_row(r.capitalize(), TOOLTIP_TITLE_COLOR, ("%+d" if per_turn != 0 else "%d") % per_turn + " per turn", TOOLTIP_TITLE_COLOR)
+	_tooltip_row(r.capitalize(), TOOLTIP_TITLE_COLOR, ("%+d" if per_turn != 0 else "%d") % per_turn + " per peace turn", TOOLTIP_TITLE_COLOR)
 	_tooltip_sections(breakdown, GameState.base_yield(r))
 
 # The coming battle's enemies: how many in all, then a row per unit type with its count.

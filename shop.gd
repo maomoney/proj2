@@ -143,12 +143,10 @@ func _spawn_cards(count: int = _shop_size()) -> void:
 	# the other of a pair if none of one is eligible.
 	# Constraint 2: no duplicate techs.
 	# Constraint 3: skip techs already researched.
-	# Constraint 4: skip cards whose requires[] aren't all in techs_researched.
+	# Constraint 4: skip cards whose techs aren't researched (see CardData.requirements_met).
 	var eligible_ids: Array[String] = []
 	for id in all_ids:
-		var reqs: Array = CardData.get_all().get(id, {}).get("requires", [])
-		var reqs_met := reqs.all(func(r): return techs_researched.has(r))
-		if not reqs_met:
+		if not CardData.requirements_met(id, techs_researched):
 			continue
 		if CardData.get_type(id) == "Tech" and techs_researched.has(id):
 			continue

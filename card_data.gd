@@ -15,8 +15,8 @@ const SCOUT_CAMP_EXPLORE_DISCOUNT := 1
 # Yield added by the cell a building stands on: +amount on every resource it yields. Mines on
 # a hill (raised ground).
 const HILL_MINE_YIELD_BONUS := 1
-# Stats added to the player's units of the target types by each of these buildings in town
-# (enemies get none): Blacksmith, Armorer (melee, cavalry), Fletcher (ranged), Factory (gunpowder).
+# Stats added to units (both sides) of the target types by each of these buildings in town
+# (their "unitBonus"): Blacksmith, Armorer (melee, cavalry), Fletcher (ranged), Factory (gunpowder).
 const BLACKSMITH_ATK_BONUS := 1
 const ARMORER_DEF_BONUS := 1
 const FLETCHER_ATK_BONUS := 1
@@ -31,8 +31,40 @@ const BOWMAN_MASSED_ATK_BONUS := 1
 const CLUBMAN_LEVY_DEF_BONUS := 1
 # Extra attack a unit deals to fleeing enemies (its "fleeingAtkBonus"): Chariots run them down.
 const CHARIOT_FLEEING_ATK_BONUS := 3
+# Outrider: runs down enemies carrying loot (its "huntsLooters": it targets them first) and
+# deals them extra attack (its "lootAtkBonus").
+const OUTRIDER_LOOT_ATK_BONUS := 2
+# Shieldbearer: allies on the 8 cells around it +def (its "givesNeighborBonus", see
+# Battle.neighbor_bonus).
+const SHIELDBEARER_DEF_BONUS := 1
+# Watchman: buildings within this many town cells of it (diagonals counting as 1) can't be
+# looted while it lives (its "guardRadius", see Battle._guarded).
+const WATCHMAN_GUARD_RADIUS := 2
+# Ranger: extra attack while it stands in forest (its "forestAtkBonus"), and it walks through
+# forest at full speed ("forestStride").
+const RANGER_FOREST_ATK_BONUS := 2
 # Launch progress added after each combat by each Launch Site in town.
 const LAUNCH_SITE_PROGRESS := 1
+# Stables: cavalry (both sides) +atk, plus more for each worker in it (its "unitBonus" "perWorker").
+const STABLES_CAV_ATK_BONUS := 1
+const STABLES_ATK_PER_WORKER := 1
+const STABLES_WORKER_SLOTS := 2
+# Food the player gets for each fleeing enemy killed, from each Bounty Post in town (its
+# "fleeingKillReward", see Battle._kill).
+const BOUNTY_POST_FOOD := 2
+# Drill Yard: melee units (both sides) holding position (see Unit.hold_left) +def, plus more
+# with a worker in it (a "holding" unitBonus).
+const DRILL_YARD_HOLD_DEF_BONUS := 2
+const DRILL_YARD_DEF_PER_WORKER := 1
+const DRILL_YARD_WORKER_SLOTS := 1
+# A building's "siteBonus": stats for units standing on its cell, or within "radius" cells of it
+# (diagonals counting as 1), when combat starts, kept all combat (see GameState.site_bonus).
+# Once per kind of building: two Palisades around a unit add +1 def, not +2. Palisades (+def,
+# and they can't be looted: "lootProof"), Hunter's Lodges (Bowmen in its forest +atk) and
+# Archery Ranges (ranged units +range).
+const PALISADE_DEF_BONUS := 1
+const HUNTERS_LODGE_BOWMAN_ATK_BONUS := 1
+const ARCHERY_RANGE_RANGE_BONUS := 1
 
 const UNITS: Dictionary = {
 	"clubman": {
@@ -104,7 +136,7 @@ const UNITS: Dictionary = {
 		"name":        "Pikeman",
 		"description": "Medieval melee unit. +%d atk vs cav units",
 		"storeCost":        5,
-		"requires":	   ["engineering"],
+		"requires":	   ["fortification"],
 		"resourceCost": 	{},
 		"atk":			6,
 		"hp":			40,
@@ -176,6 +208,118 @@ const UNITS: Dictionary = {
 		"spriteRow": 	"1",
 		"type":			"cavalry"
 	},
+	"shieldbearer": {
+		"name":        "Shieldbearer",
+		"description": "Adjacent allies +%d def" % SHIELDBEARER_DEF_BONUS,
+		"givesNeighborBonus":	{"def": SHIELDBEARER_DEF_BONUS},
+		"storeCost":        7,
+		"requires":	   ["bronze_working"],
+		"resourceCost": 	{},
+		"atk":			1,
+		"hp":			30,
+		"def":          3,
+		"speed": 		1,
+		"sprite": 		"assets/units/clubman.png",
+		"spriteRes": 	"64,80",
+		"spriteFPS": 	"8",
+		"spriteRow": 	"1",
+		"type":			"melee"
+	},
+	"watchman": {
+		"name":        "Watchman",
+		"description": "Buildings within %d tiles can't be looted" % WATCHMAN_GUARD_RADIUS,
+		"guardRadius":	WATCHMAN_GUARD_RADIUS,
+		"storeCost":        8,
+		"requires":	   ["iron_working"],
+		"resourceCost": 	{},
+		"atk":			3,
+		"hp":			25,
+		"def":          1,
+		"speed": 		1,
+		"sprite": 		"assets/units/clubman.png",
+		"spriteRes": 	"64,80",
+		"spriteFPS": 	"8",
+		"spriteRow": 	"1",
+		"type":			"melee"
+	},
+	"slinger": {
+		"name":        "Slinger",
+		"description": "Ancient ranged unit. Ignores def",
+		"ignoresDef":	true,
+		"storeCost":        4,
+		"requires":	   ["archery"],
+		"resourceCost": 	{},
+		"atk":			2,
+		"hp":			10,
+		"def":          0,
+		"range":		3,  # cells
+		"speed": 		1,
+		"sprite": 		"assets/units/templates_archer.png",
+		"spriteRes": 	"64,80",
+		"spriteFPS": 	"8",
+		"spriteRow": 	"1",
+		"projectile": 	"assets/units/arrow.png",
+		"projectileFrame": 5,
+		"type": 		"ranged"
+	},
+	"ranger": {
+		"name":        "Ranger",
+		"description": "+%d atk in forest. Full speed in forest" % RANGER_FOREST_ATK_BONUS,
+		"forestAtkBonus":	RANGER_FOREST_ATK_BONUS,
+		"forestStride":	true,
+		"storeCost":        10,
+		"requires":	   ["machinery"],
+		"resourceCost": 	{},
+		"atk":			3,
+		"hp":			15,
+		"def":          0,
+		"range":		4,  # cells
+		"speed": 		1,
+		"sprite": 		"assets/units/templates_archer.png",
+		"spriteRes": 	"64,80",
+		"spriteFPS": 	"8",
+		"spriteRow": 	"1",
+		"projectile": 	"assets/units/arrow.png",
+		"projectileFrame": 5,
+		"type": 		"ranged"
+	},
+	"outrider": {
+		"name":        "Outrider",
+		"description": "Targets looters first. +%d atk vs looters" % OUTRIDER_LOOT_ATK_BONUS,
+		"huntsLooters":	true,
+		"lootAtkBonus":	OUTRIDER_LOOT_ATK_BONUS,
+		"storeCost":        6,
+		"requires":	   ["herding"],
+		"resourceCost": 	{},
+		"atk":			2,
+		"hp":			15,
+		"def":          0,
+		"speed": 		3,
+		"sprite": 		"assets/units/horseman.png",
+		"spriteRes": 	"64,80",
+		"spriteFPS": 	"12",
+		"spriteRow": 	"1",
+		"type":			"cavalry"
+	},
+	"horse_archer": {
+		"name":        "Horse Archer",
+		"description": "Cavalry and ranged unit: gets both's bonuses",
+		"storeCost":        12,
+		"requires":	   ["saddle"],
+		"resourceCost": 	{},
+		"atk":			3,
+		"hp":			22,
+		"def":          0,
+		"range":		3,  # cells
+		"speed": 		2,
+		"sprite": 		"assets/units/horseman.png",
+		"spriteRes": 	"64,80",
+		"spriteFPS": 	"8",
+		"spriteRow": 	"1",
+		"projectile": 	"assets/units/arrow.png",
+		"projectileFrame": 4,
+		"type":			["cavalry", "ranged"]  # every type it counts as (see CardData.unit_types)
+	},
 	"horseman": {
 		"name":        "Horseman",
 		"description": "Cavalry unit",
@@ -193,12 +337,31 @@ const UNITS: Dictionary = {
 		"spriteRow": 	"1",
 		"type":			"cavalry"
 	},
+	"dragoon": {
+		"name":        "Dragoon",
+		"description": "Cavalry and ranged unit: gets both's bonuses",
+		"storeCost":        18,
+		"requires":	   ["cavalry_tactics"],
+		"resourceCost": 	{},
+		"atk":			6,
+		"hp":			40,
+		"def":          2,
+		"range":		4,  # cells
+		"speed": 		2,
+		"sprite": 		"assets/units/horseman.png",
+		"spriteRes": 	"64,80",
+		"spriteFPS": 	"8",
+		"spriteRow": 	"1",
+		"projectile": 	"assets/units/arrow.png",
+		"projectileFrame": 4,
+		"type":			["cavalry", "ranged"]
+	},
 	"knight": {
 		"name":        "Knight",
 		"description": "Medieval cavalry unit",
 		"storeCost":        5,
-		"icon":    	 	Vector2i(10, 0),
 		"requires":	   ["feudalism"],
+		"icon":    	 	Vector2i(10, 0),
 		"resourceCost": 	{},
 		"atk":			12,
 		"hp":			100,
@@ -236,7 +399,7 @@ const UNITS: Dictionary = {
 		"name":        "Cannon",
 		"description": "Stronger than ballista",
 		"storeCost":        7,
-		"requires":	   ["ballistics"],
+		"requires":	   ["rifling"],
 		"icon":    	 	Vector2i(5, 0),
 		"resourceCost": 	{},
 		"atk":			8,
@@ -330,7 +493,7 @@ const UNITS: Dictionary = {
 		"spriteRow": 	"1",
 		"projectile": 	"assets/units/arrow.png",
 		"projectileFrame": 5,  # attack frame (1-based) the projectile leaves on
-		"type": 		"gunpowder"
+		"type":			["cavalry", "gunpowder"]  # the modern cavalry
 	},
 }
 
@@ -351,7 +514,7 @@ const BUILDINGS: Dictionary = {
 		"name":        	"Granary",
 		"description": 	"Surrounding Farms +%d Yield (no stacking)" % GRANARY_YIELD_BONUS,
 		"storeCost":        	18,
-		"requires":	   	["pottery"],
+		"requires":	   ["pottery"],
 		"resourceCost": 	{},
 		"adjacentBonus":	{"targets": ["farm"], "amount": GRANARY_YIELD_BONUS},
 		"sprite": 			"assets/buildings/granary2.png",
@@ -398,7 +561,7 @@ const BUILDINGS: Dictionary = {
 		"name":        	"Pasture",
 		"description": 	"Produces Horses",
 		"storeCost":        	12,
-		"requires":	   	["herding"],
+		"requires":	   ["herding"],
 		"resourceCost": 	{},
 		"icon":    	 	Vector2i(10, 3),
 		"yield": 			{"horse": 1},
@@ -411,8 +574,8 @@ const BUILDINGS: Dictionary = {
 		"name":        	"Market",
 		"description": 	"Resources sell for +%d Gold" % MARKET_SELL_BONUS,
 		"storeCost":        	24,
+		"requires":	   ["currency"],
 		"resourceCost": 	{},
-		"requires":	   	["currency"],
 		"sellBonus":		MARKET_SELL_BONUS,  # gold added to every resource's sell value
 		"sprite": 			"assets/buildings/market.png",
 		"spriteFPS": 		"4",
@@ -422,7 +585,7 @@ const BUILDINGS: Dictionary = {
 		"name":        	"Copper Mine",
 		"description": 	"Produces Copper",
 		"storeCost":        	15,
-		"requires":	   	["bronze_working"],
+		"requires":	   ["bronze_working"],
 		"resourceCost": 	{},
 		"terrainBonus":		{"hill": HILL_MINE_YIELD_BONUS},  # see GameState.TERRAIN_NAMES
 		"icon":    	 	Vector2i(10, 3),
@@ -436,7 +599,7 @@ const BUILDINGS: Dictionary = {
 		"name":        	"Iron Mine",
 		"description": 	"Produces Iron",
 		"storeCost":        	15,
-		"requires":	   	["iron_working"],
+		"requires":	   ["iron_working"],
 		"resourceCost": 	{},
 		"terrainBonus":		{"hill": HILL_MINE_YIELD_BONUS},  # see GameState.TERRAIN_NAMES
 		"icon":    	 	Vector2i(10, 3),
@@ -450,7 +613,7 @@ const BUILDINGS: Dictionary = {
 		"name":        	"Coal Mine",
 		"description": 	"Produces Coal",
 		"storeCost":        	15,
-		"requires":	   	["chemistry"],
+		"requires":	   ["steel_working"],
 		"resourceCost": 	{},
 		"terrainBonus":		{"hill": HILL_MINE_YIELD_BONUS},  # see GameState.TERRAIN_NAMES
 		"icon":    	 	Vector2i(10, 3),
@@ -464,8 +627,8 @@ const BUILDINGS: Dictionary = {
 		"name":        	"Temple",
 		"description": 	"+%d free Refresh per turn" % TEMPLE_FREE_REFRESHES,
 		"storeCost":        	20,
+		"requires":	   ["priesthood"],
 		"resourceCost": 	{},
-		"requires":	   	["priesthood"],
 		"freeRefreshes":	TEMPLE_FREE_REFRESHES,  # free shop refreshes per turn
 		"sprite": 			"assets/buildings/temple.png",
 		"spriteFPS": 		"4",
@@ -475,7 +638,7 @@ const BUILDINGS: Dictionary = {
 		"name":        	"Blacksmith",
 		"description": 	"Melee, Cav units +%d atk" % BLACKSMITH_ATK_BONUS,
 		"storeCost":        	20,
-		"requires":	   	["iron_working"],
+		"requires":	   ["iron_working"],
 		"unitBonus":		{"types": ["melee", "cavalry"], "atk": BLACKSMITH_ATK_BONUS},
 		"resourceCost": 	{},
 		"sprite": 			"assets/buildings/blacksmith.png",
@@ -486,7 +649,7 @@ const BUILDINGS: Dictionary = {
 		"name":        	"Fletcher",
 		"description": 	"Ranged units +%d atk" % FLETCHER_ATK_BONUS,
 		"storeCost":        	20,
-		"requires":	   	["engineering"],
+		"requires":	   ["engineering"],
 		"unitBonus":		{"types": ["ranged"], "atk": FLETCHER_ATK_BONUS},
 		"resourceCost": 	{},
 		"sprite": 			"assets/buildings/fletcher.png",
@@ -497,7 +660,7 @@ const BUILDINGS: Dictionary = {
 		"name":        	"Armorer",
 		"description": 	"Melee, Cav units +%d def" % ARMORER_DEF_BONUS,
 		"storeCost":        	10,
-		"requires":	   	["feudalism"],
+		"requires":	   ["feudalism"],
 		"unitBonus":		{"types": ["melee", "cavalry"], "def": ARMORER_DEF_BONUS},
 		"resourceCost": 	{},
 		"sprite": 			"assets/buildings/armorer.png",
@@ -508,7 +671,7 @@ const BUILDINGS: Dictionary = {
 		"name":        	"Treadwheel Crane",
 		"description": 	"Surrounding Mines +%d Yield (no stacking)" % CRANE_YIELD_BONUS,
 		"storeCost":        	15,
-		"requires":	   	["engineering"],
+		"requires":	   ["fortification"],
 		"adjacentBonus":	{"targets": ["copper_mine", "iron_mine", "coal_mine"], "amount": CRANE_YIELD_BONUS},
 		"resourceCost": 	{},
 		"icon":    	 	Vector2i(10, 3),
@@ -532,7 +695,7 @@ const BUILDINGS: Dictionary = {
 		"name":        	"Steel Foundry",
 		"description": 	"Produces Steel",
 		"storeCost":        	15,
-		"requires":	   	["steel_working"],
+		"requires":	   ["steel_working"],
 		"resourceCost": 	{},
 		"icon":    	 	Vector2i(10, 3),
 		"yield": 			{"steel": 3},
@@ -545,7 +708,7 @@ const BUILDINGS: Dictionary = {
 		"name":        	"Factory",
 		"description": 	"Gunpowder units +%d atk, +%d def" % [FACTORY_ATK_BONUS, FACTORY_DEF_BONUS],
 		"storeCost":        	15,
-		"requires":	   	["assembly_line"],
+		"requires":	   ["assembly_line"],
 		"unitBonus":		{"types": ["gunpowder"], "atk": FACTORY_ATK_BONUS, "def": FACTORY_DEF_BONUS},
 		"resourceCost": 	{},
 		"icon":    	 	Vector2i(10, 3),
@@ -557,8 +720,8 @@ const BUILDINGS: Dictionary = {
 		"name":        	"Pumpjack",
 		"description": 	"Produces Oil",
 		"storeCost":        	15,
+		"requires":	   ["combustion"],
 		"resourceCost": 	{},
-		"requires":	   	["combustion"],
 		"icon":    	 	Vector2i(10, 3),
 		"yield": 			{"oil": 1},
 		"yieldPerWorker":	{"oil": 1},
@@ -570,7 +733,7 @@ const BUILDINGS: Dictionary = {
 		"name":        	"Train Station",
 		"description": 	"Surrounding Farms, Mines +%d Yield (no stacking)" % TRAIN_YIELD_BONUS,
 		"storeCost":        	15,
-		"requires":	   	["steel_working"],
+		"requires":	   ["steel_working"],
 		"adjacentBonus":	{"targets": ["farm", "copper_mine", "iron_mine", "coal_mine"], "amount": TRAIN_YIELD_BONUS},
 		"resourceCost": 	{},
 		"icon":    	 	Vector2i(10, 3),
@@ -582,7 +745,7 @@ const BUILDINGS: Dictionary = {
 		"name":        	"Monastery",
 		"description": 	"Remove 1 non-tech card from Shop",
 		"storeCost":        	15,
-		"requires":	   	["theology"],
+		"requires":	   ["theology"],
 		"resourceCost": 	{},
 		"icon":    	 	Vector2i(10, 3),
 		"sprite": 			"assets/buildings/monastery.png",
@@ -593,7 +756,7 @@ const BUILDINGS: Dictionary = {
 		"name":        	"Scout Camp",
 		"description": 	"Exploring costs -%d Food" % SCOUT_CAMP_EXPLORE_DISCOUNT,
 		"storeCost":        	15,
-		"requires":	   	["saddle"],
+		"requires":	   ["cavalry_tactics"],
 		"exploreDiscount":	SCOUT_CAMP_EXPLORE_DISCOUNT,  # food off each explore
 		"resourceCost": 	{},
 		"icon":    	 	Vector2i(10, 3),
@@ -601,12 +764,78 @@ const BUILDINGS: Dictionary = {
 		"spriteFPS": 		"4",
 		"spriteRes": 		"64,64" 
 	},
+	"stables": {
+		"name":        	"Stables",
+		"description": 	"Cavalry +%d atk, +%d per worker" % [STABLES_CAV_ATK_BONUS, STABLES_ATK_PER_WORKER],
+		"storeCost":        	14,
+		"requires":	   ["saddle"],
+		"resourceCost": 	{},
+		"workerSlots":		STABLES_WORKER_SLOTS,
+		"unitBonus":		{"types": ["cavalry"], "atk": STABLES_CAV_ATK_BONUS, "perWorker": {"atk": STABLES_ATK_PER_WORKER}},
+		"sprite": 			"assets/buildings/stables.png",
+		"spriteRes": 		"64,64"
+	},
+	"bounty_post": {
+		"name":        	"Bounty Post",
+		"description": 	"+%d Food per fleeing enemy killed" % BOUNTY_POST_FOOD,
+		"storeCost":        	12,
+		"requires":	   ["herding"],
+		"resourceCost": 	{},
+		"fleeingKillReward":	{"food": BOUNTY_POST_FOOD},
+		"sprite": 			"assets/buildings/bounty_post.png",
+		"spriteRes": 		"64,64"
+	},
+	"palisade": {
+		"name":        	"Palisade",
+		"description": 	"Can't be looted. Units on or next to it +%d def" % PALISADE_DEF_BONUS,
+		"storeCost":        	8,
+		"requires":	   ["bronze_working"],
+		"resourceCost": 	{},
+		"lootProof":		true,
+		"siteBonus":		{"radius": 1, "def": PALISADE_DEF_BONUS},
+		"sprite": 			"assets/buildings/palisade.png",
+		"spriteRes": 		"64,64"
+	},
+	"drill_yard": {
+		"name":        	"Drill Yard",
+		"description": 	"Melee units holding position +%d def, +%d per worker" % [DRILL_YARD_HOLD_DEF_BONUS, DRILL_YARD_DEF_PER_WORKER],
+		"storeCost":        	15,
+		"requires":	   ["fortification"],
+		"resourceCost": 	{},
+		"workerSlots":		DRILL_YARD_WORKER_SLOTS,
+		"unitBonus":		{"types": ["melee"], "def": DRILL_YARD_HOLD_DEF_BONUS, "perWorker": {"def": DRILL_YARD_DEF_PER_WORKER}, "holding": true},
+		"sprite": 			"assets/buildings/drill_yard.png",
+		"spriteRes": 		"64,64"
+	},
+	"hunters_lodge": {
+		"name":        	"Hunter's Lodge",
+		"description": 	"Produces Food. Bowmen on it +%d atk. Must be built on a Forest" % HUNTERS_LODGE_BOWMAN_ATK_BONUS,
+		"storeCost":        	12,
+		"requires":	   ["archery"],
+		"placement":		"forest",
+		"resourceCost": 	{},
+		"yield": 			{"food": 1},
+		"yieldPerWorker":	{"food": 1},
+		"siteBonus":		{"radius": 0, "cards": ["bowman"], "atk": HUNTERS_LODGE_BOWMAN_ATK_BONUS},
+		"sprite": 			"assets/buildings/hunters_lodge.png",
+		"spriteRes": 		"64,64"
+	},
+	"archery_range": {
+		"name":        	"Archery Range",
+		"description": 	"Ranged units on or next to it +%d range" % ARCHERY_RANGE_RANGE_BONUS,
+		"storeCost":        	16,
+		"requires":	   ["machinery"],
+		"resourceCost": 	{},
+		"siteBonus":		{"radius": 1, "types": ["ranged"], "range": ARCHERY_RANGE_RANGE_BONUS},
+		"sprite": 			"assets/buildings/archery_range.png",
+		"spriteRes": 		"64,64"
+	},
 	"launch_site": {
 		"name":        	"Launch Site",
 		"description": 	"+%d Launch Progress / turn" % LAUNCH_SITE_PROGRESS,
 		"launchProgress": LAUNCH_SITE_PROGRESS,
 		"storeCost":        	1,
-		"requires":	   	["rocketry"],
+		"requires":	   ["rocketry"],
 		# "resourceCost": 	{},
 		"icon":    	 	Vector2i(10, 3),
 		"sprite": 			"assets/buildings/launch_site.png",
@@ -615,17 +844,96 @@ const BUILDINGS: Dictionary = {
 	},
 }
 
+# Three lines of five techs, one per archetype, each ending in a tech that opens Rocketry (its
+# "requiresAny": one of them is enough, see CardData.requirements_met), so each archetype gets
+# to Rocketry on its own: Horse Lords (Herding .. Mechanization), Iron Bastion (Bronze Working
+# .. Assembly Line), Arsenal (Archery .. Rifling). Their costs match tier by tier. The economy
+# line (Pottery ..) speeds up science and widens the shop but leads to no Rocketry.
 const TECHS: Dictionary = {
-	"archery": {
-		"name":        "Archery",
-		"storeCost":        7,
-	},
-	"pottery": {
-		"name":        "Pottery",
-		"storeCost":        10,
-	},
+	# Horse Lords
 	"herding": {
 		"name":        "Herding",
+		"storeCost":        10,
+	},
+	"saddle": {
+		"name":        "Horseback Riding",
+		"storeCost":        25,
+		"requires":	   ["herding"]
+	},
+	"feudalism": {
+		"name":        "Feudalism",
+		"storeCost":        50,
+		"requires":	   ["saddle"]
+	},
+	"cavalry_tactics": {
+		"name":        "Cavalry Tactics",
+		"storeCost":        90,
+		"requires":	   ["feudalism"]
+	},
+	"combustion": {
+		"name":        "Mechanization",
+		"storeCost":        200,
+		"requires":	   ["cavalry_tactics"]
+	},
+	# Iron Bastion
+	"bronze_working": {
+		"name":        "Bronze Working",
+		"storeCost":        10,
+	},
+	"iron_working": {
+		"name":        "Iron Working",
+		"storeCost":        25,
+		"requires":	   ["bronze_working"]
+	},
+	"fortification": {
+		"name":        "Fortification",
+		"storeCost":        50,
+		"requires":	   ["iron_working"]
+	},
+	"steel_working": {
+		"name":        "Steel Working",
+		"storeCost":        90,
+		"requires":	   ["fortification"]
+	},
+	"assembly_line": {
+		"name":        "Assembly Line",
+		"storeCost":        200,
+		"requires":	   ["steel_working"]
+	},
+	# Arsenal
+	"archery": {
+		"name":        "Archery",
+		"storeCost":        10,
+	},
+	"machinery": {
+		"name":        "Machinery",
+		"storeCost":        25,
+		"requires":	   ["archery"]
+	},
+	"engineering": {
+		"name":        "Engineering",
+		"storeCost":        50,
+		"requires":	   ["machinery"]
+	},
+	"chemistry": {
+		"name":        "Chemistry",
+		"storeCost":        90,
+		"requires":	   ["engineering"]
+	},
+	"rifling": {
+		"name":        "Rifling",
+		"storeCost":        200,
+		"requires":	   ["chemistry"]
+	},
+	# Any line's last tech
+	"rocketry": {
+		"name":        "Rocketry",
+		"storeCost":        500,
+		"requiresAny":	   ["combustion", "assembly_line", "rifling"]
+	},
+	# Economy
+	"pottery": {
+		"name":        "Pottery",
 		"storeCost":        10,
 	},
 	"writing": {
@@ -651,88 +959,17 @@ const TECHS: Dictionary = {
 		"requires":	   ["currency"],
 		"additionalCards": 1
 	},
-	"chemistry": {
-		"name":        "Chemistry",
-		"storeCost":        80,
-		"requires":	   ["paper"]
-	},
-	"steel_working": {
-		"name":        "Steel Working",
-		"storeCost":        120,
-		"requires":	   ["chemistry","engineering"]
-	},
-	"combustion": {
-		"name":        "Combustion",
-		"storeCost":        200,
-		"requires":	   ["steel_working","rifling"]
-	},
-	"rocketry": {
-		"name":        "Rocketry",
-		"storeCost":        500,
-		"requires":	   ["combustion","assembly_line"]
-	},
-	"bronze_working": {
-		"name":        "Bronze Working",
-		"storeCost":        20,
-		"requires":	   ["pottery"]
-	},
-	"iron_working": {
-		"name":        "Iron Working",
-		"storeCost":        40,
-		"requires":	   ["bronze_working"]
-	},
-	"machinery": {
-		"name":        "Machinery",
-		"storeCost":        40,
-		"requires":	   ["bronze_working","archery"]
-	},
-	"engineering": {
-		"name":        "Engineering",
-		"storeCost":        80,
-		"requires":	   ["machinery","iron_working"]
-	},
-	"ballistics": {
-		"name":        "Ballistics",
-		"storeCost":        120,
-		"requires":	   ["engineering"]
-	},
-	"rifling": {
-		"name":        "Rifling",
-		"storeCost":        180,
-		"requires":	   ["ballistics","chemistry"],
-	},
-	"assembly_line": {
-		"name":        "Assembly Line",
-		"storeCost":        200,
-		"requires":	   ["rifling","steel_working"],
-	},
-	"saddle": {
-		"name":        "Saddle",
-		"storeCost":        20,
-		"requires":	   ["herding"]
-	},
-	"feudalism": {
-		"name":        "Feudalism",
-		"storeCost":        80,
-		"requires":	   ["saddle","iron_working"]
+	"theology": {
+		"name":        "Theology",
+		"storeCost":        100,
+		"requires":	   ["priesthood"]
 	},
 	"banking": {
 		"name":        "Banking",
 		"storeCost":        120,
-		"requires":	   ["feudalism","paper"],
+		"requires":	   ["paper"],
 		"additionalCards": 1
 	},
-	"economics": {
-		"name":        "Economics",
-		"storeCost":        200,
-		"requires":	   ["banking"],
-		"additionalCards": 1
-	},
-	"theology": {
-		"name":        "Theology",
-		"storeCost":        100,
-		"requires":	   ["feudalism","priesthood"]
-	}
 }
 const WORKERS: Dictionary = {
 	"worker": {
@@ -745,13 +982,16 @@ const WORKERS: Dictionary = {
 		"spriteFPS": 	"4",
 	},
 }
-# Workers a building can hold, if it has a "yieldPerWorker" (others hold none).
+# Workers a building can hold, if it has a "yieldPerWorker" (others hold none, unless their
+# "workerSlots" says otherwise).
 const MAX_WORKERS := 3
 const WORKER_ID := "worker"  # the worker card placed in buildings
 
-# How many workers building card_id can hold: MAX_WORKERS if it has a yieldPerWorker, else 0.
+# How many workers building card_id can hold: its "workerSlots", else MAX_WORKERS if it has a
+# yieldPerWorker, else 0.
 static func worker_slots(card_id: String) -> int:
-	return MAX_WORKERS if not BUILDINGS.get(card_id, {}).get("yieldPerWorker", {}).is_empty() else 0
+	var data: Dictionary = BUILDINGS.get(card_id, {})
+	return int(data.get("workerSlots", MAX_WORKERS if not data.get("yieldPerWorker", {}).is_empty() else 0))
 
 # Extra cards the shop offers each turn for the researched techs: their "additionalCards".
 static func additional_cards(techs_researched: Array) -> int:
@@ -815,6 +1055,31 @@ static func sprite_row(data: Dictionary) -> int:
 		return row
 	push_warning("Invalid spriteRow '%s', using 0" % str(row))
 	return 0
+
+# Whether card_id's techs are all researched: every one in its "requires", and at least one in
+# its "requiresAny" if it has one (Rocketry: any line's last tech).
+static func requirements_met(card_id: String, researched: Array) -> bool:
+	var data: Dictionary = get_all().get(card_id, {})
+	if not data.get("requires", []).all(func(t: String) -> bool: return researched.has(t)):
+		return false
+	var any: Array = data.get("requiresAny", [])
+	return any.is_empty() or any.any(func(t: String) -> bool: return researched.has(t))
+
+# The techs card_id needs, all of "requires" then "requiresAny".
+static func prerequisites(card_id: String) -> Array:
+	var data: Dictionary = get_all().get(card_id, {})
+	return data.get("requires", []) + data.get("requiresAny", [])
+
+# The unit types card_id counts as: its "type", a String or (for a unit of several kinds, e.g.
+# the Horse Archer) an Array. [] for none.
+static func unit_types(card_id: String) -> Array[String]:
+	var out: Array[String] = []
+	var t = UNITS.get(card_id, {}).get("type", "")
+	if t is Array:
+		out.assign(t)
+	elif str(t) != "":
+		out.append(str(t))
+	return out
 
 static func get_type(card_id: String) -> String:
 	if UNITS.has(card_id):     return "Unit"

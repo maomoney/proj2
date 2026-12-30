@@ -8,7 +8,7 @@ const GRID_SCENE := preload("res://grid.tscn")
 const DRAG_THRESHOLD := 4.0
 const BOX_FILL := Color(1.0, 1.0, 1.0, 0.1)
 const BOX_LINE := Color.WHITE
-# After combat, with the summary open, the turn's HP loss, yields and launch progress come in
+# After combat, with the summary open, the turn's HP loss and launch progress come in
 # one step at a time, SETTLE_INTERVAL apart, each with a float text rising toward its gold row
 # label from FLOAT_TEXT_DROP below it, the label counting over COUNT_T.
 const SETTLE_INTERVAL := 0.5
@@ -431,9 +431,11 @@ func _on_done_button_pressed() -> void:
 	_battle.finished.connect(_on_battle_finished)
 	_battle.looted.connect(_on_looted.bind(-1))
 	_battle.loot_returned.connect(_on_looted.bind(1))
+	_battle.bounty_paid.connect(_on_looted.bind(1))
 	_battle.start(_grid, _grid.units.values(), _grid.enemies.values())
 
-# Loot an enemy took (sign -1) or gave back on dying (sign 1), by key: gold, science and
+# Loot an enemy took (sign -1) or gave back on dying (sign 1), or the bounty a fleeing one paid
+# on dying (sign 1), by key: gold, science and
 # stockpiled resources taken from or returned to the player's at once, each with a float text
 # over the unit, stacked upward.
 func _on_looted(u: Unit, amounts: Dictionary, sign_: int) -> void:
@@ -463,15 +465,13 @@ func _on_battle_finished(victory: bool, player_left: int, enemy_left: int) -> vo
 		"enemies_defeated": maxi(_enemies_at_start - enemy_left - _battle.escaped, 0)}
 	var hp_lost := GameState.hp_loss(victory, enemy_left)
 	_fill_summary(player_left, enemy_left, hp_lost)
-	# The summary opens first, then the HP loss, the turn's yields (gold, science, resources)
-	# and launch progress come in. Continue pressed meanwhile skips the rest of that (it all
+	# The summary opens first, then the HP loss and launch progress come in (a battle turn
+	# yields no gold, science or resources: only peace turns do, see Town). Continue pressed meanwhile skips the rest of that (it all
 	# still settles at once) and goes on.
 	_settling = true
 	_skip_settle = false
 	$UI/SummaryModal.show()
 	await _lose_hp(hp_lost)
-	await _collect_turn_yields()
-	await _collect_turn_resources()
 	await _add_launch_progress()
 	_settling = false
 	if _skip_settle:
@@ -507,43 +507,11 @@ func _add_launch_progress() -> void:
 	GameState.launch_progress += amount
 	await _settle_pause(SETTLE_INTERVAL)
 
-# Adds this turn's gold and science yields, each counting up on the gold row with a float text.
-# Neither goes below 0.
-func _collect_turn_yields() -> void:
-	var row: Node = $UI/GoldRow
-	for currency: String in GameState.CURRENCY_KEYS:
-		var have := GameState.science if currency == "science" else GameState.gold
-		var amount := maxi(GameState.turn_yield(currency), -maxi(have, 0))
-		if amount == 0:
-			continue
-		var label: Label = row.resource_label(currency)
-		var pos := label.get_global_rect().get_center() + Vector2(0, FLOAT_TEXT_DROP)
-		FloatText.spawn(_top_layer, pos, amount, currency == "science")
-		if currency == "science":
-			row.count_science(GameState.science, GameState.science + amount, COUNT_T)
-			GameState.science += amount
-		else:
-			row.count_gold(GameState.gold, GameState.gold + amount, COUNT_T)
-			GameState.gold += amount
-		await _settle_pause(SETTLE_INTERVAL)
-
-# Adds this turn's resource yields to the stockpile, all in one step, each with a float text by
-# its gold row label ("+ (icon) n").
-func _collect_turn_resources() -> void:
-	var row: Node = $UI/GoldRow
-	var added := GameState.add_turn_resources()
-	for r: String in added:
-		var pos: Vector2 = row.resource_label(r).get_global_rect().get_center() + Vector2(0, FLOAT_TEXT_DROP)
-		FloatText.spawn_parts(_top_layer, pos, [["+", Color.WHITE], row.resource_icon(r).texture, [str(added[r]), Color.WHITE]])
-	if not added.is_empty():
-		await _settle_pause(SETTLE_INTERVAL)
-
 # Summary modal sections under the result, in two columns so the modal fits on screen even
 # with every resource sold; each a dim heading over rows of name and right-aligned amount.
 # Left: the combat (units and enemies left, enemies escaped, HP lost), then what enemies looted
-# and what killed enemies returned (both already settled during combat). Right: the turn's
-# yield: gold and science (less what the enemies kept), each resource it yields, and launch
-# progress.
+# and what killed enemies returned, and the bounty fleeing enemies paid (all already settled
+# during combat). Right: launch progress, if any (a battle turn yields nothing else).
 func _fill_summary(player_left: int, enemy_left: int, hp_lost: int) -> void:
 	var box: VBoxContainer = $UI/SummaryModal/MarginContainer/VBox/SellBox
 	for child in box.get_children():
@@ -575,20 +543,15 @@ func _fill_summary(player_left: int, enemy_left: int, hp_lost: int) -> void:
 					left.add_child(_summary_row([_summary_label(label, Color.WHITE)],
 						int(amounts[k]) * (-1 if label == "Looted" else 1), row.resource_icon(k).texture, _summary_loot_color(k)))
 
-	var lost := _battle.loot_lost()
-	_summary_heading(right, "Total yield")
-	for currency: String in GameState.CURRENCY_KEYS:
-		var science := currency == "science"
-		right.add_child(_summary_row([_summary_label(currency.capitalize(), Color.WHITE)],
-			GameState.turn_yield(currency) - int(lost.get(currency, 0)), row.resource_icon(currency).texture,
-			FloatText.SCIENCE_COLOR if science else SUMMARY_GOLD_COLOR))
-	var yields := GameState.total_yield()
-	for r in GameState.RESOURCES:
-		if int(yields[r]) != 0:
-			right.add_child(_summary_row([_summary_label(r.capitalize(), Color.WHITE)], int(yields[r]),
-				row.resource_icon(r).texture, Color.WHITE))
+	if not _battle.bounty_total.is_empty():
+		_summary_heading(left, "Bounty")
+		for k: String in _loot_keys(_battle.bounty_total):
+			left.add_child(_summary_row([_summary_label("Fleeing killed", Color.WHITE)],
+				int(_battle.bounty_total[k]), row.resource_icon(k).texture, _summary_loot_color(k)))
+
 	var launch := GameState.launch_yield()
 	if launch > 0:
+		_summary_heading(right, "Progress")
 		right.add_child(_summary_row([_summary_label("Launch", Color.WHITE)], launch, ROCKET_TEX, LAUNCH_COLOR))
 	_align_amounts(left)
 	_align_amounts(right)

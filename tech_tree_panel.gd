@@ -3,7 +3,7 @@ class_name TechTreePanel
 
 # The tech tree, opened from its button by the menu (see MenuOverlay): every tech as a box in
 # a column by its depth (the longest chain of prerequisites before it), lines from each
-# prerequisite, colored by state: researched, available (every prerequisite researched, so the
+# prerequisite (any one of a "requiresAny" is enough), colored by state: researched, available (every prerequisite researched, so the
 # shop can offer it), or locked. Hovering a box shows the tech's cost, what it unlocks, and
 # what it requires along the bottom; otherwise the bottom shows the counts and a legend. In
 # the stats panels' style (StatsPanel). Shown over a dimmed screen; a click outside the box, or
@@ -11,7 +11,7 @@ class_name TechTreePanel
 
 signal closed
 
-const PANEL_SIZE := Vector2(620, 190)
+const PANEL_SIZE := Vector2(620, 214)
 const PAD := 12.0
 const TITLE_Y := 16.0          # baseline of the title
 const TREE_TOP := 28.0         # top of the tallest column
@@ -113,14 +113,14 @@ static func _depth_of(id: String, depth: Dictionary) -> int:
 	if depth.has(id):
 		return depth[id]
 	var d := 0
-	for req: String in CardData.TECHS[id].get("requires", []):
+	for req: String in CardData.prerequisites(id):
 		if CardData.TECHS.has(req):
 			d = maxi(d, _depth_of(req, depth) + 1)
 	depth[id] = d
 	return d
 
 static func _prereq_y(id: String, y_of: Dictionary) -> float:
-	var reqs: Array = CardData.TECHS[id].get("requires", [])
+	var reqs: Array = CardData.prerequisites(id)
 	if reqs.is_empty():
 		return 0.0
 	var sum := 0.0
@@ -132,12 +132,7 @@ func _is_researched(id: String) -> bool:
 	return _researched.has(id)
 
 func _is_available(id: String) -> bool:
-	if _is_researched(id):
-		return false
-	for req: String in CardData.TECHS[id].get("requires", []):
-		if not _is_researched(req):
-			return false
-	return true
+	return not _is_researched(id) and CardData.requirements_met(id, _researched)
 
 # Centers the panel on the screen (the viewport, whatever this control's size), shrunk to fit
 # within SCREEN_MARGIN of its edges if it's too big.
@@ -159,7 +154,7 @@ func _draw() -> void:
 		PANEL_SIZE.x, StatsPanel.TITLE_FONT_SIZE, StatsPanel.TEXT_COLOR)
 	var chain := _chain(_hovered)
 	for id: String in _rects:
-		for req: String in CardData.TECHS[id].get("requires", []):
+		for req: String in CardData.prerequisites(id):
 			if _rects.has(req):
 				var color := LINE_COLOR
 				if chain.has(id) and chain.has(req):
@@ -184,7 +179,7 @@ func _chain(id: String) -> Dictionary:
 		if out.has(t) or not CardData.TECHS.has(t):
 			continue
 		out[t] = true
-		todo.append_array(CardData.TECHS[t].get("requires", []))
+		todo.append_array(CardData.prerequisites(t))
 	return out
 
 # A line from prerequisite box a's right side to box b's left side: across, then down or up
@@ -223,10 +218,14 @@ func _draw_detail(id: String) -> void:
 	draw_string(StatsPanel.FONT, Vector2(x + 18.0, y), str(data.get("storeCost", 0)), HORIZONTAL_ALIGNMENT_LEFT, -1,
 		StatsPanel.FONT_SIZE, SCIENCE_COLOR)
 	var desc := CardData.description(id).replace("\n", ". ")
-	var reqs: Array = data.get("requires", [])
+	var tech_name := func(r: String) -> String: return str(CardData.TECHS.get(r, {}).get("name", r))
 	var needs := ""
+	var reqs: Array = data.get("requires", [])
 	if not reqs.is_empty():
-		needs = "Requires " + ", ".join(reqs.map(func(r: String) -> String: return str(CardData.TECHS.get(r, {}).get("name", r))))
+		needs = "Requires " + ", ".join(reqs.map(tech_name))
+	var any: Array = data.get("requiresAny", [])
+	if not any.is_empty():
+		needs = "Requires any of " + ", ".join(any.map(tech_name))
 	var lines := [desc if desc != "" else "Unlocks nothing new", needs]
 	for i in lines.size():
 		draw_string(StatsPanel.FONT, Vector2(PAD, y + (i + 1) * DETAIL_LINE_H), _fit(lines[i], PANEL_SIZE.x - 2.0 * PAD),

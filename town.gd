@@ -736,8 +736,8 @@ func _show_next_offer() -> void:
 	probe.free()
 	var row_w := ids.size() * card_size.x + (ids.size() - 1) * OFFER_GAP
 	var top := roundf((view.y - card_size.y) / 2.0)
-	var kind := GameState.OFFER_KINDS[r].to_lower()
-	var title := _tooltip_label("Choose a %s (%d %s)" % [kind, GameState.OFFER_THRESHOLD, r.capitalize()], Color.WHITE)
+	var kind: String = GameState.OFFERS[r]["kind"].to_lower()
+	var title := _tooltip_label("Choose a %s (%d %s)" % [kind, GameState.offer_threshold(r), r.capitalize()], Color.WHITE)
 	title.add_theme_font_size_override("font_size", OFFER_TITLE_SIZE)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	title.size = Vector2(view.x, OFFER_TITLE_SIZE)

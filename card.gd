@@ -355,7 +355,8 @@ func _draw() -> void:
 			# _icon_outline(STAT_ICONS[key], Vector2(sx, sy), stat_icon_size)
 			_text(Vector2(sx + stat_icon_size.x + 3.0, sy + 8.0), str(data[key]), FONT_SIZE, TEXT_COLOR, -1, false, DESC_FONT)
 			sy += stat_icon_size.y 
-		var type_icon: Texture2D = UNIT_TYPE_ICONS.get(data.get("type", ""))
+		var types := CardData.unit_types(card_id)
+		var type_icon: Texture2D = UNIT_TYPE_ICONS.get(types[0] if not types.is_empty() else "")
 		if type_icon != null:
 			_tex(type_icon, UNIT_TYPE_ICON_POS, UNIT_TYPE_ICON_SIZE)
 	elif type_str == "Building":

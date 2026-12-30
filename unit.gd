@@ -169,17 +169,35 @@ var move_anim_scale := 1.0
 # Card "fireRate": attack animation speed multiplier, so attacks (one per cycle) come this many
 # times as often as the default (e.g. 0.5: half as often, a cycle twice as long).
 var fire_rate := 1.0
-# Card "type" (melee, ranged, cavalry, ...), and card "atkBonus": unit type -> extra atk this
-# unit deals to units of that type (see atk_against).
-var unit_type := ""
+# Card "type": the types it counts as (melee, ranged, cavalry, ...; see CardData.unit_types),
+# and card "atkBonus": unit type -> extra atk this unit deals to units of that type (see
+# atk_against).
+var unit_types: Array[String] = []
 var atk_bonus := {}
 # Card "fleeingAtkBonus": extra atk this unit deals to fleeing enemies (see Battle._hit).
 var fleeing_atk_bonus := 0
-# Card "neighborBonus" totals from the allies around it, set by Battle when combat starts (see
-# Battle._apply_neighbor_bonuses); 0 outside combat.
+# Card "lootAtkBonus": extra atk against enemies carrying loot; "huntsLooters": it targets them
+# first (see Battle._pick_target).
+var loot_atk_bonus := 0
+var hunts_looters := false
+# Card "forestAtkBonus": extra atk on hits made from a forest cell; "forestStride": forest
+# doesn't slow it (see Battle._step).
+var forest_atk_bonus := 0
+var forest_stride := false
+# Card "ignoresDef": its hits aren't cut by the target's def (see Battle._hit).
+var ignores_def := false
+# Card "guardRadius": buildings within this many town cells of it can't be looted (see
+# Battle._guarded); 0 for none.
+var guard_radius := 0
+# Bonuses from where it stands when combat starts: its card's "neighborBonus" from the allies
+# around it and the town buildings' "siteBonus" (see Battle.position_bonus), set by Battle then;
+# 0 outside combat.
 var neighbor_atk := 0
 var neighbor_def := 0
-var neighbor_rows: Array = []  # where they come from (see Battle.neighbor_bonus)
+var range_bonus := 0
+var neighbor_rows: Array = []  # where they come from (see Battle.position_bonus)
+# Town buildings' bonuses only while holding position (hold_left > 0, e.g. Drill Yards): {"atk", "def"}.
+var hold_bonus := {"atk": 0, "def": 0}
 
 var _tex: Texture2D = null
 var _frame_size := CardData.DEFAULT_SPRITE_RES
@@ -364,15 +382,22 @@ func _load_data() -> void:
 	var bonus := GameState.unit_bonus(card_id)
 	atk += bonus["atk"]
 	def += bonus["def"]
+	hold_bonus = GameState.unit_bonus(card_id, true)
 	speed = float(data.get("speed", 0.0))
 	attack_range = int(data.get("range", MELEE_RANGE))
 	projectile_tex = _load_tex(data.get("projectile", ""))
 	release_frame = int(data.get("projectileFrame", 0)) - 1 if projectile_tex != null else -1
 	piercing = projectile_tex != null and bool(data.get("piercing", false))
 	fire_rate = maxf(0.01, float(data.get("fireRate", 1.0)))
-	unit_type = str(data.get("type", ""))
+	unit_types = CardData.unit_types(card_id)
 	atk_bonus = data.get("atkBonus", {})
 	fleeing_atk_bonus = int(data.get("fleeingAtkBonus", 0))
+	loot_atk_bonus = int(data.get("lootAtkBonus", 0))
+	hunts_looters = bool(data.get("huntsLooters", false))
+	forest_atk_bonus = int(data.get("forestAtkBonus", 0))
+	forest_stride = bool(data.get("forestStride", false))
+	ignores_def = bool(data.get("ignoresDef", false))
+	guard_radius = int(data.get("guardRadius", 0))
 	var tex := _load_tex(data.get("sprite", ""))
 	if tex == null:
 		return
@@ -443,14 +468,26 @@ func strike_time_left() -> float:
 func cycle_time_left() -> float:
 	return maxf(0.0, float(_cycle_len() - _frame) / _anim_fps() - _accum)
 
-# Attack against other: atk plus the neighbor bonus and any bonus against other's type (e.g. a
-# Spearman vs cavalry).
+# Attack against other: atk plus the position bonus, the holding bonus while holding, any
+# bonus against other's types (e.g. a Spearman vs cavalry) and against one carrying loot.
 func atk_against(other: Unit) -> int:
-	return atk + neighbor_atk + int(atk_bonus.get(other.unit_type, 0))
+	var total := atk + neighbor_atk + _holding_bonus("atk")
+	for t in other.unit_types:
+		total += int(atk_bonus.get(t, 0))
+	if not other.loot.is_empty():
+		total += loot_atk_bonus
+	return total
 
-# Defense in combat: def plus the neighbor bonus.
+# Defense in combat: def plus the position bonus and the holding bonus while holding.
 func combat_def() -> int:
-	return def + neighbor_def
+	return def + neighbor_def + _holding_bonus("def")
+
+# Attack range in combat: the card's plus the position bonus (Archery Ranges).
+func combat_range() -> int:
+	return attack_range + range_bonus
+
+func _holding_bonus(stat: String) -> int:
+	return int(hold_bonus[stat]) if hold_left > 0.0 else 0
 
 # Frames per second the current animation plays at: walking scaled by move_anim_scale,
 # attacking by fire_rate.

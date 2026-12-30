@@ -114,7 +114,7 @@ func _draw() -> void:
 		[STAT_ICONS["hp"], _hp_str(unit)],
 		[STAT_ICONS["atk"], _stat_str(int(data.get("atk", 0)), bonuses["atk"])],
 		[STAT_ICONS["def"], _stat_str(int(data.get("def", 0)), bonuses["def"])],
-		[STAT_ICONS["range"], str(unit.attack_range)],
+		[STAT_ICONS["range"], _stat_str(unit.attack_range, bonuses["range"])],
 		[STAT_ICONS["speed"], String.num(unit.speed)],
 	]
 	var y := STATS_Y
@@ -157,34 +157,48 @@ func _draw_bonuses(rows: Array, y: float) -> void:
 static func _stat_str(base: int, bonus: int) -> String:
 	return str(base + bonus) if bonus == 0 else "%d (%+d)" % [base + bonus, bonus]
 
-# u's bonuses over its card's atk and def: {"atk", "def", "rows": [label, value] each}. From
-# the town's buildings (Blacksmith, ...: both sides alike), the allies around it (its card's
-# "neighborBonus": as they stood when combat started, else as they stand now), and the extra
-# attack it deals some foes (its "atkBonus" vs types, its "fleeingAtkBonus"), which only shows
-# as rows.
+# u's bonuses over its card's atk, def and range: {"atk", "def", "range", "rows": [label,
+# value] each}. From the town's buildings (Blacksmith, ...: both sides alike; those only while
+# holding position, e.g. a Drill Yard's, count while it holds), where it stands (its card's
+# "neighborBonus" from the allies around it and the buildings' "siteBonus": as when combat
+# started, else as it stands now), and its situational effects, which only show as rows: extra
+# attack vs some foes ("atkBonus" vs types, "fleeingAtkBonus", "lootAtkBonus") or from forest,
+# ignoring def, guarding buildings.
 func _bonuses(u: Unit) -> Dictionary:
-	var out := {"atk": 0, "def": 0, "rows": []}
-	for src: Array in GameState.unit_bonus_sources(u.card_id):
-		var label: String = src[0] + (" x%d" % src[1] if src[1] > 1 else "")
-		for stat in ["atk", "def"]:
-			var amount: int = src[2][stat]
-			if amount != 0:
-				out[stat] += amount
-				out["rows"].append([label, "%+d %s" % [amount, stat]])
-	var near := {"atk": u.neighbor_atk, "def": u.neighbor_def, "rows": u.neighbor_rows}
+	var out := {"atk": 0, "def": 0, "range": 0, "rows": []}
+	for holding: bool in [false, true]:
+		for src: Array in GameState.unit_bonus_sources(u.card_id, holding):
+			var label: String = src[0] + (" x%d" % src[1] if src[1] > 1 else "")
+			if holding:
+				label += " (holding)"
+			for stat in ["atk", "def"]:
+				var amount: int = src[2][stat]
+				if amount != 0:
+					if not holding or u.hold_left > 0.0:
+						out[stat] += amount
+					out["rows"].append([label, "%+d %s" % [amount, stat]])
+	var near := {"atk": u.neighbor_atk, "def": u.neighbor_def, "range": u.range_bonus, "rows": u.neighbor_rows}
 	if not u.sim_clock and grid != null:  # before combat: as the allies stand now
-		near = Battle.neighbor_bonus(u, _allies_around(u))
+		near = Battle.position_bonus(u, _allies_around(u))
 	elif grid == null and allies_fn.is_valid():
 		var allies: Array[Unit] = []
 		allies.assign(allies_fn.call(u))
-		near = Battle.neighbor_bonus(u, allies)
-	for stat in ["atk", "def"]:
+		near = Battle.position_bonus(u, allies)
+	for stat in ["atk", "def", "range"]:
 		out[stat] += int(near[stat])
 	out["rows"].append_array(near["rows"])
 	for type: String in u.atk_bonus:
 		out["rows"].append(["Vs %s" % type, "%+d atk" % int(u.atk_bonus[type])])
 	if u.fleeing_atk_bonus != 0:
 		out["rows"].append(["Vs fleeing", "%+d atk" % u.fleeing_atk_bonus])
+	if u.loot_atk_bonus != 0:
+		out["rows"].append(["Vs looters", "%+d atk" % u.loot_atk_bonus])
+	if u.forest_atk_bonus != 0:
+		out["rows"].append(["In forest", "%+d atk" % u.forest_atk_bonus])
+	if u.ignores_def:
+		out["rows"].append(["Ignores def", ""])
+	if u.guard_radius > 0:
+		out["rows"].append(["Guards", "%d tiles" % u.guard_radius])
 	return out
 
 # u's side's units on the 8 battle cells around it.

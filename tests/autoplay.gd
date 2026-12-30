@@ -50,6 +50,10 @@ const MAX_UNITS_BOUGHT := 6
 const UNIT_SPEND_WEIGHT := 0.5
 const MIN_VALUE_PER_GOLD := 0.05
 const LAUNCH_VALUE := 50.0
+# A building that only helps in combat (a unitBonus, siteBonus, fleeingKillReward or
+# lootProof, and no yield) counts as this much gold a turn, so the bot builds some.
+const COMBAT_BUILDING_VALUE := 3.0
+const COMBAT_FIELDS := ["unitBonus", "siteBonus", "fleeingKillReward", "lootProof"]
 
 var _seed := DEFAULT_SEED
 var _max_turns := DEFAULT_MAX_TURNS
@@ -318,6 +322,8 @@ func _building_value(id: String, hand: Array[String]) -> float:
 	if int(data.get("launchProgress", 0)) > 0:
 		return LAUNCH_VALUE
 	var best := 0.0
+	if COMBAT_FIELDS.any(func(k: String) -> bool: return data.has(k)):
+		best = COMBAT_BUILDING_VALUE
 	for c: Vector2i in cells:
 		best = maxf(best, _worth(GameState.yield_delta(id, c)))
 	return best
@@ -455,13 +461,13 @@ func _play_town(town: Node) -> void:
 		return
 	await _play_town(town)
 
-# Answers every open offer (see Town._show_next_offer): a unit or worker offer takes the
+# Answers every open offer (see Town._show_next_offer): a unit offer (of any kind) takes the
 # priciest card (the strongest, as the shop prices them); a building offer takes the building worth the most
 # (see _building_value), or is skipped if none is worth anything.
 func _pick_offers(town: Node) -> void:
 	while town.get("_offer") != null:
 		var cards: Array = town.get("_offer_cards")
-		var units: bool = GameState.OFFER_TYPES[town.get("_offer_resource")].has("Unit")
+		var units: bool = GameState.OFFERS[town.get("_offer_resource")]["types"].has("Unit")
 		var best := ""
 		var best_value := 0.0
 		for card: Node2D in cards:
@@ -483,7 +489,7 @@ func _explore_more(town: Node, grid: Grid) -> void:
 		var best := Grid.NO_CELL
 		var best_score := INF
 		var land := _open_land(grid) < MIN_OPEN_CELLS
-		var wood := _lumber() + GameState.CHOP_LUMBER * _choppable(grid).size() < GameState.OFFER_THRESHOLD
+		var wood := _lumber() + GameState.CHOP_LUMBER * _choppable(grid).size() < GameState.offer_threshold("lumber")
 		for c in _explorable(grid):
 			if refused.has(c) or grid.has_water(c):
 				continue
@@ -582,10 +588,10 @@ static func _explore_for(town: Node, grid: Grid, id: String) -> bool:
 static func _food() -> int:
 	return int(GameState.available_resources()["food"])
 
-# Whether one more chop brings the Lumber to a building offer (see GameState.OFFER_THRESHOLD).
+# Whether one more chop brings the Lumber to a building offer (see GameState.offer_threshold("lumber")).
 static func _chop_completes_offer() -> bool:
 	var after := _lumber() + GameState.CHOP_LUMBER
-	return _lumber() < GameState.OFFER_THRESHOLD and after >= GameState.OFFER_THRESHOLD
+	return _lumber() < GameState.offer_threshold("lumber") and after >= GameState.offer_threshold("lumber")
 
 static func _lumber() -> int:
 	return int(GameState.available_resources()["lumber"])
