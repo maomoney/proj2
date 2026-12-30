@@ -31,3 +31,4 @@ if [ "$CODE" != "0" ]; then
 	exit "$CODE"
 fi
 echo "autoplay: passed"
+
