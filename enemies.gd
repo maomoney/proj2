@@ -1,35 +1,50 @@
 # Each battle's enemies: an army bought at random with the turn's gold budget (see budget),
-# of at most TYPES_PER_TURN unit types. Until INTRO_TURN only clubmen come; after it new unit
-# types join one by one, each from the turn FIRST_APPEARS gives it. A unit type debuting this
-# turn is always one of the types; the rest are picked at random among those that have
-# appeared, newer ones more likely (weight: 1 for the oldest, +1 for each type introduced after
-# it). One of each type is bought first, then random ones of the types the gold left covers,
-# at their shop cost; what's too little for any is unspent.
+# of at most types_per_turn unit types. Until INTRO_TURN only clubmen come; after it new unit
+# types join one by one, each from the (battle) turn FIRST_APPEARS gives it. A unit type
+# debuting this turn is always one of the types; the rest are picked at random among those that
+# have appeared, newer ones more likely (weight: 1 for the oldest, +1 for each type introduced
+# after it). One of each type is bought first, then random ones of the types the gold left
+# covers, at their COST (what they're worth in a fight, not their shop price); what's too
+# little for any is unspent. BattleGrid.spawn_enemies deploys them.
 
 const INTRO_TURN := 5
+# Unit types an army mixes: TYPES_PER_TURN, one more from MORE_TYPES_TURN on.
 const TYPES_PER_TURN := 2
+const MORE_TYPES_TURN := 15
 # Enemy gold budget on turn t: BUDGET_BASE + BUDGET_PER_TURN * (t - 1) + BUDGET_QUAD * (t - 1)^2,
 const BUDGET_BASE := 3.0
-const BUDGET_PER_TURN := 1.5
-const BUDGET_QUAD := 0.05
-# Turn each unit type first appears among the enemies (from then on it may come any turn).
+const BUDGET_PER_TURN := 1.2
+const BUDGET_QUAD := 0.04
+# Turn each unit type first appears among the enemies (from then on it may come any turn):
+# battle turns, so each debuts in a battle. Each line's units in tech order.
 const FIRST_APPEARS := {
-	"clubman":     1,
-	"bowman":      6,
-	"axeman":      14,
-	"spearman":    14,
-	"chariot":     10,
-	"swordsman":   22,
-	"horseman":    22,
-	# "pikeman":     18,
-	# "crossbowman": 20,
-	# "ballista":    22,
-	# "knight":      24,
-	# "cannon":      26,
-	# "musketman":   28,
-	# "rifleman":    30,
-	# "artillery":   32,
-	# "tank":        34,
+	"clubman":      1,
+	"slinger":      6,
+	"bowman":       9,
+	"chariot":      12,
+	"axeman":       15,
+	"spearman":     15,
+	"war_wagon":    18,
+	"warden":       18,
+	"swordsman":    21,
+	"horseman":     21,
+	"horse_archer": 24,
+	"raider":       24,
+	"pikeman":      27,
+	"crossbowman":  27,
+	"halberdier":   30,
+	"knight":       33,
+	"lancer":       33,
+	"ballista":     36,
+}
+# What each enemy unit costs out of the budget: its worth in a fight (stats and abilities),
+# so strong units with a cheap shop price (Swordsmen, Knights) don't come in floods. Shop
+# cost for any type not listed.
+const COST := {
+	"clubman": 5, "slinger": 5, "bowman": 6, "chariot": 9, "axeman": 9, "spearman": 9,
+	"war_wagon": 9, "warden": 9, "swordsman": 15, "horseman": 15, "horse_archer": 12,
+	"raider": 10, "pikeman": 13, "crossbowman": 13, "halberdier": 13, "knight": 28,
+	"lancer": 18, "ballista": 14,
 }
 
 # The gold budget of the battle on turn turn_number: the budgets of every turn since the last
@@ -69,7 +84,11 @@ static func get_enemies(turn_number: int, rng: RandomNumberGenerator = null) -> 
 		gold -= _cost(id)
 	return counts
 
-# This turn's unit types (at most TYPES_PER_TURN, see above), oldest first.
+# How many unit types the army on turn turn_number mixes (see TYPES_PER_TURN).
+static func types_per_turn(turn_number: int) -> int:
+	return TYPES_PER_TURN + (1 if turn_number >= MORE_TYPES_TURN else 0)
+
+# This turn's unit types (at most types_per_turn, see above), oldest first.
 static func _pick_types(turn_number: int, rng: RandomNumberGenerator) -> Array[String]:
 	if turn_number <= INTRO_TURN:
 		return ["clubman"]
@@ -83,18 +102,19 @@ static func _pick_types(turn_number: int, rng: RandomNumberGenerator) -> Array[S
 	for id in pool:
 		if FIRST_APPEARS[id] == turn_number:
 			picked.append(id)  # debuting this turn
-	while picked.size() < mini(TYPES_PER_TURN, pool.size()):
+	var n := types_per_turn(turn_number)
+	while picked.size() < mini(n, pool.size()):
 		var weights := PackedFloat32Array()
 		for i in pool.size():
 			weights.append(0.0 if pool[i] in picked else float(i + 1))
 		picked.append(pool[rng.rand_weighted(weights)])
-	picked.resize(mini(picked.size(), TYPES_PER_TURN))
+	picked.resize(mini(picked.size(), n))
 	picked.sort_custom(func(a: String, b: String) -> bool: return FIRST_APPEARS[a] < FIRST_APPEARS[b])
 	return picked
 
-# A unit's shop cost, the price of each enemy of its type (at least 1).
+# The price of each enemy of type id out of the budget: its COST, else its shop cost (at least 1).
 static func _cost(id: String) -> int:
-	return maxi(1, int(CardData.UNITS.get(id, {}).get("storeCost", 1)))
+	return maxi(1, int(COST.get(id, CardData.UNITS.get(id, {}).get("storeCost", 1))))
 
 # Palette swap applied to enemy sprites: source color -> enemy color.
 const PALETTE_SWAP := {

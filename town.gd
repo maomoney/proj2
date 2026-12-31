@@ -2,9 +2,11 @@ extends Node2D
 
 const GRID_SCENE := preload("res://grid.tscn")
 const GAME_FONT := preload("res://assets/game_font.tres")
-# Exploring a cell costs this much of EXPLORE_RESOURCE from the stockpile, wherever it is.
-const EXPLORE_RESOURCE := "food"
-const EXPLORE_COST := 1
+# Exploring a cell costs this much Gold, wherever it is.
+const EXPLORE_COST := 5
+const COIN_TEX := preload("res://assets/icons/coin.png")
+const FEATURE_FLOAT_RISE := 16.0  # px a found feature's reward floats above the explore cost's
+const FEATURE_COUNT_T := 0.4       # seconds the gold row counts up a feature's gold, science
 const TOOLTIP_OFFSET := Vector2(16, 16)
 const LACK_COLOR := Color(0.9, 0.25, 0.25, 1)
 # Ending a turn without combat (see _end_turn_without_combat): the gold row counts its yields
@@ -67,10 +69,18 @@ var _offer_resource := ""
 var _offer: CanvasLayer = null
 var _offer_cards: Array[Node2D] = []
 var _offer_spots: Array[Vector2] = []
+var _offer_upgrades: Array[String] = []  # an upgrade offer's upgrades (see _show_upgrade_offer)
+var _offer_track := ""  # a track bonus offer's track (see _show_track_offer)
+const UPGRADE_BOX_SIZE := Vector2(150, 80)
 # The turn's start (its offers, see _show_next_offer) is done: the town is ready to play.
 var _turn_started := false
 
+# Background gradient, top to bottom (see GradientBackground): dawn sky over the valley.
+const BG_TOP := Color(0.20, 0.30, 0.38)
+const BG_BOTTOM := Color(0.44, 0.55, 0.50)
+
 func _ready() -> void:
+	GradientBackground.add_to(self, BG_TOP, BG_BOTTOM)
 	_grid = GRID_SCENE.instantiate()
 	_grid.explore_cost_fn = _explore_cost
 	add_child(_grid)
@@ -104,6 +114,8 @@ func _ready() -> void:
 		_grid.set_elevation(GameState.town_elevation)
 		_grid.load_water(GameState.town_water)
 		_grid.load_trees(GameState.town_trees)
+	GameState.place_features()  # once per run (and for saves from before features)
+	_grid.load_features(GameState.town_features)
 	_grid.load_units(GameState.battle_units)  # after the elevation: they stand on raised ground
 	_build_explore_tooltip()
 	$UI/DoneButton.grow_horizontal = Control.GROW_DIRECTION_BEGIN  # at the right edge: grow leftward
@@ -120,6 +132,7 @@ func _ready() -> void:
 	_cell_panel.grid = _grid
 	_cell_panel.below = $UI/GoldRow
 	_cell_panel.chop_requested.connect(_on_chop_requested)
+	_cell_panel.harvest_requested.connect(_on_harvest_requested)
 	$UI.add_child(_cell_panel)
 	_unit_panel = UnitPanel.new()
 	_unit_panel.allies_fn = _allies_around
@@ -446,7 +459,7 @@ func _explore_cell() -> Vector2i:
 		return Grid.NO_CELL
 	return c
 
-# EXPLORE_RESOURCE cost to explore a cell: EXPLORE_COST, less the "exploreDiscount" of every
+# Gold cost to explore a cell: EXPLORE_COST, less the "exploreDiscount" of every
 # building in town (e.g. Scout Camps), down to 0.
 func _explore_cost(_c: Vector2i) -> int:
 	return maxi(0, EXPLORE_COST - GameState.building_bonus("exploreDiscount"))
@@ -465,7 +478,7 @@ func _build_explore_tooltip() -> void:
 	spacer.custom_minimum_size = Vector2(8, 0)
 	row.add_child(spacer)
 	var icon := TextureRect.new()
-	icon.texture = RESOURCE_ICONS[EXPLORE_RESOURCE]
+	icon.texture = COIN_TEX
 	icon.custom_minimum_size = Vector2(16, 16)
 	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
@@ -492,7 +505,7 @@ func _update_explore_tooltip(c: Vector2i) -> void:
 	if not _explore_tooltip.visible:
 		return
 	var cost := _explore_cost(c)
-	var affordable := int(GameState.available_resources()[EXPLORE_RESOURCE]) >= cost
+	var affordable := GameState.gold >= cost
 	_explore_cost_label.text = str(cost)
 	_explore_cost_label.add_theme_color_override("font_color", Color.WHITE if affordable else LACK_COLOR)
 	_place_tooltip(_explore_tooltip)
@@ -597,7 +610,7 @@ func _has_neighbor(c: Vector2i, card_id: String) -> bool:
 	return GameState.NEIGHBOR_DIRS.any(func(d: Vector2i) -> bool:
 		return _grid.tiles.has(c + d) and _grid.tiles[c + d].card_id == card_id)
 
-# A click on an explorable cell spends food to reveal it; on an explored cell, it selects it
+# A click on an explorable cell spends gold to reveal it; on an explored cell, it selects it
 # (see _select_cell); anywhere else, it clears the selection.
 func _unhandled_input(event: InputEvent) -> void:
 	var mb := event as InputEventMouseButton
@@ -624,24 +637,51 @@ func _unhandled_input(event: InputEvent) -> void:
 	if explore(c):
 		get_viewport().set_input_as_handled()
 
-# Spends EXPLORE_RESOURCE from the stockpile to reveal explorable cell c (see
-# Grid.can_explore). Returns whether it did; if the stockpile doesn't cover _explore_cost, the
-# resource's label flashes red.
+# Spends Gold to reveal explorable cell c (see Grid.can_explore). Returns whether it did; if
+# the gold doesn't cover _explore_cost, the gold label flashes red.
 func explore(c: Vector2i) -> bool:
 	var cost := _explore_cost(c)
 	if not _grid.can_explore(c):
 		return false
-	var lacking := GameState.lacking({EXPLORE_RESOURCE: cost})
-	if not lacking.is_empty():
-		$UI/GoldRow.flash_resources(lacking)
+	if GameState.gold < cost:
+		$UI/GoldRow.flash_resources(["gold"] as Array[String])
 		return false
-	GameState.spend_resources({EXPLORE_RESOURCE: cost})
+	GameState.gold -= cost
+	$UI/GoldRow/GoldLabel.text = str(GameState.gold)
 	_grid.explore(c)
 	GameState.explored = _grid.explored_to_state()
 	if cost > 0:
 		FloatText.spawn_parts(_top_layer, _grid.cell_screen_center(c), [["-", Color.WHITE],
-			RESOURCE_ICONS[EXPLORE_RESOURCE], [str(cost), Color.WHITE]])
+			COIN_TEX, [str(cost), Color.WHITE]])
+	if FeatureData.is_one_time(GameState.feature_at(c)):  # found: claimed at once
+		_claim_feature.call_deferred(c)
 	return true
+
+# Claims the feature on c (see GameState.claim_feature): it leaves the map and its reward
+# floats up from the cell (into the gold row, the stockpile). The reward may make an offer.
+func _claim_feature(c: Vector2i) -> void:
+	var gold_before := GameState.gold
+	var science_before := GameState.science
+	var reward := GameState.claim_feature(c)
+	_grid.remove_feature(c)
+	var parts := []
+	for k: String in reward:
+		parts.append_array([["+", Color.WHITE], RESOURCE_ICONS["coin" if k == "gold" else k], [str(reward[k]), Color.WHITE]])
+	if not parts.is_empty():
+		FloatText.spawn_parts(_top_layer, _grid.cell_screen_center(c) + Vector2(0, -FEATURE_FLOAT_RISE), parts)
+	if GameState.gold != gold_before:
+		$UI/GoldRow.count_gold(gold_before, GameState.gold, FEATURE_COUNT_T)
+	if GameState.science != science_before:
+		$UI/GoldRow.count_science(science_before, GameState.science, FEATURE_COUNT_T)
+	if _grid.selected_cell == c:
+		_select_cell(c)
+	_show_next_offer()
+
+# The cell panel's Harvest: an either-or feature with no building on it gives up its lasting
+# bonus for its reward.
+func _on_harvest_requested(c: Vector2i) -> void:
+	if FeatureData.is_either_or(GameState.feature_at(c)) and not _grid.tiles.has(c):
+		_claim_feature(c)
 
 # On a combat turn the town's Done leads to the battlefield; on the turns between, it ends the
 # turn here (see _end_turn_without_combat).
@@ -707,13 +747,19 @@ func _start_turn() -> void:
 	_turn_started = true
 
 # The offer due, if any (see GameState.pending_offer): its cards over the dimmed town, input
-# elsewhere blocked until one is picked (it joins the hand, spending the resource) or Skip is
-# pressed; then the next one due, if any.
+# elsewhere blocked until one is picked (it joins the hand, spending the resource) or Sell is
+# pressed (the resource goes for Gold); then the next one due, if any.
 func _show_next_offer() -> void:
 	if _offer != null:
 		return
 	var r := GameState.pending_offer()
 	if r == "":
+		return
+	if r.begins_with(GameState.TRACK_OFFER_PREFIX):
+		_show_track_offer(r.trim_prefix(GameState.TRACK_OFFER_PREFIX))
+		return
+	if UpgradeData.PRICES.has(r):
+		_show_upgrade_offer(r)
 		return
 	var ids := GameState.offer_cards(r)
 	if ids.is_empty():
@@ -721,6 +767,27 @@ func _show_next_offer() -> void:
 		_show_next_offer()
 		return
 	_offer_resource = r
+	var price := GameState.offer_threshold(r)
+	var kind: String = GameState.OFFERS[r]["kind"].to_lower()
+	_show_card_offer(ids, [], "Choose a %s (%d %s)" % [kind, price, r.capitalize()],
+		"Sell %d %s for %d Gold" % [price, r.capitalize(), price], sell_offer)
+
+# Resource r's upgrade offer (see UpgradeData): its upgrades not owned yet as cards of their
+# unit or building in an upgrade border (a click buys one), and Sell under them.
+func _show_upgrade_offer(r: String) -> void:
+	_offer_resource = r
+	_offer_upgrades = GameState.upgrade_options(r)
+	var ids: Array[String] = []
+	for id in _offer_upgrades:
+		ids.append(str(UpgradeData.UPGRADES[id]["card"]))
+	var price := GameState.upgrade_price(r)
+	var track: String = UpgradeData.TRACKS[UpgradeData.track_of(r)]["name"]
+	_show_card_offer(ids, _offer_upgrades, "%s upgrade (%d %s)" % [track, price, r.capitalize()],
+		"Sell %d %s for %d Gold" % [price, r.capitalize(), price], sell_offer)
+
+# An offer of cards ids side by side (upgrades upgrade_ids of them, if given) over the dimmed
+# town, titled title, with a button under them doing on_button.
+func _show_card_offer(ids: Array[String], upgrade_ids: Array[String], title_text: String, button_text: String, on_button: Callable) -> void:
 	GameState.input_blocked = true
 	_offer = CanvasLayer.new()
 	_offer.layer = OFFER_LAYER
@@ -736,8 +803,7 @@ func _show_next_offer() -> void:
 	probe.free()
 	var row_w := ids.size() * card_size.x + (ids.size() - 1) * OFFER_GAP
 	var top := roundf((view.y - card_size.y) / 2.0)
-	var kind: String = GameState.OFFERS[r]["kind"].to_lower()
-	var title := _tooltip_label("Choose a %s (%d %s)" % [kind, GameState.offer_threshold(r), r.capitalize()], Color.WHITE)
+	var title := _tooltip_label(title_text, Color.WHITE)
 	title.add_theme_font_size_override("font_size", OFFER_TITLE_SIZE)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	title.size = Vector2(view.x, OFFER_TITLE_SIZE)
@@ -746,18 +812,102 @@ func _show_next_offer() -> void:
 	for i in ids.size():
 		var card: Node2D = CARD_SCRIPT.new()
 		card.card_id = ids[i]
+		if i < upgrade_ids.size():
+			card.upgrade_id = upgrade_ids[i]
 		card.scale = Vector2.ONE * OFFER_CARD_SCALE
 		var spot := Vector2(roundf((view.x - row_w) / 2.0 + i * (card_size.x + OFFER_GAP)), top)
 		card.position = spot
 		_offer.add_child(card)
 		_offer_cards.append(card)
 		_offer_spots.append(spot)
-	var skip := Button.new()
-	skip.text = "Skip"
-	skip.add_theme_font_override("font", GAME_FONT)
-	_offer.add_child(skip)
-	skip.position = Vector2(roundf((view.x - skip.get_combined_minimum_size().x) / 2.0), top + card_size.y + OFFER_SKIP_GAP)
-	skip.pressed.connect(skip_offer)
+	var button := Button.new()
+	button.text = button_text
+	button.add_theme_font_override("font", GAME_FONT)
+	_offer.add_child(button)
+	button.position = Vector2(roundf((view.x - button.get_combined_minimum_size().x) / 2.0), top + card_size.y + OFFER_SKIP_GAP)
+	button.pressed.connect(on_button)
+
+# Track t's next bonus (see UpgradeData.TRACK_BONUSES), due: a tan box (name over effect)
+# that buys it when clicked, its price over it, and Later under it (asked again next turn).
+func _show_track_offer(t: String) -> void:
+	_offer_track = t
+	var b := GameState.next_track_bonus(t)
+	GameState.input_blocked = true
+	_offer = CanvasLayer.new()
+	_offer.layer = OFFER_LAYER
+	add_child(_offer)
+	var dim := ColorRect.new()
+	dim.color = OFFER_DIM
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_offer.add_child(dim)
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_offer.add_child(center)
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", int(OFFER_SKIP_GAP))
+	center.add_child(col)
+	var price: Dictionary = b["price"]
+	var parts: Array[String] = []
+	for r: String in price:
+		parts.append("%d %s" % [int(price[r]), r.capitalize()])
+	var title := _tooltip_label("%s track bonus (%s)" % [UpgradeData.TRACKS[t]["name"], ", ".join(parts)], Color.WHITE)
+	title.add_theme_font_size_override("font_size", OFFER_TITLE_SIZE)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	col.add_child(title)
+	var box := _upgrade_box(b["name"], b["description"], buy_track_bonus.bind(t))
+	box.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	col.add_child(box)
+	var later := Button.new()
+	later.text = "Later"
+	later.add_theme_font_override("font", GAME_FONT)
+	later.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	later.pressed.connect(func() -> void:
+		GameState.skip_offer(GameState.TRACK_OFFER_PREFIX + t)
+		_close_offer()
+		_show_next_offer())
+	col.add_child(later)
+
+# Buys track t's bonus from the open track offer; the units on the field take it at once.
+func buy_track_bonus(t: String) -> void:
+	if _offer_track != t:
+		return
+	GameState.buy_track_bonus(t)
+	_grid.load_units(GameState.battle_units)
+	_close_offer()
+	_show_next_offer()
+
+# A track bonus in its offer: its name over its effect, lit under the mouse; a click does on_click.
+func _upgrade_box(name: String, description: String, on_click: Callable) -> PanelContainer:
+	var box := PanelContainer.new()
+	box.custom_minimum_size = UPGRADE_BOX_SIZE
+	box.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	var normal := PolicyPicker._style(StatsPanel.BG_COLOR, 1)
+	var hover := PolicyPicker._style(PolicyPicker.HOVER_BG, 2)
+	box.add_theme_stylebox_override("panel", normal)
+	box.mouse_entered.connect(func() -> void: box.add_theme_stylebox_override("panel", hover))
+	box.mouse_exited.connect(func() -> void: box.add_theme_stylebox_override("panel", normal))
+	box.gui_input.connect(func(e: InputEvent) -> void:
+		if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT:
+			on_click.call())
+	var inner := VBoxContainer.new()
+	inner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	inner.add_theme_constant_override("separation", 8)
+	box.add_child(inner)
+	inner.add_child(PolicyPicker._label(name, StatsPanel.TITLE_FONT_SIZE, StatsPanel.TEXT_COLOR, StatsPanel.TITLE_FONT, true))
+	var desc := PolicyPicker._label(description, StatsPanel.FONT_SIZE, StatsPanel.TEXT_COLOR, StatsPanel.FONT, true)
+	desc.autowrap_mode = TextServer.AUTOWRAP_WORD
+	inner.add_child(desc)
+	return box
+
+# Buys upgrade id from the open upgrade offer; the units on the field take it at once.
+func buy_upgrade(id: String) -> void:
+	if not _offer_upgrades.has(id):
+		return
+	GameState.buy_upgrade(id)
+	_grid.load_units(GameState.battle_units)
+	_close_offer()
+	_show_next_offer()
 
 # The offered card under screen point p, or null.
 func _offer_card_at(p: Vector2) -> Node2D:
@@ -770,7 +920,9 @@ func _on_offer_input(event: InputEvent) -> void:
 	var mb := event as InputEventMouseButton
 	if mb != null and mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT:
 		var card := _offer_card_at(mb.position)
-		if card != null:
+		if card != null and card.upgrade_id != "":
+			buy_upgrade(card.upgrade_id)
+		elif card != null:
 			take_offer(card.card_id)
 
 # The offered card under the mouse grows a little, about its center.
@@ -796,14 +948,21 @@ func take_offer(id: String) -> void:
 	_close_offer()
 	_show_next_offer()
 
-# Skips the open offer: its resource is kept, and not offered again this turn.
-func skip_offer() -> void:
-	GameState.skip_offer(_offer_resource)
+# Sells the open offer: its resource goes for as much Gold (see GameState.sell_offer), counted
+# up on the gold row; then the next offer due (the same one again, if enough is left).
+func sell_offer() -> void:
+	var before := GameState.gold
+	var amount := GameState.sell_offer(_offer_resource)
+	var label: Label = $UI/GoldRow/GoldLabel
+	FloatText.spawn_parts(_top_layer, _label_float_pos(label), [["+", Color.WHITE], COIN_TEX, [str(amount), Color.WHITE]])
+	$UI/GoldRow.count_gold(before, GameState.gold, FEATURE_COUNT_T)
 	_close_offer()
 	_show_next_offer()
 
 func _close_offer() -> void:
 	_offer_resource = ""
+	_offer_track = ""
+	_offer_upgrades.clear()
 	_offer.queue_free()
 	_offer = null
 	_offer_cards.clear()
@@ -828,7 +987,7 @@ func _on_chop_requested(c: Vector2i) -> void:
 	GameState.chop(c)
 	_grid.remove_tree(c)
 	FloatText.spawn_parts(_top_layer, _grid.cell_screen_center(c), [["+", Color.WHITE],
-		RESOURCE_ICONS["lumber"], [str(GameState.CHOP_LUMBER), Color.WHITE]])
+		RESOURCE_ICONS["lumber"], [str(GameState.chop_lumber()), Color.WHITE]])
 	_select_cell(c)
 	_show_next_offer()  # the Lumber may have reached a building offer
 

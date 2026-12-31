@@ -72,7 +72,12 @@ var _box_active := false
 var _box_start := Vector2.ZERO
 var _box: Control = null
 
+# Background gradient, top to bottom (see GradientBackground): smoke over a red sky.
+const BG_TOP := Color(0.15, 0.13, 0.18)
+const BG_BOTTOM := Color(0.40, 0.24, 0.20)
+
 func _ready() -> void:
+	GradientBackground.add_to(self, BG_TOP, BG_BOTTOM)
 	_top_layer = CanvasLayer.new()
 	_top_layer.layer = 10
 	add_child(_top_layer)
@@ -109,6 +114,7 @@ func _ready() -> void:
 	# (each turn); a saved battle keeps them.
 	_grid.set_map(GameState.town_elevation, GameState.town_water, GameState.town_trees,
 			GameState.tiles, GameState.explored)
+	_grid.set_features(GameState.town_features, GameState.tiles)
 	_grid.load_units(GameState.battle_units)
 	# Placements saved before the battlefield followed the town map may stand off the player
 	# side.
@@ -472,6 +478,7 @@ func _on_battle_finished(victory: bool, player_left: int, enemy_left: int) -> vo
 	_skip_settle = false
 	$UI/SummaryModal.show()
 	await _lose_hp(hp_lost)
+	await _gain_hp(GameState.hp_gain(victory))
 	await _add_launch_progress()
 	_settling = false
 	if _skip_settle:
@@ -493,6 +500,18 @@ func _lose_hp(amount: int) -> void:
 	FloatText.spawn_parts(_top_layer, pos, [["-", HP_COLOR], HP_TEX, [str(amount), HP_COLOR]])
 	row.count_hp(GameState.hp, GameState.hp - amount, COUNT_T)
 	GameState.hp -= amount
+	await _settle_pause(SETTLE_INTERVAL)
+
+# Gives back the HP a won battle restores (policies), counting up on the gold row.
+func _gain_hp(amount: int) -> void:
+	if amount <= 0:
+		return
+	var row: Node = $UI/GoldRow
+	var label: Label = row.resource_label("hp")
+	var pos := label.get_global_rect().get_center() + Vector2(0, FLOAT_TEXT_DROP)
+	FloatText.spawn_parts(_top_layer, pos, [["+", HP_COLOR], HP_TEX, [str(amount), HP_COLOR]])
+	row.count_hp(GameState.hp, GameState.hp + amount, COUNT_T)
+	GameState.hp += amount
 	await _settle_pause(SETTLE_INTERVAL)
 
 # Adds this turn's launch progress, counting up on the launch bar with a float text by it.
@@ -528,7 +547,11 @@ func _fill_summary(player_left: int, enemy_left: int, hp_lost: int) -> void:
 
 	_summary_heading(left, "Combat")
 	left.add_child(_summary_count_row("Units left", player_left))
+	if _battle.routed_players > 0:
+		left.add_child(_summary_count_row("Units routed", _battle.routed_players))
 	left.add_child(_summary_count_row("Enemies left", enemy_left))
+	if _battle.routs > 0:
+		left.add_child(_summary_count_row("Enemies routed", _battle.routs))
 	if _battle.escaped > 0:
 		left.add_child(_summary_count_row("Escaped", _battle.escaped))
 	if hp_lost > 0:
@@ -546,7 +569,7 @@ func _fill_summary(player_left: int, enemy_left: int, hp_lost: int) -> void:
 	if not _battle.bounty_total.is_empty():
 		_summary_heading(left, "Bounty")
 		for k: String in _loot_keys(_battle.bounty_total):
-			left.add_child(_summary_row([_summary_label("Fleeing killed", Color.WHITE)],
+			left.add_child(_summary_row([_summary_label("Enemies killed", Color.WHITE)],
 				int(_battle.bounty_total[k]), row.resource_icon(k).texture, _summary_loot_color(k)))
 
 	var launch := GameState.launch_yield()
@@ -657,4 +680,5 @@ func _on_return_to_shop_pressed() -> void:
 		return
 	GameState.turn += 1
 	GameState.battle_enemies.clear()
+	GameState.pending_policy = GameState.roll_policy_pair()  # chosen as the shop opens
 	get_tree().change_scene_to_file("res://shop.tscn")

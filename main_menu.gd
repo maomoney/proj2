@@ -16,7 +16,12 @@ const DETAIL_COLOR := Color(0.65, 0.65, 0.65)
 
 var _picker: Control
 
+# Background gradient, top to bottom (see GradientBackground): night sky to dusk.
+const BG_TOP := Color(0.11, 0.13, 0.24)
+const BG_BOTTOM := Color(0.33, 0.24, 0.36)
+
 func _ready() -> void:
+	GradientBackground.add_to(self, BG_TOP, BG_BOTTOM)
 	$UI/VBox/LoadButton.disabled = not GameState.has_save()
 	_build_start_picker()
 
@@ -132,6 +137,9 @@ func _start_new_game(package_id: String) -> void:
 	GameState.launch_progress = 0
 	GameState.offers_taken = 0
 	GameState.offer_skipped = {}
+	GameState.policies.clear()
+	GameState.upgrades.clear()
+	GameState.pending_policy = -1
 	GameState.run_won = false
 	GameState.hand_cards.assign(pkg["hand"])
 	GameState.techs_researched.assign(pkg["techs"])
@@ -139,6 +147,8 @@ func _start_new_game(package_id: String) -> void:
 	GameState.explored.clear()
 	GameState.town_elevation.clear()
 	GameState.town_trees.clear()
+	GameState.town_features.clear()
+	GameState.features_placed = false
 	GameState.town_water.clear()
 	GameState.battle_units.clear()
 	GameState.battle_enemies.clear()

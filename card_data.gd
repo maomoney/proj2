@@ -28,18 +28,40 @@ const SPEARMAN_CAV_ATK_BONUS := 5
 # the 8 cells around it when combat starts (see Battle._apply_neighbor_bonuses). Bowmen massed
 # together, Clubmen in a line of melee units.
 const BOWMAN_MASSED_ATK_BONUS := 1
+const BOWMAN_MASSED_MAX := 2
 const CLUBMAN_LEVY_DEF_BONUS := 1
 # Extra attack a unit deals to fleeing enemies (its "fleeingAtkBonus"): Chariots run them down.
 const CHARIOT_FLEEING_ATK_BONUS := 3
-# Outrider: runs down enemies carrying loot (its "huntsLooters": it targets them first) and
-# deals them extra attack (its "lootAtkBonus").
-const OUTRIDER_LOOT_ATK_BONUS := 2
 # Shieldbearer: allies on the 8 cells around it +def (its "givesNeighborBonus", see
-# Battle.neighbor_bonus).
+# Battle.neighbor_bonus), twice that for allies holding a post ("holdingDouble").
 const SHIELDBEARER_DEF_BONUS := 1
-# Watchman: buildings within this many town cells of it (diagonals counting as 1) can't be
-# looted while it lives (its "guardRadius", see Battle._guarded).
-const WATCHMAN_GUARD_RADIUS := 2
+# Horse Lords (see Battle: Rout, Charge). "charge": extra atk on the first hit after walking
+# Battle.CHARGE_CELLS cells; "chargeRout": that hit routs a target left below half hp;
+# "chargeKillRout": a kill by it routs the enemies within n cells of the target. "routBelow": a
+# hit leaving the target under that share of its hp routs it (Din); "routIsolated": a hit on an
+# enemy with no ally within n cells routs it; "routedAtkBonus": extra atk vs routed enemies.
+const CHARIOT_CHARGE := 4
+const LANCER_CHARGE := 8
+const DIN_ROUT_BELOW := 0.5
+const RAIDER_ROUTED_ATK_BONUS := 2
+const HUSSAR_ROUTED_ATK_BONUS := 3
+const WAGON_LAAGER_DEF := 1
+# Horn Blower ("horn"): every interval seconds routs the enemies within radius below that hp share.
+const HORN := {"interval": 5.0, "radius": 3, "below": 0.4}
+# Arsenal. Slinger: "loneAtkBonus" with no ally around it, "stagger" seconds its hits stop the
+# target for, "skirmish": steps back from a melee enemy within that many cells. Spotter:
+# "spotter": the target it marks takes this much more damage from its allies.
+const SLINGER_LONE_ATK_BONUS := 2
+const SLINGER_STAGGER := 0.5
+const SLINGER_SKIRMISH := 2
+const SPOTTER_MARK := 0.25
+# Iron Bastion. Warden "taunt": enemies within n cells must target it. Standard Bearer "aura":
+# allies within radius get its stats once (several bearers don't stack). Sapper "barricade":
+# that many cells in front of it are walled off at battle start.
+const WARDEN_TAUNT := 2
+const BEARER_AURA := {"radius": 2, "def": 1, "guardRadius": 1}
+const HALBERDIER_CAV_ATK_BONUS := 2
+const SAPPER_BARRICADE := 2
 # Ranger: extra attack while it stands in forest (its "forestAtkBonus"), and it walks through
 # forest at full speed ("forestStride").
 const RANGER_FOREST_ATK_BONUS := 2
@@ -49,8 +71,22 @@ const LAUNCH_SITE_PROGRESS := 1
 const STABLES_CAV_ATK_BONUS := 1
 const STABLES_ATK_PER_WORKER := 1
 const STABLES_WORKER_SLOTS := 2
-# Food the player gets for each fleeing enemy killed, from each Bounty Post in town (its
-# "fleeingKillReward", see Battle._kill).
+# Arrow Cache: ranged units within its radius attack this many times as fast ("fireRate" site bonus).
+const ARROW_CACHE_FIRE_RATE := 1.25
+# Stake Field ("slowZone"): enemies walk at this share of their speed within radius town cells.
+const STAKE_FIELD_SLOW := 0.5
+# War Camp: cavalry deployed within its radius start with a Charge ready ("freeCharge") and
+# walk this much faster for the first seconds ("rushSpeed", "rushTime").
+const WAR_CAMP_RUSH := 1.3
+const WAR_CAMP_RUSH_T := 3.0
+# Trophy Hall: what each rout pays ("routReward") and each routed enemy killed ("routedKillReward").
+const TROPHY_HALL_ROUT_GOLD := 1
+const TROPHY_HALL_KILL_FOOD := 1
+# Bastion Tower ("tower"): shoots the nearest enemy within range battle cells every interval
+# seconds for damage (def doesn't cut it).
+const BASTION_TOWER := {"range": 4, "interval": 2.0, "damage": 3}
+# Food the player gets for each fleeing enemy killed or enemy routed, from each Bounty Post in
+# town (its "fleeingKillReward", see Battle._kill, Battle._rout).
 const BOUNTY_POST_FOOD := 2
 # Drill Yard: melee units (both sides) holding position (see Unit.hold_left) +def, plus more
 # with a worker in it (a "holding" unitBonus).
@@ -59,8 +95,8 @@ const DRILL_YARD_DEF_PER_WORKER := 1
 const DRILL_YARD_WORKER_SLOTS := 1
 # A building's "siteBonus": stats for units standing on its cell, or within "radius" cells of it
 # (diagonals counting as 1), when combat starts, kept all combat (see GameState.site_bonus).
-# Once per kind of building: two Palisades around a unit add +1 def, not +2. Palisades (+def,
-# and they can't be looted: "lootProof"), Hunter's Lodges (Bowmen in its forest +atk) and
+# Once per kind of building: two Palisades around a unit add +1 def, not +2. Palisades (+def;
+# a "wall" enemies can't walk through), Hunter's Lodges (Bowmen in its forest +atk) and
 # Archery Ranges (ranged units +range).
 const PALISADE_DEF_BONUS := 1
 const HUNTERS_LODGE_BOWMAN_ATK_BONUS := 1
@@ -119,7 +155,7 @@ const UNITS: Dictionary = {
 	"swordsman": {
 		"name":        "Swordsman",
 		"description": "Iron age melee unit",
-		"storeCost":        5,
+		"storeCost":        14,
 		"requires":	   ["iron_working"],
 		"resourceCost": 	{},
 		"atk":			7,
@@ -134,8 +170,8 @@ const UNITS: Dictionary = {
 	},
 	"pikeman": {
 		"name":        "Pikeman",
-		"description": "Medieval melee unit. +%d atk vs cav units",
-		"storeCost":        5,
+		"description": "Medieval melee unit. +%d atk vs cav units" % SPEARMAN_CAV_ATK_BONUS,
+		"storeCost":        13,
 		"requires":	   ["fortification"],
 		"resourceCost": 	{},
 		"atk":			6,
@@ -151,8 +187,8 @@ const UNITS: Dictionary = {
 	},
 	"bowman": {
 		"name":        "Bowman",
-		"description": "Ancient ranged unit. +%d atk per adjacent Bowman" % BOWMAN_MASSED_ATK_BONUS,
-		"neighborBonus":	{"bowman": {"atk": BOWMAN_MASSED_ATK_BONUS}},
+		"description": "Ancient ranged unit. +%d atk per adjacent Bowman (max +%d)" % [BOWMAN_MASSED_ATK_BONUS, BOWMAN_MASSED_MAX],
+		"neighborBonus":	{"bowman": {"atk": BOWMAN_MASSED_ATK_BONUS, "max": BOWMAN_MASSED_MAX}},
 		"storeCost":        6,
 		"requires":	   ["archery"],
 		"icon":    	 	Vector2i(5, 0),
@@ -173,7 +209,7 @@ const UNITS: Dictionary = {
 	"crossbowman": {
 		"name":        "Crossbowman",
 		"description": "Medieval ranged unit",
-		"storeCost":        7,
+		"storeCost":        12,
 		"requires":	   ["engineering"],
 		"icon":    	 	Vector2i(5, 0),
 		"resourceCost": 	{},
@@ -192,11 +228,11 @@ const UNITS: Dictionary = {
 	},
 	"chariot": {
 		"name":        "Chariot",
-		"description": "Ancient cavalry unit. +%d atk vs fleeing units" % CHARIOT_FLEEING_ATK_BONUS,
-		"fleeingAtkBonus":	CHARIOT_FLEEING_ATK_BONUS,
+		"description": "Charge: +%d atk on its first hit after moving 3 tiles; routs the target if left below half hp" % CHARIOT_CHARGE,
+		"charge":	CHARIOT_CHARGE,
+		"chargeRout":	true,
 		"storeCost":        10,
 		"requires":	   ["herding"],
-		"icon":    	 	Vector2i(10, 0),
 		"resourceCost": 	{},
 		"atk":			4,
 		"hp":			30,
@@ -208,10 +244,29 @@ const UNITS: Dictionary = {
 		"spriteRow": 	"1",
 		"type":			"cavalry"
 	},
+	"war_wagon": {
+		"name":        "War Wagon",
+		"description": "Din: routs enemies it hits below half hp. Laager: adjacent allies +%d def" % WAGON_LAAGER_DEF,
+		"routBelow":	DIN_ROUT_BELOW,
+		"givesNeighborBonus":	{"def": WAGON_LAAGER_DEF},
+		"storeCost":        9,
+		"requires":	   ["herding"],
+		"resourceCost": 	{},
+		"atk":			3,
+		"hp":			40,
+		"def":          2,
+		"speed": 		1,
+		"sprite": 		"assets/units/templates_ballista.png",
+		"spriteRes": 	"64,80",
+		"spriteFPS": 	"8",
+		"spriteRow": 	"1",
+		"type":			"cavalry"
+	},
 	"shieldbearer": {
 		"name":        "Shieldbearer",
-		"description": "Adjacent allies +%d def" % SHIELDBEARER_DEF_BONUS,
+		"description": "Adjacent allies +%d def, doubled for allies holding a post" % SHIELDBEARER_DEF_BONUS,
 		"givesNeighborBonus":	{"def": SHIELDBEARER_DEF_BONUS},
+		"holdingDouble":	true,
 		"storeCost":        7,
 		"requires":	   ["bronze_working"],
 		"resourceCost": 	{},
@@ -225,15 +280,67 @@ const UNITS: Dictionary = {
 		"spriteRow": 	"1",
 		"type":			"melee"
 	},
-	"watchman": {
-		"name":        "Watchman",
-		"description": "Buildings within %d tiles can't be looted" % WATCHMAN_GUARD_RADIUS,
-		"guardRadius":	WATCHMAN_GUARD_RADIUS,
-		"storeCost":        8,
+	"warden": {
+		"name":        "Warden",
+		"description": "Taunt: enemies within %d tiles must target it" % WARDEN_TAUNT,
+		"taunt":	WARDEN_TAUNT,
+		"storeCost":        9,
+		"requires":	   ["bronze_working"],
+		"resourceCost": 	{},
+		"atk":			2,
+		"hp":			45,
+		"def":          3,
+		"speed": 		1,
+		"sprite": 		"assets/units/clubman.png",
+		"spriteRes": 	"64,80",
+		"spriteFPS": 	"8",
+		"spriteRow": 	"1",
+		"type":			"melee"
+	},
+	"standard_bearer": {
+		"name":        "Standard Bearer",
+		"description": "Allies within %d tiles +%d def and +%d guard radius" % [BEARER_AURA["radius"], BEARER_AURA["def"], BEARER_AURA["guardRadius"]],
+		"aura":	BEARER_AURA,
+		"storeCost":        10,
 		"requires":	   ["iron_working"],
 		"resourceCost": 	{},
-		"atk":			3,
-		"hp":			25,
+		"atk":			2,
+		"hp":			30,
+		"def":          1,
+		"speed": 		1,
+		"sprite": 		"assets/units/clubman.png",
+		"spriteRes": 	"64,80",
+		"spriteFPS": 	"8",
+		"spriteRow": 	"1",
+		"type":			"melee"
+	},
+	"halberdier": {
+		"name":        "Halberdier",
+		"description": "Reach 2: strikes past an ally. +%d atk vs cav units" % HALBERDIER_CAV_ATK_BONUS,
+		"atkBonus":	{"cavalry": HALBERDIER_CAV_ATK_BONUS},
+		"storeCost":        12,
+		"requires":	   ["fortification"],
+		"resourceCost": 	{},
+		"atk":			6,
+		"hp":			40,
+		"def":          1,
+		"range":		2,  # cells
+		"speed": 		1,
+		"sprite": 		"assets/units/clubman.png",
+		"spriteRes": 	"64,80",
+		"spriteFPS": 	"8",
+		"spriteRow": 	"1",
+		"type":			"melee"
+	},
+	"sapper": {
+		"name":        "Sapper",
+		"description": "At battle start, barricades the %d tiles in front of it" % SAPPER_BARRICADE,
+		"barricade":	SAPPER_BARRICADE,
+		"storeCost":        10,
+		"requires":	   ["fortification"],
+		"resourceCost": 	{},
+		"atk":			4,
+		"hp":			30,
 		"def":          1,
 		"speed": 		1,
 		"sprite": 		"assets/units/clubman.png",
@@ -244,13 +351,15 @@ const UNITS: Dictionary = {
 	},
 	"slinger": {
 		"name":        "Slinger",
-		"description": "Ancient ranged unit. Ignores def",
-		"ignoresDef":	true,
-		"storeCost":        4,
+		"description": "+%d atk with no ally adjacent. Hits stagger %.1fs. Falls back from melee" % [SLINGER_LONE_ATK_BONUS, SLINGER_STAGGER],
+		"loneAtkBonus":	SLINGER_LONE_ATK_BONUS,
+		"stagger":	SLINGER_STAGGER,
+		"skirmish":	SLINGER_SKIRMISH,
+		"storeCost":        5,
 		"requires":	   ["archery"],
 		"resourceCost": 	{},
 		"atk":			2,
-		"hp":			10,
+		"hp":			12,
 		"def":          0,
 		"range":		3,  # cells
 		"speed": 		1,
@@ -260,7 +369,25 @@ const UNITS: Dictionary = {
 		"spriteRow": 	"1",
 		"projectile": 	"assets/units/arrow.png",
 		"projectileFrame": 5,
-		"type": 		"ranged"
+		"type":			"ranged"
+	},
+	"spotter": {
+		"name":        "Spotter",
+		"description": "Doesn't attack. Marks the nearest enemy: allies deal it +%d%% damage" % roundi(SPOTTER_MARK * 100),
+		"spotter":	SPOTTER_MARK,
+		"storeCost":        8,
+		"requires":	   ["machinery"],
+		"resourceCost": 	{},
+		"atk":			0,
+		"hp":			15,
+		"def":          0,
+		"range":		5,  # cells
+		"speed": 		1,
+		"sprite": 		"assets/units/templates_archer.png",
+		"spriteRes": 	"64,80",
+		"spriteFPS": 	"8",
+		"spriteRow": 	"1",
+		"type":			"ranged"
 	},
 	"ranger": {
 		"name":        "Ranger",
@@ -283,21 +410,39 @@ const UNITS: Dictionary = {
 		"projectileFrame": 5,
 		"type": 		"ranged"
 	},
-	"outrider": {
-		"name":        "Outrider",
-		"description": "Targets looters first. +%d atk vs looters" % OUTRIDER_LOOT_ATK_BONUS,
-		"huntsLooters":	true,
-		"lootAtkBonus":	OUTRIDER_LOOT_ATK_BONUS,
-		"storeCost":        6,
-		"requires":	   ["herding"],
+	"raider": {
+		"name":        "Raider",
+		"description": "Hunts the most isolated enemy. Routs a hit enemy with no ally within 2. +%d atk vs routed" % RAIDER_ROUTED_ATK_BONUS,
+		"targetsIsolated":	true,
+		"routIsolated":	2,
+		"routedAtkBonus":	RAIDER_ROUTED_ATK_BONUS,
+		"storeCost":        10,
+		"requires":	   ["saddle"],
 		"resourceCost": 	{},
-		"atk":			2,
-		"hp":			15,
+		"atk":			4,
+		"hp":			25,
 		"def":          0,
-		"speed": 		3,
+		"speed": 		2.5,
 		"sprite": 		"assets/units/horseman.png",
 		"spriteRes": 	"64,80",
 		"spriteFPS": 	"12",
+		"spriteRow": 	"1",
+		"type":			"cavalry"
+	},
+	"horn_blower": {
+		"name":        "Horn Blower",
+		"description": "Every %ds routs enemies within %d tiles below %d%% hp" % [HORN["interval"], HORN["radius"], roundi(HORN["below"] * 100)],
+		"horn":	HORN,
+		"storeCost":        9,
+		"requires":	   ["saddle"],
+		"resourceCost": 	{},
+		"atk":			2,
+		"hp":			25,
+		"def":          1,
+		"speed": 		2,
+		"sprite": 		"assets/units/horseman.png",
+		"spriteRes": 	"64,80",
+		"spriteFPS": 	"8",
 		"spriteRow": 	"1",
 		"type":			"cavalry"
 	},
@@ -359,7 +504,7 @@ const UNITS: Dictionary = {
 	"knight": {
 		"name":        "Knight",
 		"description": "Medieval cavalry unit",
-		"storeCost":        5,
+		"storeCost":        22,
 		"requires":	   ["feudalism"],
 		"icon":    	 	Vector2i(10, 0),
 		"resourceCost": 	{},
@@ -373,10 +518,67 @@ const UNITS: Dictionary = {
 		"spriteRow": 	"1",
 		"type":			"cavalry"
 	},
+	"lancer": {
+		"name":        "Lancer",
+		"description": "Charge: +%d atk on its first hit after moving 3 tiles; a charge kill routs enemies next to the target" % LANCER_CHARGE,
+		"charge":	LANCER_CHARGE,
+		"chargeKillRout":	1,
+		"storeCost":        16,
+		"requires":	   ["feudalism"],
+		"resourceCost": 	{},
+		"atk":			8,
+		"hp":			60,
+		"def":          2,
+		"speed": 		2,
+		"sprite": 		"assets/units/horseman.png",
+		"spriteRes": 	"64,80",
+		"spriteFPS": 	"12",
+		"spriteRow": 	"1",
+		"type":			"cavalry"
+	},
+	"battle_wagon": {
+		"name":        "Battle Wagon",
+		"description": "Cavalry and ranged. Din: routs enemies it hits below half hp. Laager: adjacent allies +%d def" % WAGON_LAAGER_DEF,
+		"routBelow":	DIN_ROUT_BELOW,
+		"givesNeighborBonus":	{"def": WAGON_LAAGER_DEF},
+		"storeCost":        16,
+		"requires":	   ["feudalism"],
+		"resourceCost": 	{},
+		"atk":			5,
+		"hp":			50,
+		"def":          2,
+		"range":		3,  # cells
+		"speed": 		1,
+		"sprite": 		"assets/units/templates_ballista.png",
+		"spriteRes": 	"64,80",
+		"spriteFPS": 	"8",
+		"spriteRow": 	"1",
+		"projectile": 	"assets/units/arrow.png",
+		"projectileFrame": 5,
+		"type":			["cavalry", "ranged"]
+	},
+	"hussar": {
+		"name":        "Hussar",
+		"description": "Routs enemies it hits below half hp. +%d atk vs routed" % HUSSAR_ROUTED_ATK_BONUS,
+		"routBelow":	DIN_ROUT_BELOW,
+		"routedAtkBonus":	HUSSAR_ROUTED_ATK_BONUS,
+		"storeCost":        18,
+		"requires":	   ["cavalry_tactics"],
+		"resourceCost": 	{},
+		"atk":			8,
+		"hp":			55,
+		"def":          2,
+		"speed": 		3,
+		"sprite": 		"assets/units/horseman.png",
+		"spriteRes": 	"64,80",
+		"spriteFPS": 	"12",
+		"spriteRow": 	"1",
+		"type":			"cavalry"
+	},
 	"ballista": {
 		"name":        "Ballista",
 		"description": "Fires piercing projectile",
-		"storeCost":        7,
+		"storeCost":        12,
 		"requires":	   ["machinery"],
 		"icon":    	 	Vector2i(5, 0),
 		"resourceCost": 	{},
@@ -585,7 +787,7 @@ const BUILDINGS: Dictionary = {
 		"name":        	"Copper Mine",
 		"description": 	"Produces Copper",
 		"storeCost":        	15,
-		"requires":	   ["bronze_working"],
+		"requiresAny":	["bronze_working", "archery"],  # Bastion or Arsenal
 		"resourceCost": 	{},
 		"terrainBonus":		{"hill": HILL_MINE_YIELD_BONUS},  # see GameState.TERRAIN_NAMES
 		"icon":    	 	Vector2i(10, 3),
@@ -599,7 +801,7 @@ const BUILDINGS: Dictionary = {
 		"name":        	"Iron Mine",
 		"description": 	"Produces Iron",
 		"storeCost":        	15,
-		"requires":	   ["iron_working"],
+		"requiresAny":	["iron_working", "machinery"],  # Bastion or Arsenal
 		"resourceCost": 	{},
 		"terrainBonus":		{"hill": HILL_MINE_YIELD_BONUS},  # see GameState.TERRAIN_NAMES
 		"icon":    	 	Vector2i(10, 3),
@@ -613,7 +815,7 @@ const BUILDINGS: Dictionary = {
 		"name":        	"Coal Mine",
 		"description": 	"Produces Coal",
 		"storeCost":        	15,
-		"requires":	   ["steel_working"],
+		"requiresAny":	["steel_working", "chemistry", "cavalry_tactics"],  # any line, tier 4
 		"resourceCost": 	{},
 		"terrainBonus":		{"hill": HILL_MINE_YIELD_BONUS},  # see GameState.TERRAIN_NAMES
 		"icon":    	 	Vector2i(10, 3),
@@ -754,10 +956,10 @@ const BUILDINGS: Dictionary = {
 	},
 	"scout_camp": {
 		"name":        	"Scout Camp",
-		"description": 	"Exploring costs -%d Food" % SCOUT_CAMP_EXPLORE_DISCOUNT,
+		"description": 	"Exploring costs -%d Gold" % SCOUT_CAMP_EXPLORE_DISCOUNT,
 		"storeCost":        	15,
 		"requires":	   ["cavalry_tactics"],
-		"exploreDiscount":	SCOUT_CAMP_EXPLORE_DISCOUNT,  # food off each explore
+		"exploreDiscount":	SCOUT_CAMP_EXPLORE_DISCOUNT,  # gold off each explore
 		"resourceCost": 	{},
 		"icon":    	 	Vector2i(10, 3),
 		"sprite": 			"assets/buildings/scout_camp.png",
@@ -777,7 +979,7 @@ const BUILDINGS: Dictionary = {
 	},
 	"bounty_post": {
 		"name":        	"Bounty Post",
-		"description": 	"+%d Food per fleeing enemy killed" % BOUNTY_POST_FOOD,
+		"description": 	"+%d Food per enemy routed, or killed fleeing" % BOUNTY_POST_FOOD,
 		"storeCost":        	12,
 		"requires":	   ["herding"],
 		"resourceCost": 	{},
@@ -787,11 +989,11 @@ const BUILDINGS: Dictionary = {
 	},
 	"palisade": {
 		"name":        	"Palisade",
-		"description": 	"Can't be looted. Units on or next to it +%d def" % PALISADE_DEF_BONUS,
+		"description": 	"Wall: enemies can't pass. Units on or next to it +%d def" % PALISADE_DEF_BONUS,
 		"storeCost":        	8,
 		"requires":	   ["bronze_working"],
 		"resourceCost": 	{},
-		"lootProof":		true,
+		"wall":				true,
 		"siteBonus":		{"radius": 1, "def": PALISADE_DEF_BONUS},
 		"sprite": 			"assets/buildings/palisade.png",
 		"spriteRes": 		"64,64"
@@ -828,6 +1030,59 @@ const BUILDINGS: Dictionary = {
 		"resourceCost": 	{},
 		"siteBonus":		{"radius": 1, "types": ["ranged"], "range": ARCHERY_RANGE_RANGE_BONUS},
 		"sprite": 			"assets/buildings/archery_range.png",
+		"spriteRes": 		"64,64"
+	},
+	"arrow_cache": {
+		"name":        	"Arrow Cache",
+		"description": 	"Ranged units within 2 tiles attack %d%% faster" % roundi((ARROW_CACHE_FIRE_RATE - 1.0) * 100),
+		"storeCost":        	12,
+		"requires":	   ["archery"],
+		"resourceCost": 	{},
+		"siteBonus":		{"radius": 2, "types": ["ranged"], "fireRate": ARROW_CACHE_FIRE_RATE},
+		"sprite": 			"assets/buildings/fletcher.png",
+		"spriteFPS": 		"4",
+		"spriteRes": 		"64,64"
+	},
+	"stake_field": {
+		"name":        	"Stake Field",
+		"description": 	"Enemies move at half speed on and around it",
+		"storeCost":        	12,
+		"requires":	   ["machinery"],
+		"resourceCost": 	{},
+		"slowZone":			{"radius": 1, "mult": STAKE_FIELD_SLOW},
+		"sprite": 			"assets/buildings/drill_yard.png",
+		"spriteRes": 		"64,64"
+	},
+	"war_camp": {
+		"name":        	"War Camp",
+		"description": 	"Cavalry deployed within 2 tiles start with a Charge ready and +%d%% speed for %ds" % [roundi((WAR_CAMP_RUSH - 1.0) * 100), WAR_CAMP_RUSH_T],
+		"storeCost":        	12,
+		"requires":	   ["herding"],
+		"resourceCost": 	{},
+		"siteBonus":		{"radius": 2, "types": ["cavalry"], "freeCharge": true, "rushSpeed": WAR_CAMP_RUSH, "rushTime": WAR_CAMP_RUSH_T},
+		"sprite": 			"assets/buildings/stables.png",
+		"spriteRes": 		"64,64"
+	},
+	"trophy_hall": {
+		"name":        	"Trophy Hall",
+		"description": 	"+%d Gold per enemy routed, +%d Food per routed enemy killed" % [TROPHY_HALL_ROUT_GOLD, TROPHY_HALL_KILL_FOOD],
+		"storeCost":        	14,
+		"requires":	   ["saddle"],
+		"resourceCost": 	{},
+		"routReward":		{"gold": TROPHY_HALL_ROUT_GOLD},
+		"routedKillReward":	{"food": TROPHY_HALL_KILL_FOOD},
+		"sprite": 			"assets/buildings/bounty_post.png",
+		"spriteRes": 		"64,64"
+	},
+	"bastion_tower": {
+		"name":        	"Bastion Tower",
+		"description": 	"Shoots the nearest enemy within 2 tiles every %ds for %d damage" % [BASTION_TOWER["interval"], BASTION_TOWER["damage"]],
+		"storeCost":        	16,
+		"requires":	   ["fortification"],
+		"resourceCost": 	{},
+		"tower":			BASTION_TOWER,
+		"sprite": 			"assets/buildings/scout_camp.png",
+		"spriteFPS": 		"4",
 		"spriteRes": 		"64,64"
 	},
 	"launch_site": {
@@ -1012,7 +1267,7 @@ static func description(card_id: String) -> String:
 	var unlocks: Array[String] = []
 	for group: Dictionary in [UNITS, BUILDINGS]:
 		for id: String in group:
-			if group[id].get("requires", []).has(card_id):
+			if prerequisites(id).has(card_id):  # requiresAny too (a mine any of several lines opens)
 				unlocks.append(str(group[id].get("name", id)))
 	if not unlocks.is_empty():
 		lines.append("Add %s to shop" % ", ".join(unlocks))
@@ -1064,6 +1319,15 @@ static func requirements_met(card_id: String, researched: Array) -> bool:
 		return false
 	var any: Array = data.get("requiresAny", [])
 	return any.is_empty() or any.any(func(t: String) -> bool: return researched.has(t))
+
+# A tech's tier: 1 with no prerequisites, else one more than its highest prerequisite's (any
+# of a "requiresAny" counted). The tech lines' techs are tiers 1..5; Rocketry is 6.
+static func tech_tier(id: String) -> int:
+	var tier := 1
+	for req in prerequisites(id):
+		if TECHS.has(req):
+			tier = maxi(tier, tech_tier(req) + 1)
+	return tier
 
 # The techs card_id needs, all of "requires" then "requiresAny".
 static func prerequisites(card_id: String) -> Array:

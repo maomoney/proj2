@@ -14,7 +14,12 @@ const WIDTH := 220.0
 const TITLE_GAP := 16  # px under the title
 const BUTTON_GAP := 20  # px above the button
 
+# Background gradient, top to bottom (see GradientBackground): fading to dark.
+const BG_TOP := Color(0.08, 0.08, 0.10)
+const BG_BOTTOM := Color(0.24, 0.17, 0.24)
+
 func _ready() -> void:
+	GradientBackground.add_to(self, BG_TOP, BG_BOTTOM)
 	var ui := CanvasLayer.new()
 	add_child(ui)
 	var center := CenterContainer.new()

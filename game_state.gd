@@ -38,15 +38,15 @@ var run_stats: Dictionary = NEW_RUN_STATS.duplicate()
 const START_PACKAGES: Dictionary = {
 	"hunters": {
 		"name": "Hunters",
-		"plan": "Bowmen massed behind a Clubman",
-		"hand": ["bowman", "bowman", "clubman", "farm"],
+		"plan": "Bowmen in pairs behind a Clubman, a Slinger on the flank",
+		"hand": ["bowman", "bowman", "slinger", "clubman", "farm"],
 		"techs": ["archery"],
 		"resources": {"food": 2},
 	},
 	"herders": {
 		"name": "Herders",
-		"plan": "Chariots that run down looters",
-		"hand": ["chariot", "pasture", "farm"],
+		"plan": "Chariot charges and a War Wagon that rout the enemy",
+		"hand": ["chariot", "war_wagon", "pasture", "farm"],
 		"techs": ["herding"],
 		"resources": {"horse": 1},
 	},
@@ -87,21 +87,31 @@ var town_elevation: Array[int] = []
 # Town tree and water cells: [{"x": int, "y": int}]; generated with the elevation.
 var town_trees: Array = []
 var town_water: Array = []
+# Map features (see FeatureData) still on the map: [{"x": int, "y": int, "id": String}]. Placed
+# once per run (features_placed), after the terrain; a one-time one goes when explored, an
+# either-or one when harvested.
+var town_features: Array = []
+var features_placed := false
 # Lumber a forest gives when chopped down (Chop in the cell panel), at once.
 const CHOP_LUMBER := 3
-# Offers: when the stockpile holds the "threshold" of a resource in OFFERS (checked as a turn
-# starts in town, and when chopping adds Lumber), OFFER_SIZE random cards of its card "types"
-# (and, for units, of its "unit_types" if given) are offered, under its "kind". Food (any unit
-# or a Worker) and Lumber (a building) for every town; each archetype's own resource for its
-# own units: Horses (Pastures) for cavalry, Copper (Copper Mines) for melee. Taking one spends
-# the threshold; skipping keeps it, and that resource isn't offered again until the next turn.
+# Offers: when the stockpile holds the threshold of a resource in OFFERS (see offer_threshold;
+# checked as a turn starts in town, and when chopping adds Lumber), OFFER_SIZE random cards of
+# its card "types" (and, for units, of its "unit_types" if given) are offered, under its
+# "kind": Food for any unit or a Worker, Lumber for a building. Taking one spends the
+# threshold; selling instead turns it into as much Gold (see sell_offer). Food's threshold
+# grows with the population, Lumber's with the settlement's size (see population,
+# settlement). The other resources buy upgrades instead (see UpgradeData, upgrade_price).
 const OFFER_SIZE := 3
 const OFFERS: Dictionary = {
-	"food":   {"kind": "Unit or worker", "types": ["Unit", "Worker"], "threshold": 10},
-	"lumber": {"kind": "Building", "types": ["Building"], "threshold": 10},
-	"horse":  {"kind": "Cavalry unit", "types": ["Unit"], "unit_types": ["cavalry"], "threshold": 5},
-	"copper": {"kind": "Melee unit", "types": ["Unit"], "unit_types": ["melee"], "threshold": 5},
+	"food":   {"kind": "Unit or worker", "types": ["Unit", "Worker"]},
+	"lumber": {"kind": "Building", "types": ["Building"]},
 }
+# Policies adopted (ids, see PolicyData), and the PolicyData.pairs() index offered after the last
+# battle, waiting for a choice (-1: none; see roll_policy_pair, adopt_policy).
+var policies: Array[String] = []
+var pending_policy := -1
+# Upgrades bought (ids, see UpgradeData).
+var upgrades: Array[String] = []
 var offers_taken := 0      # seeds each offer's draw, so a reload shows the same cards
 var offer_skipped := {}    # resource -> the turn its offer was skipped
 # The town map's view (Grid.get_view) when leaving for the battlefield, which starts from it
@@ -119,17 +129,17 @@ const RESOURCES: Array[String] = ["food", "lumber", "horse", "copper", "iron", "
 const STARTING_RESOURCES := {"food": 4, "lumber": 2}
 
 # Gold and science gained every turn before any buildings, added at the end of each combat phase.
-# Base gold grows by BASE_GOLD_GROWTH each turn after the first.
-const BASE_GOLD_YIELD := 4
-const BASE_GOLD_GROWTH := 1
+# Base gold each turn (fixed).
+const BASE_GOLD_YIELD := 5
 const BASE_SCIENCE_YIELD := 3
 # The per-turn currencies, and the key card data uses for their yields.
 const CURRENCY_KEYS: Dictionary[String, String] = {"gold": "coin", "science": "science"}
 
 func base_yield(currency: String) -> int:
+	var policy := int(policy_amounts("baseYield").get(currency, 0))
 	if currency == "gold":
-		return BASE_GOLD_YIELD + BASE_GOLD_GROWTH * (turn - 1)
-	return BASE_SCIENCE_YIELD
+		return BASE_GOLD_YIELD + policy
+	return BASE_SCIENCE_YIELD + policy
 
 # Gold or science gained per turn: the base yield plus buildings' yields.
 func turn_yield(currency: String) -> int:
@@ -142,9 +152,10 @@ func turn_yield(currency: String) -> int:
 func free_refreshes() -> int:
 	return building_bonus("freeRefreshes")
 
-# Sum of a numeric card field over every building in town.
+# Sum of a numeric card field over every building in town, plus the same field of every
+# policy adopted (e.g. "exploreDiscount", "freeRefreshes").
 func building_bonus(field: String) -> int:
-	var total := 0
+	var total := policy_int(field)
 	var all := CardData.get_all()
 	for t in tiles:
 		total += int(all.get(t["card_id"], {}).get(field, 0))
@@ -168,7 +179,7 @@ func unit_bonus_sources(card_id: String, holding := false) -> Array:
 	var all := CardData.get_all()
 	var types := CardData.unit_types(card_id)
 	for t in tiles:
-		var ub: Dictionary = all.get(t["card_id"], {}).get("unitBonus", {})
+		var ub: Dictionary = card_data(t["card_id"]).get("unitBonus", {})
 		if not _any_in(types, ub.get("types", [])) or bool(ub.get("holding", false)) != holding:
 			continue
 		var row: Array = by_kind.get_or_add(t["card_id"], [all[t["card_id"]].get("name", t["card_id"]), 0, {"atk": 0, "def": 0}])
@@ -182,14 +193,18 @@ func unit_bonus_sources(card_id: String, holding := false) -> Array:
 # building with a "siteBonus" {"radius", "types"/"cards" it's for (all units without), "atk",
 # "def", "range"} within radius of m (diagonals counting as 1), once per kind. {"atk", "def",
 # "range", "rows": [building name, "+1 def"] per stat given}.
+# Also the other effects a siteBonus can give, in out (see SITE_EFFECTS): "fireRate" (attack
+# speed multiplier, Arrow Caches), "freeCharge", "rushSpeed" and "rushTime" (War Camps).
+const SITE_EFFECTS := {"fireRate": 1.0, "freeCharge": false, "rushSpeed": 1.0, "rushTime": 0.0}
 func site_bonus(card_id: String, m: Vector2i) -> Dictionary:
 	var out := {"atk": 0, "def": 0, "range": 0, "rows": []}
+	out.merge(SITE_EFFECTS)
 	var all := CardData.get_all()
 	var types := CardData.unit_types(card_id)
 	var counted := {}
 	for t in tiles:
 		var id: String = t["card_id"]
-		var sb: Dictionary = all.get(id, {}).get("siteBonus", {})
+		var sb: Dictionary = card_data(id).get("siteBonus", {})
 		if sb.is_empty() or counted.has(id):
 			continue
 		var d := Vector2i(t["x"], t["y"]) - m
@@ -203,6 +218,17 @@ func site_bonus(card_id: String, m: Vector2i) -> Dictionary:
 			if n != 0:
 				out[stat] += n
 				out["rows"].append([all[id].get("name", id), "%+d %s" % [n, stat]])
+		var name: String = all[id].get("name", id)
+		if sb.has("fireRate"):
+			out["fireRate"] *= float(sb["fireRate"])
+			out["rows"].append([name, "%+d%% attack speed" % roundi((float(sb["fireRate"]) - 1.0) * 100.0)])
+		if bool(sb.get("freeCharge", false)):
+			out["freeCharge"] = true
+			out["rows"].append([name, "Charge ready"])
+		if sb.has("rushSpeed"):
+			out["rushSpeed"] = maxf(out["rushSpeed"], float(sb["rushSpeed"]))
+			out["rushTime"] = maxf(out["rushTime"], float(sb.get("rushTime", 0.0)))
+			out["rows"].append([name, "%+d%% speed for %ds" % [roundi((float(sb["rushSpeed"]) - 1.0) * 100.0), int(sb.get("rushTime", 0.0))]])
 	return out
 
 # Whether any of items is in pool.
@@ -210,12 +236,29 @@ static func _any_in(items: Array, pool: Array) -> bool:
 	return items.any(func(x) -> bool: return pool.has(x))
 
 # What the player gets for each fleeing enemy killed: the summed "fleeingKillReward" (resource
-# -> amount) of every building in town (Bounty Posts).
+# or "gold" -> amount) of every building in town (Bounty Posts) and policy adopted.
 func fleeing_kill_reward() -> Dictionary:
-	var out := {}
+	var out := policy_amounts("fleeingKillReward")
 	var all := CardData.get_all()
 	for t in tiles:
 		var reward: Dictionary = all.get(t["card_id"], {}).get("fleeingKillReward", {})
+		for r: String in reward:
+			out[r] = int(out.get(r, 0)) + int(reward[r])
+	return out
+
+# What the player gets for each enemy routed ("routReward") and each routed enemy killed
+# ("routedKillReward"): summed over the town's buildings (Trophy Halls) and policies adopted.
+func rout_reward() -> Dictionary:
+	return _town_amounts("routReward")
+
+func routed_kill_reward() -> Dictionary:
+	return _town_amounts("routedKillReward")
+
+func _town_amounts(key: String) -> Dictionary:
+	var out := policy_amounts(key)
+	var all := CardData.get_all()
+	for t in tiles:
+		var reward: Dictionary = all.get(t["card_id"], {}).get(key, {})
 		for r: String in reward:
 			out[r] = int(out.get(r, 0)) + int(reward[r])
 	return out
@@ -260,12 +303,22 @@ func cell_is(c: Vector2i, terrain: String) -> bool:
 	return false
 
 # The terrain bonuses card_id gets standing on town cell c: [[name, amount]] (see TERRAIN_NAMES).
+# (Policies' "yieldBonus" (see PolicyData) join in, under the policy's name.)
 func terrain_bonuses(card_id: String, c: Vector2i) -> Array:
 	var bonuses := []
 	var terrain: Dictionary = CardData.get_all().get(card_id, {}).get("terrainBonus", {})
 	for t: String in terrain:
 		if cell_is(c, t):
 			bonuses.append([TERRAIN_NAMES.get(t, t), int(terrain[t])])
+	for p: Dictionary in adopted_policies() + bought_upgrades():  # policies' and upgrades' "yieldBonus" count as one too
+		var yb: Dictionary = p.get("yieldBonus", {})
+		var targets: Array = yb.get("targets", [])
+		if targets.has(card_id) or targets.has("*"):
+			bonuses.append([p["name"], int(yb.get("amount", 0))])
+	var feature: Dictionary = FeatureData.FEATURES.get(feature_at(c), {})  # a combo feature on the cell
+	var fb: Dictionary = feature.get("yieldBonus", {})
+	if fb.get("targets", []).has(card_id):
+		bonuses.append([feature["name"], int(fb["amount"])])
 	return bonuses
 
 # Where each building's yield comes from: [{"target", "cell", "card_id", "kind", "amounts"}]
@@ -635,6 +688,9 @@ func save_game(p_cards: Array, p_hand_cards: Array[String], p_gold: int, p_scien
 		"launch_progress":  launch_progress if p_launch < 0 else p_launch,
 		"offers_taken":     offers_taken,
 		"offer_skipped":    offer_skipped,
+		"policies":         policies,
+		"upgrades":         upgrades,
+		"pending_policy":   pending_policy,
 		"gold":             p_gold,
 		"science":          p_science,
 		"hand_cards":       p_hand_cards,
@@ -647,6 +703,8 @@ func save_game(p_cards: Array, p_hand_cards: Array[String], p_gold: int, p_scien
 		"town_elevation":   town_elevation,
 		"town_trees":       town_trees,
 		"town_water":       town_water,
+		"town_features":    town_features,
+		"features_placed":  features_placed,
 		"battle_units":     battle_units,
 		"battle_enemies":   battle_enemies,
 		"turn":             turn,
@@ -680,6 +738,9 @@ func load_game() -> Dictionary:
 	hp = int(raw.get("hp", STARTING_HP))
 	launch_progress = int(raw.get("launch_progress", 0))
 	offers_taken = int(raw.get("offers_taken", 0))
+	policies.assign(raw.get("policies", []).map(func(x) -> String: return str(x)))
+	pending_policy = int(raw.get("pending_policy", -1))
+	upgrades.assign(raw.get("upgrades", []).filter(func(x) -> bool: return not UpgradeData.get_upgrade(str(x)).is_empty()).map(func(x) -> String: return str(x)))
 	offer_skipped = {}
 	var skipped: Dictionary = raw.get("offer_skipped", {})
 	for r: String in skipped:
@@ -707,6 +768,11 @@ func load_game() -> Dictionary:
 	town_water = []
 	for w in raw.get("town_water", []):
 		town_water.append({"x": int(w["x"]), "y": int(w["y"])})
+	town_features = []
+	for f in raw.get("town_features", []):
+		if FeatureData.FEATURES.has(str(f["id"])):
+			town_features.append({"x": int(f["x"]), "y": int(f["y"]), "id": str(f["id"])})
+	features_placed = bool(raw.get("features_placed", false))
 	saved_scene = raw.get("scene", "shop")
 	shop_refresh_cost = int(raw.get("refresh_cost", 0))
 	shop_free_refreshes = int(raw.get("free_refreshes", -1))
@@ -730,16 +796,187 @@ func load_game() -> Dictionary:
 		"scene":            raw.get("scene", "shop"),
 	}
 
-# How much of resource r its offer needs (see OFFERS); 0 for a resource with no offer.
-static func offer_threshold(r: String) -> int:
-	return int(OFFERS.get(r, {}).get("threshold", 0))
+# How much of resource r its offer needs (see OFFERS), less the policies' offerDiscount (at
+# least 1); 0 for a resource with no offer.
+func offer_threshold(r: String) -> int:
+	if UpgradeData.PRICES.has(r):
+		return upgrade_price(r)
+	if not OFFERS.has(r):
+		return 0
+	var base := 0
+	match r:
+		"food": base = FOOD_OFFER_BASE + FOOD_PER_PERSON * int(population()["total"])
+		"lumber": base = int(settlement()["lumber"])
+		_: base = int(OFFERS[r]["threshold"])
+	return maxi(1, base - int(policy_amounts("offerDiscount").get(r, 0)))
+
+# Population: the units (on the field and in hand) and workers (in buildings and in hand):
+# {"units", "workers", "total"}. hand: the cards in hand (the scene's own while it keeps one).
+# Each person makes a Food offer cost FOOD_PER_PERSON more.
+const FOOD_OFFER_BASE := 4
+const FOOD_PER_PERSON := 2
+func population(hand: Array = hand_cards) -> Dictionary:
+	var units := battle_units.size()
+	var workers := 0
+	for t: Dictionary in tiles:
+		workers += int(t.get("workers", 0))
+	for id: String in hand:
+		if id == CardData.WORKER_ID:
+			workers += 1
+		elif CardData.get_type(id) == "Unit":
+			units += 1
+	return {"units": units, "workers": workers, "total": units + workers}
+
+# Settlement sizes, by buildings (placed and in hand) from "buildings" up: each sets what a
+# Lumber (building) offer costs.
+const SETTLEMENT_SIZES: Array[Dictionary] = [
+	{"name": "Hamlet", "buildings": 0, "lumber": 10},
+	{"name": "Village", "buildings": 4, "lumber": 15},
+	{"name": "Town", "buildings": 8, "lumber": 20},
+	{"name": "City", "buildings": 13, "lumber": 30},
+]
+func building_count(hand: Array = hand_cards) -> int:
+	var n := tiles.size()
+	for id: String in hand:
+		if CardData.get_type(id) == "Building":
+			n += 1
+	return n
+
+# The settlement's size (a SETTLEMENT_SIZES entry) for its building count, with "index" and
+# "count" added, and "next" (the next size's entry, {} at the largest).
+func settlement(hand: Array = hand_cards) -> Dictionary:
+	var n := building_count(hand)
+	var i := 0
+	while i + 1 < SETTLEMENT_SIZES.size() and n >= int(SETTLEMENT_SIZES[i + 1]["buildings"]):
+		i += 1
+	var out := SETTLEMENT_SIZES[i].duplicate()
+	out["index"] = i
+	out["count"] = n
+	out["next"] = SETTLEMENT_SIZES[i + 1] if i + 1 < SETTLEMENT_SIZES.size() else {}
+	return out
 
 # The resource whose offer is due (see OFFERS), in OFFERS order (Food first), or "" if none is.
+# A track bonus due is "track:" + its track (see track_bonus_due).
 func pending_offer() -> String:
 	for r: String in OFFERS:
 		if int(resources.get(r, 0)) >= offer_threshold(r) and int(offer_skipped.get(r, 0)) < turn:
 			return r
+	for r: String in UpgradeData.resources():  # then an upgrade, if one is due
+		var price := upgrade_price(r)
+		if price > 0 and int(resources.get(r, 0)) >= price and int(offer_skipped.get(r, 0)) < turn:
+			return r
+	for t: String in UpgradeData.TRACKS:  # then a track bonus
+		var key := TRACK_OFFER_PREFIX + t
+		if track_bonus_due(t) and int(offer_skipped.get(key, 0)) < turn:
+			return key
 	return ""
+
+const TRACK_OFFER_PREFIX := "track:"
+
+# How many of track t's resource upgrades are owned.
+func track_count(t: String) -> int:
+	var n := 0
+	for r: String in UpgradeData.TRACKS[t]["resources"]:
+		n += UpgradeData.of_resource(r).size() - upgrade_options(r).size()
+	return n
+
+# Track t's next bonus to buy (see UpgradeData.TRACK_BONUSES), or {} once all are owned.
+func next_track_bonus(t: String) -> Dictionary:
+	for b: Dictionary in UpgradeData.TRACK_BONUSES[t]:
+		if not upgrades.has(b["id"]):
+			return b
+	return {}
+
+# Whether track t's next bonus can be bought: enough of its upgrades owned, and its price in stock.
+func track_bonus_due(t: String) -> bool:
+	var b := next_track_bonus(t)
+	if b.is_empty() or track_count(t) < int(b["needs"]):
+		return false
+	var price: Dictionary = b["price"]
+	return price.keys().all(func(r: String) -> bool: return int(resources.get(r, 0)) >= int(price[r]))
+
+# Buys track t's next bonus, spending its price.
+func buy_track_bonus(t: String) -> void:
+	var b := next_track_bonus(t)
+	if b.is_empty():
+		return
+	spend_resources(b["price"])
+	upgrades.append(b["id"])
+
+# The battle-start rush every player unit gets from the track bonuses (Railways):
+# {"speed": multiplier, "time": seconds}.
+func track_rush() -> Dictionary:
+	var out := {"speed": 1.0, "time": 0.0}
+	for u in bought_upgrades():
+		if u.has("rushSpeed"):
+			out["speed"] = maxf(out["speed"], float(u["rushSpeed"]))
+			out["time"] = maxf(out["time"], float(u.get("rushTime", 0.0)))
+	return out
+
+# Card card_id's data with the building upgrades bought for it (their "patch": numbers added
+# into its fields, nested dicts followed, see UpgradeData), for the player's side.
+var _card_data_cache := {}
+var _card_data_key := "-"  # the upgrades the cache was built for
+func card_data(card_id: String) -> Dictionary:
+	var key := ",".join(upgrades)
+	if _card_data_key != key:
+		_card_data_cache.clear()
+		_card_data_key = key
+	if _card_data_cache.has(card_id):
+		return _card_data_cache[card_id]
+	var data: Dictionary = CardData.get_all().get(card_id, {})
+	for id in upgrades:
+		var u: Dictionary = UpgradeData.UPGRADES.get(id, {})
+		if u.get("card", "") == card_id and u.has("patch"):
+			data = _patched(data, u["patch"])
+	_card_data_cache[card_id] = data
+	return data
+
+static func _patched(data: Dictionary, patch: Dictionary) -> Dictionary:
+	var out := data.duplicate()
+	for k: String in patch:
+		if patch[k] is Dictionary:
+			out[k] = _patched(out.get(k, {}), patch[k])
+		else:
+			out[k] = out.get(k, 0) + patch[k]
+	return out
+
+# The upgrades resource r can still buy (see UpgradeData), in table order.
+func upgrade_options(r: String) -> Array[String]:
+	return UpgradeData.of_resource(r).filter(func(id: String) -> bool: return not upgrades.has(id))
+
+# What resource r's next upgrade costs (UpgradeData.PRICES, by how many of its upgrades are
+# owned), or 0 once it has none left.
+func upgrade_price(r: String) -> int:
+	var prices: Array = UpgradeData.PRICES.get(r, [])
+	var owned := UpgradeData.of_resource(r).size() - upgrade_options(r).size()
+	return int(prices[owned]) if owned < prices.size() and owned < UpgradeData.of_resource(r).size() else 0
+
+# Buys upgrade id: spends its resource's price.
+func buy_upgrade(id: String) -> void:
+	var r: String = UpgradeData.UPGRADES[id]["resource"]
+	spend_resources({r: upgrade_price(r)})
+	upgrades.append(id)
+
+# The upgrades and track bonuses bought, their UpgradeData entries.
+func bought_upgrades() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	for id in upgrades:
+		var u := UpgradeData.get_upgrade(id)
+		if not u.is_empty():
+			out.append(u)
+	return out
+
+# Whether the town makes resource r (a building yields it) or holds any: the gold row shows it.
+func has_resource(r: String) -> bool:
+	if int(resources.get(r, 0)) > 0:
+		return true
+	var all := CardData.get_all()
+	for t: Dictionary in tiles:
+		var data: Dictionary = all.get(t["card_id"], {})
+		if data.get("yield", {}).has(r) or data.get("yieldPerWorker", {}).has(r):
+			return true
+	return false
 
 # The cards resource r's offer shows: up to OFFER_SIZE distinct cards of its types (and unit
 # types) whose techs are researched, drawn from their own seed (the same however often it's
@@ -757,7 +994,7 @@ func offer_cards(r: String) -> Array[String]:
 			pool.append(id)
 	var out: Array[String] = []
 	var rng := roll_rng(["offer", r, offers_taken])
-	while not pool.is_empty() and out.size() < OFFER_SIZE:
+	while not pool.is_empty() and out.size() < OFFER_SIZE + policy_int("offerSize"):
 		out.append(pool.pop_at(rng.randi() % pool.size()))
 	return out
 
@@ -766,18 +1003,202 @@ func take_offer(r: String) -> void:
 	spend_resources({r: offer_threshold(r)})
 	offers_taken += 1
 
+# Passes over resource r's offer for the rest of the turn (when it has no cards to show).
 func skip_offer(r: String) -> void:
 	offer_skipped[r] = turn
+
+# Sells resource r's offer: its threshold of r goes for as much Gold. Nothing joins the town,
+# so the next offer costs the same. Returns the gold.
+func sell_offer(r: String) -> int:
+	var amount := offer_threshold(r)
+	spend_resources({r: amount})
+	gold += amount
+	return amount
+
+# The policies adopted, their PolicyData entries.
+func adopted_policies() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	for id in policies:
+		var p: Dictionary = PolicyData.get_policy(id)
+		if not p.is_empty():
+			out.append(p)
+	return out
+
+# Sum of a numeric effect over the policies adopted (and the track bonuses bought).
+func policy_int(key: String) -> int:
+	var total := 0
+	for p in adopted_policies() + bought_upgrades():
+		total += int(p.get(key, 0))
+	return total
+
+# Product of a multiplier effect over the policies adopted (1.0 for none).
+func policy_mult(key: String) -> float:
+	var total := 1.0
+	for p in adopted_policies() + bought_upgrades():
+		total *= float(p.get(key, 1.0))
+	return total
+
+# Per-key sum of a {key: n} effect over the policies adopted.
+func policy_amounts(key: String) -> Dictionary:
+	var out := {}
+	for p in adopted_policies() + bought_upgrades():
+		var amounts: Dictionary = p.get(key, {})
+		for k: String in amounts:
+			out[k] = int(out.get(k, 0)) + int(amounts[k])
+	return out
+
+# What each enemy killed pays the player: the policies' "killReward".
+func kill_reward() -> Dictionary:
+	return policy_amounts("killReward")
+
+# What the policies' "unitBonus" adds to the player's units of card_id (enemies get none):
+# {"atk", "def", "range", "hp", "fleeingAtk", "forestAtk", "rows": [policy name, "+1 def"]
+# per stat given}. With holding, only the bonuses for holding position ("holding": true),
+# else the rest.
+# Also "routedAtk" (vs routed enemies) and "openingAtk" (in the battle's first Battle.OPENING_T
+# seconds). Upgrades' "unitBonus" (see UpgradeData) counts here too, with its "pierce" (def
+# ignored) and "speedMult" (multiplied, as out["speedMult"]).
+const POLICY_UNIT_STATS := {"atk": "atk", "def": "def", "range": "range", "hp": "hp",
+	"fleeingAtk": "atk vs fleeing", "forestAtk": "atk from forest", "routedAtk": "atk vs routed",
+	"openingAtk": "atk first 5s", "pierce": "def ignored", "charge": "charge", "barricade": "barricade"}
+func policy_unit_bonus(card_id: String, holding := false) -> Dictionary:
+	var out := {"rows": [], "speedMult": 1.0}
+	for stat: String in POLICY_UNIT_STATS:
+		out[stat] = 0
+	var types := CardData.unit_types(card_id)
+	for p in adopted_policies() + bought_upgrades():
+		var ub: Dictionary = p.get("unitBonus", {})
+		if ub.is_empty() or bool(ub.get("holding", false)) != holding:
+			continue
+		if ub.has("types") and not _any_in(types, ub["types"]):
+			continue
+		if ub.has("cards") and not ub["cards"].has(card_id):
+			continue
+		var source: String = p["name"] + (" (holding)" if holding else "")
+		for stat: String in POLICY_UNIT_STATS:
+			var n := int(ub.get(stat, 0))
+			if n != 0:
+				out[stat] += n
+				out["rows"].append([source, "%+d %s" % [n, POLICY_UNIT_STATS[stat]]])
+		var mult := float(ub.get("speedMult", 1.0))
+		if mult != 1.0:
+			out["speedMult"] *= mult
+			out["rows"].append([source, "%+d%% speed" % roundi((mult - 1.0) * 100.0)])
+	return out
+
+# The tier of the player's most advanced tech line: the highest tier (see CardData.tech_tier)
+# of any tech researched, 1 to PolicyData.TIERS. Unlocks that tier's policies.
+func tech_tier() -> int:
+	var tier := 1
+	for id in techs_researched:
+		tier = maxi(tier, CardData.tech_tier(id))
+	return mini(tier, PolicyData.TIERS)
+
+# A PolicyData.pairs() index to offer after a battle: drawn (seeded) from the pairs unlocked
+# (tier up to tech_tier) neither of whose policies is adopted yet, each weighted by its tier so
+# newly unlocked ones tend to come first; -1 if there's none.
+func roll_policy_pair() -> int:
+	var open: Array[int] = []
+	var weight := 0
+	var max_tier := tech_tier()
+	var all := PolicyData.pairs()
+	for i in all.size():
+		var pair: Dictionary = all[i]
+		if int(pair["tier"]) > max_tier:
+			continue
+		if pair["options"].any(func(p: Dictionary) -> bool: return policies.has(p["id"])):
+			continue
+		open.append(i)
+		weight += int(pair["tier"])
+	if open.is_empty():
+		return -1
+	var roll := roll_rng(["policy", policies.size()]).randi() % weight
+	for i in open:
+		roll -= int(all[i]["tier"])
+		if roll < 0:
+			return i
+	return open[-1]
+
+# Adopts policy id (one of the pending pair's): the pair is decided for the run.
+func adopt_policy(id: String) -> void:
+	if not policies.has(id):
+		policies.append(id)
+	pending_policy = -1
 
 # Chops down the forest on town cell c: removes its tree and adds CHOP_LUMBER to the stockpile.
 func chop(c: Vector2i) -> void:
 	town_trees = town_trees.filter(func(t: Dictionary) -> bool:
 		return Vector2i(int(t["x"]), int(t["y"])) != c)
-	spend_resources({"lumber": -CHOP_LUMBER})
+	spend_resources({"lumber": -chop_lumber()})
 
-# HP lost to a combat: none for a win or draw, else one per enemy left, at most MAX_HP_LOSS.
+# The map feature on town cell c (see FeatureData), or "".
+func feature_at(c: Vector2i) -> String:
+	for f: Dictionary in town_features:
+		if int(f["x"]) == c.x and int(f["y"]) == c.y:
+			return f["id"]
+	return ""
+
+# Places the map features (see FeatureData) on a run's map, once: each kind's "count" on random
+# cells of its "spawn" kind between FeatureData.SPAWN_MIN_DIST and SPAWN_MAX_DIST from the
+# center, one per cell, off water, trees, buildings and explored ground. Seeded by the run.
+func place_features() -> void:
+	if features_placed:
+		return
+	features_placed = true
+	town_features.clear()
+	var rng := roll_rng(["features"])
+	var center := Vector2i(Grid.GRID_COLS, Grid.GRID_ROWS) / 2
+	var taken := {}
+	for e: Dictionary in explored:
+		taken[Vector2i(int(e["x"]), int(e["y"]))] = true
+	for t: Dictionary in tiles:
+		taken[Vector2i(int(t["x"]), int(t["y"]))] = true
+	var open: Array[Vector2i] = []
+	var r := FeatureData.SPAWN_MAX_DIST
+	for dy in range(-r, r + 1):
+		for dx in range(-r, r + 1):
+			var c := center + Vector2i(dx, dy)
+			if maxi(absi(dx), absi(dy)) < FeatureData.SPAWN_MIN_DIST or taken.has(c) or _is_water(c) or cell_is(c, "forest"):
+				continue
+			open.append(c)
+	for id: String in FeatureData.FEATURES:
+		var f: Dictionary = FeatureData.FEATURES[id]
+		var spots := open.filter(func(c: Vector2i) -> bool:
+			return f["spawn"] == "any" or cell_is(c, f["spawn"]))
+		for n in int(f["count"]):
+			if spots.is_empty():
+				break
+			var c: Vector2i = spots.pop_at(rng.randi() % spots.size())
+			open.erase(c)
+			town_features.append({"x": c.x, "y": c.y, "id": id})
+
+# Takes the feature on town cell c off the map and gives its "reward" (gold, science, the
+# stockpile). Returns the reward ({} if none).
+func claim_feature(c: Vector2i) -> Dictionary:
+	var reward: Dictionary = FeatureData.FEATURES.get(feature_at(c), {}).get("reward", {})
+	town_features = town_features.filter(func(f: Dictionary) -> bool:
+		return Vector2i(int(f["x"]), int(f["y"])) != c)
+	var stock := {}
+	for k: String in reward:
+		match k:
+			"gold": gold += int(reward[k])
+			"science": science += int(reward[k])
+			_: stock[k] = -int(reward[k])
+	spend_resources(stock)
+	return reward
+
+# Lumber a chop gives: CHOP_LUMBER plus the policies' chopBonus.
+func chop_lumber() -> int:
+	return CHOP_LUMBER + policy_int("chopBonus")
+
+# HP lost to a combat: none for a win or draw, else one per enemy left, at most MAX_HP_LOSS,
+# less the policies' hpLossReduction.
 func hp_loss(victory: bool, enemy_left: int) -> int:
-	return 0 if victory else mini(enemy_left, MAX_HP_LOSS)
+	return 0 if victory else maxi(0, mini(enemy_left, MAX_HP_LOSS) - policy_int("hpLossReduction"))
+
+# HP a battle gives back: the policies' hpOnWin after a victory, up to STARTING_HP.
+func hp_gain(victory: bool) -> int:
+	return clampi(policy_int("hpOnWin"), 0, maxi(0, STARTING_HP - hp)) if victory else 0
 
 func has_save() -> bool:
 	return FileAccess.file_exists(save_path)

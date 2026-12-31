@@ -119,6 +119,7 @@ var explored: Dictionary = {}  # Vector2i -> true
 # Elevation per cell, row-major (index y * GRID_COLS + x).
 var elevation: Array[int] = []
 var trees: Dictionary = {}  # Vector2i -> Node2D: the tree on each tree cell (in _object_layer)
+var features: Dictionary = {}  # Vector2i -> Node2D: the map feature on its cell (see FeatureData), in _object_layer
 var water: Dictionary = {}  # Vector2i -> true for each water cell
 # The player's deployed units (GameState.battle_units), shown where they'll stand on the
 # battlefield: battle cell (BattleGrid.SUBDIV per map cell each way) -> Unit. The town can
@@ -333,7 +334,7 @@ func load_units(data: Array) -> void:
 		unit.cell_size = BattleGrid.CELL_SIZE
 		unit.cell = c
 		unit.card_id = str(d["card_id"])
-		unit.hold_position_seconds = float(d.get("hold", 0.0))
+		unit.hold_post = float(d.get("hold", 0.0)) > 0.0
 		_object_layer.add_child(unit)
 		_stand(unit, c)
 		units[c] = unit
@@ -360,7 +361,7 @@ func units_to_state() -> Array:
 	var out: Array = []
 	for c: Vector2i in units:
 		var u: Unit = units[c]
-		out.append({"x": c.x, "y": c.y, "card_id": u.card_id, "hold": u.hold_position_seconds})
+		out.append({"x": c.x, "y": c.y, "card_id": u.card_id, "hold": 1.0 if u.hold_post else 0.0})
 	return out
 
 # The deployed unit standing (on its raised ground) at global_pos, or null; the lowest on
@@ -780,6 +781,37 @@ func _update_trees() -> void:
 		var tree: Node2D = trees[c]
 		tree.visible = _is_drawn(c)  # under a building too (a Lumber Camp stands in its forest)
 		tree.modulate.a = 1.0 if explored.has(c) else FOG_ALPHA
+	for c in features:  # the same, but hidden under a building
+		var feature: Node2D = features[c]
+		feature.visible = _is_drawn(c) and not tiles.has(c)
+		feature.modulate.a = 1.0 if explored.has(c) else FOG_ALPHA
+
+# Replaces the map features with data's ([{"x", "y", "id"}], see GameState.town_features):
+# each its sprite in the middle of its cell, sorted like a tree.
+func load_features(data: Array) -> void:
+	for c in features:
+		features[c].queue_free()
+	features.clear()
+	for f in data:
+		var c := Vector2i(int(f["x"]), int(f["y"]))
+		if not in_bounds(c):
+			continue
+		var node := Node2D.new()
+		node.position = _cell_pos(c) - Vector2(0.0, TREE_SORT_NUDGE)
+		node.draw.connect(_draw_feature.bind(node, c, FeatureData.sprite(str(f["id"]))))
+		_object_layer.add_child(node)
+		features[c] = node
+	_update_trees()
+
+# Takes the feature off cell c (claimed or harvested).
+func remove_feature(c: Vector2i) -> void:
+	if features.has(c):
+		features[c].queue_free()
+		features.erase(c)
+
+func _draw_feature(node: Node2D, c: Vector2i, tex: Texture2D) -> void:
+	var at := (Vector2(CELL_SIZE, CELL_SIZE) - tex.get_size()) / 2.0
+	node.draw_texture(tex, Vector2(at.x, at.y + TREE_SORT_NUDGE - lift_of(c)))
 
 func trees_to_state() -> Array:
 	var out: Array = []

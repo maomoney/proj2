@@ -12,7 +12,7 @@ POS=()
 for arg in "$@"; do
 	case "$arg" in
 		--headed) MODE=() ;;
-		--speed=*|--start=*|--verbose) EXTRA+=("$arg") ;;
+		--speed=*|--start=*|--verbose|--save=*|--stats) EXTRA+=("$arg") ;;
 		*) POS+=("$arg") ;;
 	esac
 done

@@ -9,8 +9,12 @@ const ICON_OUTLINE := Color("2b1d0e")
 const ICON_RESEARCHED := Color(0.949, 0.761, 0.051)
 const ICON_AVAILABLE := Color(0.97, 0.92, 0.78)
 const ICON_LOCKED := Color(0.55, 0.55, 0.55)
+# The policies button, left of the tech tree button: a pixel scroll (parchment between two
+# rollers, lines of text, a red seal).
+const ICON_SEAL := Color(0.72, 0.16, 0.12)
 
 var _tech_tree: TechTreePanel
+var _policies: PoliciesPanel
 
 func _ready() -> void:
 	$Modal.hide()
@@ -27,6 +31,7 @@ func _ready() -> void:
 			break
 	_build_battle_speed()
 	_build_tech_tree()
+	_build_policies()
 
 # The tech tree button beside the menu button, and the tree it opens (see TechTreePanel).
 func _build_tech_tree() -> void:
@@ -51,6 +56,32 @@ func _build_tech_tree() -> void:
 	_tech_tree = TechTreePanel.new()
 	_tech_tree.closed.connect(func() -> void: GameState.input_blocked = false)
 	add_child(_tech_tree)
+
+# The policies button left of the tech tree button, and the list it opens (see PoliciesPanel).
+func _build_policies() -> void:
+	var tech: TextureButton = $TechTreeButton
+	var button := TextureButton.new()
+	button.name = "PoliciesButton"
+	button.tooltip_text = "Policies"
+	button.texture_normal = _policies_icon()
+	button.ignore_texture_size = true
+	button.stretch_mode = TextureButton.STRETCH_KEEP_CENTERED
+	button.anchor_left = 1.0
+	button.anchor_right = 1.0
+	button.offset_right = tech.offset_left - TECH_BUTTON_GAP
+	button.offset_left = button.offset_right - (tech.offset_right - tech.offset_left)
+	button.offset_top = tech.offset_top
+	button.offset_bottom = tech.offset_bottom
+	button.pressed.connect(func() -> void:
+		GameState.input_blocked = true
+		_policies.open())
+	button.mouse_entered.connect(func() -> void: button.modulate.a = MENU_BUTTON_HOVER_ALPHA)
+	button.mouse_exited.connect(func() -> void: button.modulate.a = 1.0)
+	add_child(button)
+	move_child(button, tech.get_index() + 1)
+	_policies = PoliciesPanel.new()
+	_policies.closed.connect(func() -> void: GameState.input_blocked = false)
+	add_child(_policies)
 
 # Opens the tree with the techs researched so far: the shop's own list while shopping (it
 # only reaches GameState on leaving), else GameState's.
@@ -77,6 +108,19 @@ func _tech_icon() -> ImageTexture:
 		var at: Vector2i = box[0]
 		img.fill_rect(Rect2i(at, Vector2i(6, 6)), ICON_OUTLINE)
 		img.fill_rect(Rect2i(at + Vector2i.ONE, Vector2i(4, 4)), box[1])
+	return ImageTexture.create_from_image(img)
+
+# 16x16: a parchment sheet between a roller at top and bottom, three lines of text, a seal.
+func _policies_icon() -> ImageTexture:
+	var img := Image.create(16, 16, false, Image.FORMAT_RGBA8)
+	img.fill_rect(Rect2i(2, 1, 12, 14), ICON_OUTLINE)
+	img.fill_rect(Rect2i(3, 3, 10, 10), ICON_AVAILABLE)
+	for y in [1, 13]:  # the rollers, wider than the sheet
+		img.fill_rect(Rect2i(1, y, 14, 2), ICON_OUTLINE)
+		img.fill_rect(Rect2i(2, y, 12, 1), ICON_RESEARCHED)
+	for y in [5, 7, 9]:
+		img.fill_rect(Rect2i(5, y, 6 if y < 9 else 3, 1), ICON_OUTLINE)
+	img.fill_rect(Rect2i(9, 9, 3, 3), ICON_SEAL)
 	return ImageTexture.create_from_image(img)
 
 # Battle speed under the resolution: a label, then a slider over GameState.BATTLE_SPEEDS with

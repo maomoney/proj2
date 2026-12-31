@@ -56,6 +56,7 @@ var enemies: Dictionary = {}  # Vector2i -> Unit (enemy)
 var _elevation: Array[int] = []
 var _water: Dictionary = {}  # map cell -> true
 var _trees: Dictionary = {}  # map cell -> Node2D: its tree (in _unit_layer)
+var _features: Dictionary = {}  # map cell -> Node2D: its map feature (see FeatureData), in _unit_layer
 var _buildings: Dictionary = {}  # map cell -> Tile (in _unit_layer)
 var _looted: Dictionary = {}  # map cell -> true for each building looted this battle
 var _player_land: Dictionary = {}  # map cell -> true: explored
@@ -404,6 +405,28 @@ func move_units_to_player_side() -> bool:
 	return moved
 
 # The tree on its map cell's (raised) ground.
+# Lays the map features (see GameState.town_features) on the drawn map cells, each in the
+# middle of its cell, sorted like a tree. Call after set_map.
+func set_features(data: Array, buildings: Array) -> void:
+	for m in _features:
+		_features[m].queue_free()
+	_features.clear()
+	var built := {}
+	for b in buildings:
+		built[Vector2i(int(b["x"]), int(b["y"]))] = true
+	for f in data:
+		var m := Vector2i(int(f["x"]), int(f["y"]))
+		if not _map_drawn(m) or built.has(m):
+			continue
+		var tex := FeatureData.sprite(str(f["id"]))
+		var node := Node2D.new()
+		node.position = _map_pos(m) - Vector2(0.0, SORT_NUDGE)
+		node.draw.connect(func() -> void:
+			var at := (Vector2(Grid.CELL_SIZE, Grid.CELL_SIZE) - tex.get_size()) / 2.0
+			node.draw_texture(tex, Vector2(at.x, at.y + SORT_NUDGE - _map_lift(m))))
+		_unit_layer.add_child(node)
+		_features[m] = node
+
 func _draw_tree(tree: Node2D, m: Vector2i) -> void:
 	tree.draw_texture(Grid.TREE_TEX, Vector2(0.0, SORT_NUDGE - _map_lift(m)))
 
@@ -457,39 +480,130 @@ func load_units(data: Array, enemy := false) -> void:
 	for u in data:
 		var c := Vector2i(u["x"], u["y"])
 		place_unit(c, u["card_id"], enemy)
-		(enemies if enemy else units)[c].hold_position_seconds = float(u.get("hold", 0.0))
+		(enemies if enemy else units)[c].hold_post = float(u.get("hold", 0.0)) > 0.0
 
 func units_to_state(enemy := false) -> Array:
 	var source: Dictionary = enemies if enemy else units
 	var out: Array = []
 	for c in source:
 		var u: Unit = source[c]
-		out.append({"x": c.x, "y": c.y, "card_id": u.card_id, "hold": u.hold_position_seconds})
+		out.append({"x": c.x, "y": c.y, "card_id": u.card_id, "hold": 1.0 if u.hold_post else 0.0})
 	return out
 
-# Places enemies on random free cells of the enemy side. counts: card_id -> number.
-# Stops early if the enemy side fills up.
+# Deploys enemies (counts: card_id -> number) as an army attacking from one direction, drawn
+# with rng (seeded: the same every time): from a random cell of the enemy side toward the
+# player's land. Melee units take the front (enemy-side cells next to the player's land) around
+# that line, ranged units the cells behind them, cavalry the flanks, alternating sides. An army
+# of more than SPLIT_SIZE sends a second group (SPLIT_SHARE of it: cavalry first, then melee)
+# from another direction. Stops early if the enemy side fills up.
+const SPLIT_SIZE := 12
+const SPLIT_SHARE := 1.0 / 3.0
+const FLANK_GAP := 2.0  # cells between the main body's widest unit and the cavalry on a flank
+# Cells across the line a melee unit would rather go further out than stand in the back row
+# (and a ranged one in the front row).
+const DEPTH_WEIGHT := 6.0
+
 func spawn_enemies(counts: Dictionary, rng: RandomNumberGenerator = null) -> void:
-	var free: Array[Vector2i] = []
+	if rng == null:
+		rng = RandomNumberGenerator.new()
+		rng.randomize()
+	var free := {}
 	for y in GRID_ROWS:
 		for x in GRID_COLS:
 			var c := Vector2i(x, y)
 			if is_free(c) and is_enemy_side(c):
-				free.append(c)
-	if rng == null:
-		free.shuffle()
-	else:  # Fisher-Yates with rng, so a seeded rng places them the same way every time
-		for i in range(free.size() - 1, 0, -1):
-			var j := rng.randi_range(0, i)
-			var tmp := free[i]
-			free[i] = free[j]
-			free[j] = tmp
-	for card_id in counts:
+				free[c] = true
+	if free.is_empty():
+		push_warning("No enemy side: no enemies spawned")
+		return
+	var center := Vector2.ZERO
+	for m: Vector2i in _player_land:
+		center += (Vector2(m) + Vector2.ONE * 0.5) * SUBDIV
+	center /= maxf(1.0, _player_land.size())
+	var ids: Array[String] = []
+	for card_id: String in counts:
 		for i in int(counts[card_id]):
-			if free.is_empty():
-				push_warning("Enemy side full: not all enemies spawned")
-				return
-			place_unit(free.pop_back(), card_id, true)
+			ids.append(card_id)
+	var cells: Array = free.keys()
+	cells.sort()  # dictionary order isn't part of the seed
+	var angle := (Vector2(cells[rng.randi() % cells.size()]) - center).angle()
+	var groups: Array = [ids]
+	if ids.size() > SPLIT_SIZE:
+		var second_n := roundi(ids.size() * SPLIT_SHARE)
+		var order := ids.duplicate()
+		var rank := {"cavalry": 0, "melee": 1, "ranged": 2}  # the flanking group: cavalry, then melee
+		order.sort_custom(func(a: String, b: String) -> bool: return rank[_role(a)] < rank[_role(b)])
+		var second: Array[String] = []
+		second.assign(order.slice(0, second_n))
+		var first: Array[String] = []
+		first.assign(order.slice(second_n))
+		groups = [first, second]
+	for i in groups.size():
+		var a := angle
+		if i > 0:
+			a += (1.0 if rng.randf() < 0.5 else -1.0) * rng.randf_range(0.5, 0.9) * PI
+		if not _deploy_group(groups[i], a, center, free):
+			push_warning("Enemy side full: not all enemies spawned")
+			return
+
+# What role a unit takes in a deployment: "ranged" (it has a range: shoots from behind),
+# "cavalry" (flanks) or "melee" (front).
+static func _role(card_id: String) -> String:
+	if int(CardData.UNITS.get(card_id, {}).get("range", 1)) > 2:
+		return "ranged"
+	return "cavalry" if CardData.unit_types(card_id).has("cavalry") else "melee"
+
+# Places ids attacking along angle (from center, see spawn_enemies) on cells of free (taken
+# off it as they fill). False if it ran out of cells.
+func _deploy_group(ids: Array[String], angle: float, center: Vector2, free: Dictionary) -> bool:
+	# Each free cell's offset across the line of attack (signed, in cells) and its depth: 1 next
+	# to the player's land (the front), 2 behind.
+	var lateral := {}
+	var depth := {}
+	for c: Vector2i in free:
+		var v := Vector2(c) - center
+		lateral[c] = wrapf(v.angle() - angle, -PI, PI) * v.length()
+		depth[c] = 2
+		for d: Vector2i in GameState.NEIGHBOR_DIRS:
+			if is_player_side(c + d):
+				depth[c] = 1
+				break
+	var by_role := {"melee": [], "ranged": [], "cavalry": []}
+	for id in ids:
+		by_role[_role(id)].append(id)
+	var width := 0.0
+	for role: String in ["melee", "ranged"]:
+		for id: String in by_role[role]:
+			var best := _best_cell(free, func(c: Vector2i) -> float:
+				var lat: float = absf(lateral[c])
+				return lat + DEPTH_WEIGHT * (depth[c] if role == "melee" else 3 - int(depth[c])))
+			if best == NO_CELL:
+				return false
+			width = maxf(width, absf(lateral[best]))
+			free.erase(best)
+			place_unit(best, id, true)
+	var side := 1.0
+	for id: String in by_role["cavalry"]:
+		var goal := side * (width + FLANK_GAP)
+		var best := _best_cell(free, func(c: Vector2i) -> float:
+			return absf(float(lateral[c]) - goal) + float(depth[c]))
+		if best == NO_CELL:
+			return false
+		free.erase(best)
+		place_unit(best, id, true)
+		side = -side
+	return true
+
+# The cell of free with the lowest score (ties: the first in grid order), or NO_CELL if empty.
+static func _best_cell(free: Dictionary, score: Callable) -> Vector2i:
+	var best := NO_CELL
+	var best_s := INF
+	for c: Vector2i in free:
+		var s: float = score.call(c)
+		if s < best_s or (s == best_s and (c.y < best.y or (c.y == best.y and c.x < best.x))):
+			best = c
+			best_s = s
+	return best
 
 # Pan with middle/right mouse drag; zoom with the mouse wheel, a trackpad pinch, or a
 # trackpad's two-finger scroll (all towards the cursor).
@@ -644,6 +758,10 @@ func _cliff_shown(m: Vector2i) -> float:
 # Adds a short-lived node (e.g. a DamageText) above the units, positioned in grid coordinates.
 func add_effect(n: Node2D) -> void:
 	_overlay.add_child(n)
+
+# Adds n among the units, sorted with them by its position (e.g. Sappers' barricades).
+func add_prop(n: Node2D) -> void:
+	_unit_layer.add_child(n)
 
 func _draw_overlay() -> void:
 	if show_enemy_side:

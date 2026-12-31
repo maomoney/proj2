@@ -6,7 +6,7 @@ extends RefCounted
 # Used to choose what to buy and where to stand: it's deterministic but for each unit's random
 # idle frame at the start, so it matches the real battle closely, not exactly.
 #
-# A placement is an Array of {"card_id": String, "cell": Vector2i, "hold": float}.
+# A placement is an Array of {"card_id": String, "cell": Vector2i, "hold": float (> 0: holds a post)}.
 
 const GRID_SCENE := preload("res://battlegrid.tscn")
 const ENEMIES := preload("res://enemies.gd")
@@ -47,7 +47,7 @@ static func run(parent: Node, placement: Array) -> Dictionary:
 		if grid.has_unit(c):
 			continue
 		grid.place_unit(c, p["card_id"])
-		grid.units[c].hold_position_seconds = float(p.get("hold", 0.0))
+		grid.units[c].hold_post = float(p.get("hold", 0.0)) > 0.0
 	var battle := Battle.new()
 	grid.get_parent().add_child(battle)
 	battle.start(grid, grid.units.values(), grid.enemies.values())
@@ -132,8 +132,8 @@ static func _center(cells: Array) -> Vector2:
 		sum += Vector2(c)
 	return sum / maxf(1.0, cells.size())
 
-# Placement entries for card_ids on cells (NO_CELL ones left out), each holding position for
-# hold_melee or hold_ranged seconds by its range.
+# Placement entries for card_ids on cells (NO_CELL ones left out), each holding a post if
+# hold_melee or hold_ranged (by its range) is > 0.
 static func placement(card_ids: Array, cells: Array[Vector2i], hold_melee: float, hold_ranged: float) -> Array:
 	var out := []
 	for i in card_ids.size():

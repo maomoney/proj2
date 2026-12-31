@@ -14,8 +14,21 @@ class_name Battle
 # follow right behind). Nobody may enter an occupied cell: a unit whose next cell is being
 # entered waits for it to clear, and routes around units that stand still.
 #
-# A unit set to hold position (Unit.hold_position_seconds) stays on its cell for that long
-# once combat starts, attacking any opponent that comes within range.
+# A unit set to hold a post (Unit.hold_post) guards the cell it starts on: it attacks any
+# opponent in range, goes after any that comes within its guard radius (Unit.guard_radius) of
+# the post, and walks back to the post once none is left there. Bonuses for holding count while
+# it's within that radius (Unit.on_post).
+#
+# Rout (see _rout): a unit routed runs for the field's edge like a fleeing one and counts as
+# fleeing for bonuses and rewards (Chariots' Charge, Din, Raiders, Horn Blowers, ... rout either
+# side). A routed enemy drops what it carries (given back) and can't loot; a routed player
+# unit that gets away is out of the battle, back with the army after.
+#
+# Charge: a unit with a "charge" (Unit.charge) that has walked CHARGE_CELLS cells since its last
+# strike adds it to its next hit.
+#
+# Walls (Palisades, Sappers' barricades) can't be walked through by enemies; Stake Fields slow
+# enemies around them; Bastion Towers shoot the nearest enemy in reach.
 #
 # Units with a "projectile" (e.g. bowmen) shoot it at the end of each attack cycle; the
 # damage lands when it does. A "piercing" one (e.g. the ballista's bolt) flies straight past
@@ -41,7 +54,7 @@ signal finished(victory: bool, player_left: int, enemy_left: int)
 # Loot amounts are by key: "gold", "science" or a resource (GameState.RESOURCES) -> amount.
 signal looted(unit: Unit, amounts: Dictionary)         # an enemy took amounts from a building
 signal loot_returned(unit: Unit, amounts: Dictionary)  # a killed enemy gave back what it carried
-signal bounty_paid(unit: Unit, amounts: Dictionary)    # a fleeing enemy killed: the town's fleeingKillReward
+signal bounty_paid(unit: Unit, amounts: Dictionary)    # an enemy killed (killReward, plus fleeingKillReward if it fled) or routed
 
 const SPEED_PX := 60.0          # px/s per point of the unit's "speed" stat
 # A unit keeps its current target unless another is closer by more than this many cells,
@@ -55,9 +68,20 @@ const CLIMB_SPEED := BattleGrid.ELEVATION_STEP * 6.0
 const HIGH_GROUND_BONUS := 1.5
 # Walking speed (and walk animation speed) while a unit's center is in a forest cell.
 const FOREST_SPEED := 0.75
-# Cells closer a loot-carrying opponent counts as when a looter hunter (Outrider) picks a target
-# in range: enough to beat any other in range.
-const LOOTER_PRIORITY := 1000
+# Cells a unit must walk since its last strike for its next hit to be a Charge (Unit.charge).
+const CHARGE_CELLS := 3
+# Seconds from the start the policies' "openingAtk" counts (Ambushers).
+const OPENING_T := 5.0
+# Share of its hp below which a Charge with "chargeRout" routs the target (Chariots).
+const CHARGE_ROUT_BELOW := 0.5
+# Seconds after a stagger ends before the unit can be staggered again (no stun locks).
+const STAGGER_IMMUNE_T := 0.5
+# Seconds between a Bastion Tower's looks for a target while it has none in reach.
+const TOWER_RETRY := 0.25
+const TOWER_SHOT := preload("res://assets/units/arrow.png")
+const TOWER_HEIGHT := 24.0  # px above its map cell's center a tower's shots leave from
+const BARRICADE_COLOR := Color(0.45, 0.3, 0.15)
+const BARRICADE_DARK := Color(0.25, 0.15, 0.08)
 # Damage multiplier for a hit on a unit in a forest cell.
 const FOREST_DAMAGE := 0.75
 const DIRS: Array[Vector2i] = [Vector2i.RIGHT, Vector2i.LEFT, Vector2i.DOWN, Vector2i.UP]
@@ -122,7 +146,7 @@ class Fighter:
 	var cell := Vector2i.ZERO  # the one cell it occupies: where it stands, or the one it's entering
 	var moving := false        # walking into `cell` from the neighbor it left
 	var from_cell := Vector2i.ZERO  # while moving: the neighbor it left
-	var fleeing := false       # an enemy heading for the edge to escape (carrying loot, or idle)
+	var fleeing := false       # heading for the edge to escape (an enemy carrying loot or idle; anyone routed)
 	var idle_time := 0.0       # seconds an enemy has stood idle in a row (see IDLE_FLEE_THRESHOLD)
 	var replan_left := 0.0     # seconds until it may search for a route again (see REPLAN_DELAY)
 	var has_looted := false    # an enemy that took loot from a building: it loots no more (see _loot)
@@ -136,6 +160,14 @@ class Fighter:
 	# Killed mid-swing (see LAST_STRIKE_T): seconds until it dies anyway if its last strike
 	# hasn't landed by then; -1 while it isn't dying. A dying unit no longer moves or decides.
 	var dying_left := -1.0
+	var routed := false        # routed (see _rout): fleeing too
+	var post := Vector2i.ZERO  # the cell it started on: the post it guards if it holds one
+	var walked := 0            # cells walked since its last strike (see CHARGE_CELLS)
+	var stagger_left := 0.0    # seconds it stands staggered (Slingers' hits): no moving or attacking
+	var stagger_cd := 0.0      # seconds until it can be staggered again
+	var horn_left := 0.0       # seconds until its horn sounds (Horn Blowers)
+	var rush_left := 0.0       # seconds of its War Camp rush left, at rush_speed
+	var rush_speed := 1.0
 
 	func center() -> Vector2:
 		return unit.center()
@@ -148,7 +180,7 @@ var escaped := 0         # enemies that fled off the field
 var _escaped_loot := {}  # loot amounts (see `looted`) they took with them
 var looted_total := {}   # all loot enemies took this battle
 var returned_total := {} # what killed enemies gave back
-var bounty_total := {}   # what fleeing enemies killed paid (see bounty_paid)
+var bounty_total := {}   # what enemies killed paid (see bounty_paid)
 var _building_loot := {} # map cell -> loot amounts its building gives at most (see _loot_for)
 var _stock_cache := {}   # loot key -> what the player has to lose now (see _stocks); {}: stale
 var _escape_cells: Array[Vector2i] = []  # the field's edge, where fleeing enemies leave it
@@ -158,6 +190,14 @@ var _foe_goals_cache := {}  # Vector2i(side, range) -> goals, this tick's (see _
 var _route_bounds := Rect2i()  # where routes may go this tick: the fighters' box plus ROUTE_MARGIN
 var _plunder := false     # the player has no units left: enemies loot what they can, then leave
 var _plunder_time := 0.0  # seconds plundering so far (see PLUNDER_TIMEOUT)
+var _time := 0.0          # seconds of combat so far
+var routs := 0            # enemies routed this battle
+var routed_players := 0   # player units routed this battle
+var charges := 0          # Charges landed this battle
+var _walls := {}          # Vector2i -> true: cells enemies can't enter (Palisades, barricades)
+var _slow := {}           # Vector2i -> enemies' speed multiplier there (Stake Fields)
+var _towers: Array = []   # Bastion Towers: {"rect": Rect2i of its cells, "range", "interval", "damage", "left", "from"}
+var _isolation := {}      # Fighter -> cells to its nearest ally, this tick's (see _isolation_of)
 
 func start(grid: BattleGrid, players: Array, enemies: Array) -> void:
 	_grid = grid
@@ -173,33 +213,152 @@ func start(grid: BattleGrid, players: Array, enemies: Array) -> void:
 		for y in BattleGrid.GRID_ROWS:
 			if grid.is_escape_cell(Vector2i(x, y)):
 				_escape_cells.append(Vector2i(x, y))
+	_add_buildings()
 	_apply_position_bonuses()
+	_add_barricades()
 	_check_end()
+
+# The town buildings' battle effects: walls (cells enemies can't enter), Stake Fields' slow
+# zones and Bastion Towers.
+func _add_buildings() -> void:
+	var n := BattleGrid.SUBDIV
+	for m: Vector2i in _grid.building_map_cells():
+		var data: Dictionary = GameState.card_data(_grid.building_at(m * n))  # with its upgrades
+		var rect := Rect2i(m * n, Vector2i.ONE * n)
+		if bool(data.get("wall", false)):
+			for x in range(rect.position.x, rect.end.x):
+				for y in range(rect.position.y, rect.end.y):
+					_walls[Vector2i(x, y)] = true
+		var zone: Dictionary = data.get("slowZone", {})
+		if not zone.is_empty():
+			var area := rect.grow(int(zone.get("radius", 0)) * n)
+			for x in range(area.position.x, area.end.x):
+				for y in range(area.position.y, area.end.y):
+					var c := Vector2i(x, y)
+					_slow[c] = minf(float(_slow.get(c, 1.0)), float(zone.get("mult", 1.0)))
+		var tower: Dictionary = data.get("tower", {})
+		if not tower.is_empty():
+			var from := _grid.cell_center(m * n) + Vector2.ONE * (BattleGrid.CELL_SIZE / 2.0)
+			from.y -= _grid.lift_of(m * n) + TOWER_HEIGHT
+			_towers.append({"rect": rect, "range": int(tower.get("range", 1)), "interval": float(tower.get("interval", 1.0)),
+				"damage": float(tower.get("damage", 1)), "left": 0.0, "from": from})
+
+# Sappers wall off the cells in front of them (toward the enemies: the cell ahead and the one
+# beside it), if free and passable.
+func _add_barricades() -> void:
+	var foes := Vector2.ZERO
+	var count := 0
+	for f in _fighters:
+		if f.enemy:
+			foes += Vector2(f.cell)
+			count += 1
+	if count == 0:
+		return
+	foes /= count
+	for f in _fighters:
+		if f.enemy or f.unit.barricade <= 0:
+			continue
+		var ahead := _dir_vec(_dir_of(Vector2i((foes - Vector2(f.cell)).round())))
+		var side := Vector2i(ahead.y, ahead.x)
+		var cells: Array[Vector2i] = [f.cell + ahead, f.cell + ahead + side, f.cell + ahead - side, f.cell + ahead * 2]
+		var placed := 0
+		for c in cells:
+			if placed >= f.unit.barricade:
+				break
+			if not _grid.is_passable(c) or _occupant.has(c) or _walls.has(c):
+				continue
+			_walls[c] = true
+			placed += 1
+			_grid.add_prop(_barricade_node(c))
+
+# A row of sharpened stakes standing on battle cell c.
+func _barricade_node(c: Vector2i) -> Node2D:
+	var node := Node2D.new()
+	var s := BattleGrid.CELL_SIZE
+	node.position = _grid.cell_center(c) + Vector2(0.0, s / 2.0 - 1.0)
+	var lift := _grid.lift_of(c)
+	node.draw.connect(func() -> void:
+		for i in 4:
+			var x := -s / 2.0 + 4.0 + i * (s - 8.0) / 3.0
+			var base := -lift - 4.0
+			var tip := Vector2(x + 3.0, base - 14.0)
+			node.draw_colored_polygon(PackedVector2Array([Vector2(x - 2.0, base), tip, Vector2(x + 2.0, base)]), BARRICADE_DARK)
+			node.draw_line(Vector2(x, base), tip, BARRICADE_COLOR, 2.0)
+		node.draw_rect(Rect2(-s / 2.0 + 2.0, -lift - 6.0, s - 4.0, 2.0), BARRICADE_DARK))
+	return node
 
 # Each unit's position bonus (see position_bonus), from where it and its allies stand as
 # combat starts, kept all combat.
 func _apply_position_bonuses() -> void:
+	var aura_radius := 0
+	for f in _fighters:
+		aura_radius = maxi(aura_radius, int(f.unit.aura.get("radius", 0)))
 	for f in _fighters:
 		var allies: Array[Unit] = []
-		for d: Vector2i in GameState.NEIGHBOR_DIRS:
-			var o: Fighter = _occupant.get(f.cell + d)
-			if o != null and o.enemy == f.enemy:
+		var nearby: Array[Unit] = []
+		for o in _fighters:
+			if o == f or o.enemy != f.enemy:
+				continue
+			var d := _reach_dist(f.cell, o.cell)
+			if d <= 1:
 				allies.append(o.unit)
-		var bonus := position_bonus(f.unit, allies)
+			if d <= aura_radius:
+				nearby.append(o.unit)
+		var bonus := position_bonus(f.unit, allies, nearby)
 		f.unit.neighbor_atk = bonus["atk"]
 		f.unit.neighbor_def = bonus["def"]
 		f.unit.range_bonus = bonus["range"]
 		f.unit.neighbor_rows = bonus["rows"]
+		f.unit.guard_radius = Unit.GUARD_RADIUS + int(bonus["guardRadius"])
+		f.unit.fire_rate_bonus = float(bonus["fireRate"])
+		if bool(bonus["freeCharge"]):
+			f.walked = CHARGE_CELLS
+		f.rush_left = float(bonus["rushTime"])
+		f.rush_speed = float(bonus["rushSpeed"])
+		if not f.enemy:  # Railways
+			var rush := GameState.track_rush()
+			f.rush_left = maxf(f.rush_left, float(rush["time"]))
+			f.rush_speed = maxf(f.rush_speed, float(rush["speed"]))
+		f.horn_left = float(f.unit.horn.get("interval", 0.0))
 
-# What u gets from where it stands: its neighbor bonus (see neighbor_bonus) with allies, plus
-# the site bonus of the town buildings around its map cell (see GameState.site_bonus).
-# {"atk", "def", "range", "rows"}.
-static func position_bonus(u: Unit, allies: Array[Unit]) -> Dictionary:
+# What u gets from where it stands: its neighbor bonus (see neighbor_bonus) with allies (the
+# 8 cells around it), the auras of the allies nearby (within their radius; see aura_bonus),
+# plus the site bonus of the town buildings around its map cell (see GameState.site_bonus).
+# {"atk", "def", "range", "guardRadius", "rows"} and the site's other effects
+# (GameState.SITE_EFFECTS).
+static func position_bonus(u: Unit, allies: Array[Unit], nearby: Array[Unit] = []) -> Dictionary:
 	var out := neighbor_bonus(u, allies)
+	out["guardRadius"] = 0
+	var aura := aura_bonus(u, nearby)
+	for stat: String in ["atk", "def", "guardRadius"]:
+		out[stat] = int(out.get(stat, 0)) + int(aura[stat])
+	out["rows"].append_array(aura["rows"])
 	var site := GameState.site_bonus(u.card_id, BattleGrid.map_cell_of(u.cell))
 	for stat: String in ["atk", "def", "range"]:
 		out[stat] = int(out.get(stat, 0)) + int(site[stat])
 	out["rows"].append_array(site["rows"])
+	for k: String in GameState.SITE_EFFECTS:
+		out[k] = site[k]
+	return out
+
+# What the "aura" of allies in nearby (Standard Bearers) gives u: each kind's stats once, if u is
+# within its radius. {"atk", "def", "guardRadius", "rows"}.
+static func aura_bonus(u: Unit, nearby: Array[Unit]) -> Dictionary:
+	var out := {"atk": 0, "def": 0, "guardRadius": 0, "rows": []}
+	var counted := {}
+	for a in nearby:
+		if a == u or a.aura.is_empty() or counted.has(a.card_id):
+			continue
+		var r := int(a.aura.get("radius", 0))
+		if maxi(absi(a.cell.x - u.cell.x), absi(a.cell.y - u.cell.y)) > r:
+			continue
+		counted[a.card_id] = true
+		var name: String = CardData.UNITS.get(a.card_id, {}).get("name", a.card_id)
+		for stat: String in ["atk", "def", "guardRadius"]:
+			var n := int(a.aura.get(stat, 0))
+			if n != 0:
+				out[stat] += n
+				out["rows"].append([name, "%+d %s" % [n, "guard radius" if stat == "guardRadius" else stat]])
 	return out
 
 # What u's card "neighborBonus" (neighbor card id or unit type -> {"atk"/"def": n}) adds with
@@ -221,6 +380,8 @@ static func neighbor_bonus(u: Unit, allies: Array[Unit]) -> Dictionary:
 		var name: String = CardData.UNITS[key]["name"] if CardData.UNITS.has(key) else key.capitalize()
 		for stat in ["atk", "def"]:
 			var amount := n * int(stats.get(stat, 0))
+			if stats.has("max"):  # e.g. Bowmen: at most +2 however many
+				amount = mini(amount, int(stats["max"]))
 			if amount != 0:
 				out[stat] += amount
 				out["rows"].append(["Near %s x%d" % [name, n], "%+d %s" % [amount, stat]])
@@ -230,9 +391,12 @@ static func neighbor_bonus(u: Unit, allies: Array[Unit]) -> Dictionary:
 		if all.get(a.card_id, {}).has("givesNeighborBonus"):
 			givers[a.card_id] = int(givers.get(a.card_id, 0)) + 1
 	for id: String in givers:
-		var gives: Dictionary = all[id]["givesNeighborBonus"]
+		# The player's givers with their upgrades (Bronze Shields).
+		var gives: Dictionary = (all[id] if u.enemy else GameState.card_data(id))["givesNeighborBonus"]
+		# Shieldbearers give twice as much to allies holding a post.
+		var mult := 2 if bool(all[id].get("holdingDouble", false)) and u.hold_post else 1
 		for stat in ["atk", "def"]:
-			var amount: int = givers[id] * int(gives.get(stat, 0))
+			var amount: int = givers[id] * int(gives.get(stat, 0)) * mult
 			if amount != 0:
 				out[stat] += amount
 				out["rows"].append(["Near %s x%d" % [all[id].get("name", id), givers[id]], "%+d %s" % [amount, stat]])
@@ -274,7 +438,8 @@ func _add(u: Unit, enemy: bool) -> void:
 	f.cell = u.cell
 	u.set_center(_grid.cell_center(f.cell))
 	u.show_health = true
-	u.hold_left = u.hold_position_seconds
+	u.on_post = true
+	f.post = f.cell
 	u.cycle_finished.connect(_on_cycle_finished.bind(f))
 	if u.release_frame >= 0:
 		u.released.connect(_on_released.bind(f))
@@ -307,13 +472,21 @@ func _tick(delta: float) -> void:
 		f.unit.lift = move_toward(f.unit.lift, _grid.lift_at(f.center()), CLIMB_SPEED * delta)
 	if _done:
 		return
+	_time += delta
 	for f in _fighters:
-		if f.unit.hold_left > 0.0:
-			f.unit.hold_left -= delta
 		f.replan_left = maxf(0.0, f.replan_left - delta)
 		f.loot_retry_left = maxf(0.0, f.loot_retry_left - delta)
+		f.stagger_left = maxf(0.0, f.stagger_left - delta)
+		f.stagger_cd = maxf(0.0, f.stagger_cd - delta)
+		f.rush_left = maxf(0.0, f.rush_left - delta)
+		if f.unit.hold_post:
+			f.unit.on_post = _reach_dist(f.cell, f.post) <= f.unit.guard_radius
 	_route_bounds = _fighters_box().grow(ROUTE_MARGIN)
 	_foe_goals_cache.clear()
+	_isolation.clear()
+	_sound_horns(delta)
+	_fire_towers(delta)
+	_update_marks()
 	for f in _fighters.duplicate():
 		if not f.unit.alive:
 			continue
@@ -348,6 +521,10 @@ func _step(f: Fighter, delta: float) -> void:
 				slow *= LOOTER_SPEED
 			elif f.fleeing:
 				slow *= FLEE_SPEED
+			if f.enemy:
+				slow *= float(_slow.get(here, 1.0))
+			if f.rush_left > 0.0:
+				slow *= f.rush_speed
 			# Walk animation pace matches the ground speed: speed 2 (cavalry) steps twice as fast.
 			f.unit.move_anim_scale = slow * f.unit.speed
 			var v := SPEED_PX * f.unit.speed * slow
@@ -359,9 +536,13 @@ func _step(f: Fighter, delta: float) -> void:
 			time -= seg / v
 			if not leaving:
 				f.moving = false
+				f.walked += 1
 				if f.enemy:
 					_loot(f)
 			continue
+		if f.stagger_left > 0.0:
+			f.unit.play(Unit.Anim.IDLE, f.unit.dir)
+			return
 		if not _decide(f):
 			return
 
@@ -386,15 +567,15 @@ func _loot(f: Fighter) -> void:
 	_stock_cache = {}
 	f.fleeing = true
 	f.target = null
-	f.unit.hold_left = 0.0
 	looted.emit(f.unit, take)
 
 # The most the building card_id on map cell m gives up (loot key -> amount, zeros left out):
 # LOOT_FRACTION of each part of its total yield (its own, its workers' and the bonuses it gets),
 # rounded up; for a building that yields nothing, of its shop cost in gold. Nothing from a
-# "lootProof" one (Palisades).
+# "lootProof" one, nor from a wall (Palisades: enemies can't get in). The policies' lootFraction scales it.
 static func _loot_for(m: Vector2i, card_id: String) -> Dictionary:
-	if card_id.is_empty() or bool(CardData.get_all().get(card_id, {}).get("lootProof", false)):
+	var data: Dictionary = CardData.get_all().get(card_id, {})
+	if card_id.is_empty() or bool(data.get("lootProof", false)) or bool(data.get("wall", false)):
 		return {}
 	var info := GameState.building_yields(m)
 	var total := {}
@@ -402,12 +583,13 @@ static func _loot_for(m: Vector2i, card_id: String) -> Dictionary:
 		for k: String in info[part]:
 			var key := "gold" if k == "coin" else k
 			total[key] = int(total.get(key, 0)) + int(info[part][k])
+	var fraction := LOOT_FRACTION * GameState.policy_mult("lootFraction")
 	var loot := {}
 	for k: String in total:
 		if total[k] > 0:
-			loot[k] = ceili(total[k] * LOOT_FRACTION)
+			loot[k] = ceili(total[k] * fraction)
 	if total.values().all(func(v: int) -> bool: return v <= 0):
-		var gold := ceili(int(CardData.get_all().get(card_id, {}).get("storeCost", 0)) * LOOT_FRACTION)
+		var gold := ceili(int(CardData.get_all().get(card_id, {}).get("storeCost", 0)) * fraction)
 		if gold > 0:
 			loot["gold"] = gold
 	return loot
@@ -469,7 +651,7 @@ func _check_idle(delta: float) -> void:
 	for f in _fighters:
 		if not f.enemy or f.fleeing:
 			continue
-		if f.moving or f.unit.anim != Unit.Anim.IDLE or f.unit.hold_left > 0.0:
+		if f.moving or f.unit.anim != Unit.Anim.IDLE:
 			f.idle_time = 0.0
 			continue
 		f.idle_time += delta
@@ -478,20 +660,13 @@ func _check_idle(delta: float) -> void:
 			f.target = null
 
 # Whether a player unit occupies a cell of the building on battle cell c (its map cell's
-# SUBDIV x SUBDIV cells) or one next to them, diagonals included, or stands within its
-# guardRadius (town cells, see Unit.guard_radius) of the building (Watchmen).
+# SUBDIV x SUBDIV cells) or one next to them, diagonals included.
 func _guarded(c: Vector2i) -> bool:
 	var m := BattleGrid.map_cell_of(c)
 	var area := Rect2i(m * BattleGrid.SUBDIV, Vector2i.ONE * BattleGrid.SUBDIV).grow(1)
 	for o in _fighters:
-		if o.enemy:
-			continue
-		if area.has_point(o.cell):
+		if not o.enemy and area.has_point(o.cell):
 			return true
-		if o.unit.guard_radius > 0:
-			var d := BattleGrid.map_cell_of(o.cell) - m
-			if maxi(absi(d.x), absi(d.y)) <= o.unit.guard_radius:
-				return true
 	return false
 
 # A fleeing enemy on its cell: escape if it's on the edge, else set off along the quickest way
@@ -518,10 +693,12 @@ func _flee(f: Fighter) -> bool:
 	_set_off(f, next)
 	return true
 
-# Leaves the battle off the field's edge, keeping its loot; fades out.
+# Leaves the battle off the field's edge, keeping its loot; fades out. (A routed player unit
+# just leaves.)
 func _escape(f: Fighter) -> void:
-	escaped += 1
-	_add_amounts(_escaped_loot, f.unit.loot)
+	if f.enemy:
+		escaped += 1
+		_add_amounts(_escaped_loot, f.unit.loot)
 	_fighters.erase(f)
 	_occupant.erase(f.cell)
 	f.unit.play(Unit.Anim.IDLE, f.unit.dir)
@@ -552,13 +729,13 @@ func _decide(f: Fighter) -> bool:
 	if _swing_reaches(f):
 		_play_attack(f, f.target.cell - f.cell)
 		return false
-	if f.unit.hold_left > 0.0:
-		f.target = _target_in_range(f)
-		if f.target == null:
-			f.unit.play(Unit.Anim.IDLE, f.unit.dir)
-		else:
-			_attack_or_await(f)
-		return false
+	if f.unit.skirmish > 0:
+		var back := _fall_back_cell(f)
+		if back != BattleGrid.NO_CELL:
+			_set_off(f, back)
+			return true
+	if f.unit.hold_post:
+		return _guard(f)
 	if f.enemy and not f.has_looted and not _foe_within(f, LOOT_THRESHOLD):
 		var step := _loot_step(f)
 		if step != LootStep.NONE:
@@ -582,6 +759,98 @@ func _decide(f: Fighter) -> bool:
 		return false
 	_set_off(f, next)
 	return true
+
+# A unit holding a post (see the top): attacks an opponent in range, else goes after the
+# nearest one within its guard radius of the post, else walks back to the post. True if it set off.
+func _guard(f: Fighter) -> bool:
+	f.target = _target_in_range(f)
+	if f.target != null:
+		_attack_or_await(f)
+		return false
+	var r := f.unit.guard_radius
+	var best: Fighter = null
+	var best_d := 0
+	for o in _fighters:
+		if o.enemy == f.enemy or _reach_dist(f.post, o.cell) > r:
+			continue
+		var d := _dist(f.cell, o.cell)
+		if best == null or d < best_d:
+			best = o
+			best_d = d
+	if f.replan_left > 0.0:
+		f.unit.play(Unit.Anim.IDLE, f.unit.dir)
+		return false
+	var next := BattleGrid.NO_CELL
+	if best != null:
+		f.target = best
+		next = _next_cell(f)
+	elif f.cell != f.post:
+		next = _return_step(f)
+	else:
+		f.unit.play(Unit.Anim.IDLE, f.unit.dir)
+		return false
+	if next == BattleGrid.NO_CELL or _occupant.has(next) or f.unit.speed <= 0:
+		f.unit.play(Unit.Anim.IDLE, f.unit.dir)
+		f.replan_left = NO_ROUTE_DELAY if next == BattleGrid.NO_CELL else REPLAN_DELAY
+		return false
+	_set_off(f, next)
+	return true
+
+# The next step of f's way back to its post (or, if another unit stands on it, to a free cell
+# next to it), or NO_CELL. The path's target is f itself, marking it as the way back.
+func _return_step(f: Fighter) -> Vector2i:
+	var goals := {}
+	if _occupant.get(f.post, f) == f:
+		goals[f.post] = true
+	else:
+		for d: Vector2i in GameState.NEIGHBOR_DIRS:
+			var c: Vector2i = f.post + d
+			if _grid.is_passable(c) and _occupant.get(c, f) == f:
+				goals[c] = true
+	if goals.has(f.cell):
+		return BattleGrid.NO_CELL
+	var next := _follow_path(f, f, func(end: Vector2i) -> bool: return goals.has(end))
+	if next != BattleGrid.NO_CELL:
+		return next
+	if _boxed_in(f):
+		return BattleGrid.NO_CELL
+	return _start_path(f, _route(f.cell, goals, _blocked_cells(f), _dir_vec(f.unit.dir), _route_bounds), f)
+
+# For a skirmisher (Slingers): a free neighboring cell that takes it further from the melee
+# opponents within its skirmish distance, the furthest such; NO_CELL if none is near (or no
+# step helps). One holding a post doesn't leave its guard radius.
+func _fall_back_cell(f: Fighter) -> Vector2i:
+	if f.moving or f.unit.speed <= 0 or f.unit.anim == Unit.Anim.ATTACK:
+		return BattleGrid.NO_CELL
+	var threats: Array[Vector2i] = []
+	for o in _fighters:
+		if o.enemy != f.enemy and o.unit.projectile_tex == null and o.unit.spotter <= 0.0 \
+				and not o.fleeing and _reach_dist(f.cell, o.cell) <= f.unit.skirmish:
+			threats.append(o.cell)
+	if threats.is_empty():
+		return BattleGrid.NO_CELL
+	var score := func(c: Vector2i) -> int:
+		var m := 1 << 20
+		for t in threats:
+			m = mini(m, _reach_dist(c, t))
+		return m
+	var best := BattleGrid.NO_CELL
+	var best_s: int = score.call(f.cell)
+	for d in DIRS:
+		var c: Vector2i = f.cell + d
+		if not _grid.is_passable(c) or _occupant.has(c) or _walls_block(f, c):
+			continue
+		if f.unit.hold_post and _reach_dist(c, f.post) > f.unit.guard_radius:
+			continue
+		var s: int = score.call(c)
+		if s > best_s:
+			best = c
+			best_s = s
+	return best
+
+# Whether cell c is a wall to f (enemies can't enter walls).
+func _walls_block(f: Fighter, c: Vector2i) -> bool:
+	return f.enemy and _walls.has(c)
 
 # Whether an opponent of f is within n cells of it (attack distance, diagonals included).
 func _foe_within(f: Fighter, n: int) -> bool:
@@ -622,7 +891,7 @@ func _loot_step(f: Fighter) -> LootStep:
 	var path := _route(f.cell, goals, _blocked_cells(f), heading, Rect2i())
 	next = _start_path(f, path, null)
 	if next == BattleGrid.NO_CELL or _occupant.has(next) or f.unit.speed <= 0:
-		if f.unit.speed <= 0 or _route(f.cell, goals, {}, heading, Rect2i()).is_empty():
+		if f.unit.speed <= 0 or _route(f.cell, goals, _walls if f.enemy else {}, heading, Rect2i()).is_empty():
 			f.no_loot = true  # nothing left it could ever reach
 			f.loot_retry_left = LOOT_RETRY_DELAY
 			return LootStep.NONE
@@ -643,7 +912,7 @@ func _loot_goals(f: Fighter) -> Dictionary:
 		for dx in BattleGrid.SUBDIV:
 			for dy in BattleGrid.SUBDIV:
 				var c := corner + Vector2i(dx, dy)
-				if _grid.is_passable(c) and _occupant.get(c, f) == f:
+				if _grid.is_passable(c) and _occupant.get(c, f) == f and not _walls_block(f, c):
 					goals[c] = true
 	return goals
 
@@ -691,19 +960,22 @@ func _swing_reaches(f: Fighter) -> bool:
 		and f.target.unit.alive and _in_range(f, f.target, SWING_GRACE)
 
 # Keeps the current target while it's in range; otherwise the closest opponent (any one in
-# range first), but the current target is kept unless another is clearly closer. A looter
-# hunter (see _hunts_looters) only picks among those carrying loot, if any do.
+# range first), but the current target is kept unless another is clearly closer. A taunting
+# opponent within its taunt distance (Wardens) must be targeted first; a unit that
+# targetsIsolated (Raiders) goes for the opponent furthest from its own allies.
 func _pick_target(f: Fighter) -> Fighter:
-	var looters_only := _hunts_looters(f)
+	var taunter := _taunter(f)
+	if taunter != null:
+		return taunter
 	var cur := f.target
-	if looters_only and cur != null and cur.unit.loot.is_empty():
-		cur = null  # drop it for a looter
 	if cur != null and cur.unit.alive and _in_range(f, cur):
 		return cur
+	if f.unit.targets_isolated:
+		return _most_isolated(f)
 	var best: Fighter = null
 	var best_d := 0
 	for o in _fighters:
-		if o.enemy == f.enemy or (looters_only and o.unit.loot.is_empty()):
+		if o.enemy == f.enemy:
 			continue
 		var d := _dist(f.cell, o.cell)
 		if best == null or d < best_d:
@@ -715,9 +987,12 @@ func _pick_target(f: Fighter) -> Fighter:
 		return cur
 	return best
 
-# For a unit holding position: its current target while in range, else the closest
-# opponent in range (attack distance), else null.
+# For a unit holding position: a taunting opponent (see _taunter), else its current target
+# while in range, else the closest opponent in range (attack distance), else null.
 func _target_in_range(f: Fighter) -> Fighter:
+	var taunter := _taunter(f)
+	if taunter != null and _in_range(f, taunter):
+		return taunter
 	var cur := f.target
 	if cur != null and cur.unit.alive and _in_range(f, cur):
 		return cur
@@ -726,18 +1001,53 @@ func _target_in_range(f: Fighter) -> Fighter:
 	for o in _fighters:
 		if o.enemy == f.enemy or not _in_range(f, o):
 			continue
-		# A looter hunter takes one carrying loot over any closer one.
-		var d := _reach_dist(f.cell, o.cell) - (LOOTER_PRIORITY if f.unit.hunts_looters and not o.unit.loot.is_empty() else 0)
+		var d := _reach_dist(f.cell, o.cell)
 		if best == null or d < best_d:
 			best = o
 			best_d = d
 	return best
 
-# Whether f hunts looters (Unit.hunts_looters) and an opponent carries loot now: then it only
-# goes after those.
-func _hunts_looters(f: Fighter) -> bool:
-	return f.unit.hunts_looters and _fighters.any(func(o: Fighter) -> bool:
-		return o.enemy != f.enemy and not o.unit.loot.is_empty())
+# The nearest opponent of f with a taunt (Unit.taunt) that f is within, or null. Fleeing
+# units pay no heed.
+func _taunter(f: Fighter) -> Fighter:
+	if f.fleeing:
+		return null
+	var best: Fighter = null
+	var best_d := 0
+	for o in _fighters:
+		if o.enemy == f.enemy or o.unit.taunt <= 0 or o.dying_left >= 0.0:
+			continue
+		var d := _reach_dist(f.cell, o.cell)
+		if d <= o.unit.taunt and (best == null or d < best_d):
+			best = o
+			best_d = d
+	return best
+
+# The opponent of f furthest from its nearest ally (see _isolation_of), the nearer to f among
+# equals; null if none.
+func _most_isolated(f: Fighter) -> Fighter:
+	var best: Fighter = null
+	var best_key := Vector2i.ZERO
+	for o in _fighters:
+		if o.enemy == f.enemy:
+			continue
+		var key := Vector2i(_isolation_of(o), -_dist(f.cell, o.cell))
+		if best == null or key > best_key:
+			best = o
+			best_key = key
+	return best
+
+# Cells (attack distance) from o to its nearest living ally, cached for the tick; a large
+# number with none.
+func _isolation_of(o: Fighter) -> int:
+	if _isolation.has(o):
+		return _isolation[o]
+	var m := 1000
+	for a in _fighters:
+		if a != o and a.enemy == o.enemy:
+			m = mini(m, _reach_dist(a.cell, o.cell))
+	_isolation[o] = m
+	return m
 
 # Facing for an attack along v. Exact diagonals have no sprite row of their own: up ones use
 # the attack-up row, down ones the side row (left/right).
@@ -806,10 +1116,10 @@ func _follow_path(f: Fighter, target: Fighter, still_goal: Callable) -> Vector2i
 	f.path_steps += 1
 	return next
 
-# Cells routes can't go through: those of units standing still (f aside). Walking units are
-# on their way out of theirs.
+# Cells routes can't go through: those of units standing still (f aside), and walls for an
+# enemy. Walking units are on their way out of theirs.
 func _blocked_cells(f: Fighter) -> Dictionary:
-	var blocked := {}
+	var blocked := _walls.duplicate() if f.enemy else {}
 	for o in _fighters:
 		if o != f and not o.moving:
 			blocked[o.cell] = true
@@ -820,7 +1130,7 @@ func _blocked_cells(f: Fighter) -> Dictionary:
 func _boxed_in(f: Fighter) -> bool:
 	for d in DIRS:
 		var c: Vector2i = f.cell + d
-		if not _grid.is_passable(c):
+		if not _grid.is_passable(c) or _walls_block(f, c):
 			continue
 		var o: Fighter = _occupant.get(c)
 		if o == null or o.moving:
@@ -943,8 +1253,15 @@ func _strike(f: Fighter) -> void:
 	var t := f.target
 	if t == null or not t.unit.alive or not _in_range(f, t, SWING_GRACE):
 		return
+	if f.unit.spotter > 0.0:  # Spotters only mark (see _update_marks)
+		return
+	# A Charge: the first strike after walking CHARGE_CELLS cells (see Unit.charge).
+	var charged := f.unit.charge > 0 and f.walked >= CHARGE_CELLS
+	f.walked = 0
+	if charged:
+		charges += 1
 	if f.unit.projectile_tex == null:
-		_hit(f.unit, f.cell, t)
+		_hit(f, f.cell, t, charged)
 		return
 	if f.unit.piercing:
 		_shoot_piercing(f, t)
@@ -955,7 +1272,7 @@ func _strike(f: Fighter) -> void:
 	var p: Projectile = Projectile.create(f.unit.projectile_tex, f.unit.body_center(), t.unit.body_center)
 	p.landed.connect(func():
 		if not _done and t.unit.alive:
-			_hit(f.unit, from_cell, t))
+			_hit(f, from_cell, t))
 	p.sim_clock = true
 	_projectiles.append(p)
 	_grid.add_effect(p)
@@ -984,29 +1301,59 @@ func _shoot_piercing(f: Fighter, t: Fighter) -> void:
 			var c: Vector2 = o.unit.body_center()
 			if Geometry2D.get_closest_point_to_segment(c, a, b).distance_to(c) <= PIERCE_RADIUS:
 				struck[o] = true
-				_hit(attacker, from_cell, o))
+				_hit(f, from_cell, o))
 	p.sim_clock = true
 	_projectiles.append(p)
 	_grid.add_effect(p)
 
-# Deals attacker's damage to t from battle cell from_cell (where it struck or fired from): its
-# atk against t (see Unit.atk_against), its fleeingAtkBonus if t is fleeing and its
-# forestAtkBonus if from_cell is forest; less t's defense in combat (unless it ignoresDef; at
-# least 1), more from higher ground, less if t is in forest.
-func _hit(attacker: Unit, from_cell: Vector2i, t: Fighter) -> void:
+# Deals af's damage to t from battle cell from_cell (where it struck or fired from): its atk
+# against t (see Unit.atk_against), its fleeingAtkBonus if t is fleeing (or routed), its
+# forestAtkBonus if from_cell is forest, its charge if charged, its openingAtk early on and its
+# loneAtkBonus with no ally next to it; less t's defense in combat (unless it ignoresDef; at
+# least 1), more from higher ground, less if t is in forest, more if t is marked (Spotters).
+# Then the hit's effects: stagger, and routing t (Charge, Din, isolated).
+func _hit(af: Fighter, from_cell: Vector2i, t: Fighter, charged := false) -> void:
+	var attacker := af.unit
 	var atk := attacker.atk_against(t.unit) + (attacker.fleeing_atk_bonus if t.fleeing else 0)
 	if _grid.has_tree(from_cell):
 		atk += attacker.forest_atk_bonus
-	var base := float(maxi(1, atk - (0 if attacker.ignores_def else t.unit.combat_def())))
+	if charged:
+		atk += attacker.charge
+	if _time < OPENING_T:
+		atk += attacker.opening_atk_bonus
+	if attacker.lone_atk_bonus != 0 and not _has_ally_within(af, af.cell, 1):
+		atk += attacker.lone_atk_bonus
+	var base := float(maxi(1, atk - (0 if attacker.ignores_def else maxi(0, t.unit.combat_def() - attacker.def_pierce))))
 	var total := base
 	if _grid.elevation_at(from_cell) > _grid.elevation_at(t.cell):
 		total *= HIGH_GROUND_BONUS
 	if _grid.has_tree(t.cell):
 		total *= FOREST_DAMAGE
+	total *= _mark_mult(t, af.enemy)
+	_deal(t, total, total - base, attacker.health_color())
+	if not t.unit.alive or t.dying_left >= 0.0:
+		if charged and attacker.charge_kill_rout > 0:  # Lancers: the target's neighbors break
+			for o in _fighters.duplicate():
+				if o.enemy == t.enemy and o != t and _reach_dist(o.cell, t.cell) <= attacker.charge_kill_rout:
+					_rout(o)
+		return
+	if attacker.stagger > 0.0 and t.stagger_cd <= 0.0:
+		t.stagger_left = attacker.stagger
+		t.stagger_cd = attacker.stagger + STAGGER_IMMUNE_T
+		if t.unit.anim == Unit.Anim.ATTACK and not t.moving:
+			t.unit.play(Unit.Anim.IDLE, t.unit.dir)  # its swing is lost
+	var frac := t.unit.hp / maxf(1.0, t.unit.max_hp)
+	if (charged and attacker.charge_rout and frac < CHARGE_ROUT_BELOW) \
+			or (attacker.rout_below > 0.0 and frac < attacker.rout_below) \
+			or (attacker.rout_isolated > 0 and not _has_ally_within(t, t.cell, attacker.rout_isolated)):
+		_rout(t)
+
+# Takes total damage off t: flash, floating number (the terrain's part as bonus, in color), and
+# its death (after its last strike if it's mid-swing, see LAST_STRIKE_T).
+func _deal(t: Fighter, total: float, bonus: float, color: Color) -> void:
 	t.unit.hp -= total
 	t.unit.flash()
-	# The total dealt, and how much the terrain added or took off. Attacker's side color.
-	_grid.add_effect(DamageText.create(t.unit.damage_text_pos(), total, total - base, attacker.health_color()))
+	_grid.add_effect(DamageText.create(t.unit.damage_text_pos(), total, bonus, color))
 	if t.unit.hp <= 0 and t.dying_left < 0.0:
 		if _swing_lands_within(t, LAST_STRIKE_T):
 			# Its last strike lands first (at the end of this cycle, see _on_cycle_finished);
@@ -1014,6 +1361,111 @@ func _hit(attacker: Unit, from_cell: Vector2i, t: Fighter) -> void:
 			t.dying_left = t.unit.strike_time_left() + END_DELAY
 		else:
 			_kill(t)
+
+# Whether a living ally of f (its side, not f) stands within n cells of cell c.
+func _has_ally_within(f: Fighter, c: Vector2i, n: int) -> bool:
+	for o in _fighters:
+		if o != f and o.enemy == f.enemy and o.dying_left < 0.0 and _reach_dist(o.cell, c) <= n:
+			return true
+	return false
+
+# Damage multiplier on t for hits from side enemy: 1 plus the mark of the strongest Spotter of
+# that side marking it (see _update_marks).
+func _mark_mult(t: Fighter, enemy: bool) -> float:
+	var mark := 0.0
+	for o in _fighters:
+		if o.enemy == enemy and o.unit.spotter > 0.0 and o.target == t and _in_range(o, t):
+			mark = maxf(mark, o.unit.spotter)
+	return 1.0 + mark
+
+# Marks (Unit.marked, drawn over them) the units a Spotter targets within its range.
+func _update_marks() -> void:
+	var marked := {}
+	for o in _fighters:
+		if o.unit.spotter > 0.0 and o.target != null and o.target.unit.alive and _in_range(o, o.target):
+			marked[o.target] = true
+	for o in _fighters:
+		o.unit.marked = marked.has(o)
+
+# Routs t (see the top): it flees for the field's edge, counting as fleeing. A routed enemy
+# drops what it carries (given back), can't loot, and pays the rout reward (Trophy Halls) and
+# what killing a fleeing enemy pays (Bounty Posts, ...: not again if it's killed). A routed
+# player unit leaves the battle if it gets away (it's back with the army after).
+func _rout(t: Fighter) -> void:
+	if t.routed or not t.unit.alive or t.dying_left >= 0.0 or _done:
+		return
+	t.routed = true
+	t.unit.routed = true
+	t.fleeing = true
+	t.has_looted = true
+	t.target = null
+	t.stagger_left = 0.0
+	if not t.enemy:
+		routed_players += 1
+		return
+	routs += 1
+	if not t.unit.loot.is_empty():
+		var amounts := t.unit.loot
+		t.unit.loot = {}
+		_add_amounts(returned_total, amounts)
+		_stock_cache = {}
+		loot_returned.emit(t.unit, amounts)
+	# Routing pays what a fleeing enemy's kill would (Bounty Posts, ...) right away, once.
+	var reward := GameState.rout_reward()
+	_add_amounts(reward, GameState.fleeing_kill_reward())
+	if not reward.is_empty():
+		_add_amounts(bounty_total, reward)
+		_stock_cache = {}
+		bounty_paid.emit(t.unit, reward)
+
+# Horn Blowers: each one's horn sounds every interval, routing the opponents within its radius
+# below its hp share.
+func _sound_horns(delta: float) -> void:
+	for f in _fighters.duplicate():
+		if f.unit.horn.is_empty() or f.dying_left >= 0.0:
+			continue
+		f.horn_left -= delta
+		if f.horn_left > 0.0:
+			continue
+		f.horn_left = float(f.unit.horn.get("interval", 5.0))
+		var r := int(f.unit.horn.get("radius", 0))
+		var below := float(f.unit.horn.get("below", 0.0))
+		for o in _fighters.duplicate():
+			if o.enemy != f.enemy and _reach_dist(f.cell, o.cell) <= r and o.unit.hp / maxf(1.0, o.unit.max_hp) < below:
+				_rout(o)
+
+# Bastion Towers: each shoots the nearest enemy within its range (of any of its cells) every
+# interval; the damage lands with the shot.
+func _fire_towers(delta: float) -> void:
+	for tw: Dictionary in _towers:
+		tw["left"] = float(tw["left"]) - delta
+		if float(tw["left"]) > 0.0:
+			continue
+		var rect: Rect2i = tw["rect"]
+		var best: Fighter = null
+		var best_d := 0
+		for o in _fighters:
+			if not o.enemy or o.dying_left >= 0.0:
+				continue
+			var dx := maxi(0, maxi(rect.position.x - o.cell.x, o.cell.x - (rect.end.x - 1)))
+			var dy := maxi(0, maxi(rect.position.y - o.cell.y, o.cell.y - (rect.end.y - 1)))
+			var d := maxi(dx, dy)
+			if d <= int(tw["range"]) and (best == null or d < best_d):
+				best = o
+				best_d = d
+		if best == null:
+			tw["left"] = TOWER_RETRY
+			continue
+		tw["left"] = float(tw["interval"])
+		var t := best
+		var damage := float(tw["damage"])
+		var p: Projectile = Projectile.create(TOWER_SHOT, tw["from"], t.unit.body_center)
+		p.landed.connect(func():
+			if not _done and t.unit.alive and t.dying_left < 0.0:
+				_deal(t, damage, 0.0, Unit.HEALTH_BAR_PLAYER))
+		p.sim_clock = true
+		_projectiles.append(p)
+		_grid.add_effect(p)
 
 # Whether f is mid-swing at a target in range, its blow landing within t seconds.
 func _swing_lands_within(f: Fighter, t: float) -> bool:
@@ -1031,8 +1483,12 @@ func _kill(f: Fighter) -> void:
 		_add_amounts(returned_total, amounts)
 		_stock_cache = {}
 		loot_returned.emit(f.unit, amounts)
-	if f.enemy and f.fleeing:
-		var reward := GameState.fleeing_kill_reward()
+	if f.enemy:
+		var reward := GameState.kill_reward()
+		if f.fleeing and not f.routed:  # a routed one's was paid as it was routed
+			_add_amounts(reward, GameState.fleeing_kill_reward())
+		if f.routed:
+			_add_amounts(reward, GameState.routed_kill_reward())
 		if not reward.is_empty():
 			_add_amounts(bounty_total, reward)
 			_stock_cache = {}
@@ -1053,9 +1509,8 @@ func _check_end() -> void:
 		if not _plunder:
 			_plunder = true
 			for f in _fighters:
-				f.fleeing = f.fleeing and not f.unit.loot.is_empty()  # idle ones go looting instead
+				f.fleeing = f.routed or (f.fleeing and not f.unit.loot.is_empty())  # idle ones go looting instead
 				f.target = null
-				f.unit.hold_left = 0.0
 		return
 	_finish()
 
@@ -1068,6 +1523,5 @@ func _finish() -> void:
 	_done = true
 	for f in _fighters:
 		f.unit.play(Unit.Anim.IDLE, f.unit.dir)
-		f.unit.hold_left = 0.0  # stop the countdown display
 	await get_tree().create_timer(END_DELAY).timeout
 	finished.emit(foes == 0 and players > 0, players, foes)  # none left on either side: a draw

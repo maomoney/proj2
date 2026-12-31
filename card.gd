@@ -13,6 +13,13 @@ var card_id: String = "":
 			card_id = value
 			_load_sprite()
 			queue_redraw()
+# An upgrade offered for card_id (see UpgradeData): drawn in an upgrade border (UPGRADE_BORDERS)
+# with the upgrade's name and effect instead of the card's.
+var upgrade_id := "":
+	set(value):
+		if upgrade_id != value:
+			upgrade_id = value
+			queue_redraw()
 var dragging := false
 var drag_offset := Vector2.ZERO
 # Shop cards: a left click emits `purchased` instead of starting a drag.
@@ -122,6 +129,10 @@ const CARD_BG_TEXTURES := {
 	"Unit":     preload("res://assets/cards/unit.png"),
 	"Tech":     preload("res://assets/cards/tech.png"),
 	"Worker":     preload("res://assets/cards/worker.png"),
+}
+const UPGRADE_BORDERS := {
+	"Building": preload("res://assets/cards/building_upgrade.png"),
+	"Unit":     preload("res://assets/cards/unit_upgrade.png"),
 }
 const CARD_BG_DEFAULT  := preload("res://assets/cards/card3.png")
 const CARD_BG_SPRITE   := preload("res://assets/cards/cardbg.png")
@@ -328,7 +339,8 @@ func _draw() -> void:
 		_tex_region(_sprite_tex, sprite_pos, sprite_draw_size, src_rect)
 
 	var type_str_bg: String = CardData.get_type(card_id) if not card_id.is_empty() else ""
-	var tex: Texture2D = CARD_BG_TEXTURES.get(type_str_bg, CARD_BG_DEFAULT)
+	var upgrade := UpgradeData.get_upgrade(upgrade_id) if not upgrade_id.is_empty() else {}
+	var tex: Texture2D = (UPGRADE_BORDERS if not upgrade.is_empty() else CARD_BG_TEXTURES).get(type_str_bg, CARD_BG_DEFAULT)
 	var tex_size := tex.get_size()
 	draw_set_transform(Vector2.ZERO, 0.0, scaled_size() / tex_size)
 	draw_texture(tex, Vector2.ZERO, _chrome(Color.WHITE))
@@ -338,7 +350,7 @@ func _draw() -> void:
 	var text_width := card_size.x - margin 
 
 	# var type_col: Color  = TYPE_COLORS.get(type_str, Color.GRAY)
-	var name_str: String = data.get("name", "")
+	var name_str: String = upgrade.get("name", data.get("name", ""))
 	_text(Vector2(margin + 1.0, 12.0), name_str.to_upper(), FONT_SIZE, Color.WHITE, text_width, true, DESC_FONT)
 	# _text(Vector2(margin, 10.0), name_str.to_upper(), FONT_SIZE, type_col, text_width)
   
@@ -388,7 +400,9 @@ func _draw() -> void:
 	var ux := 22.0
 	var uy := 68.0
 
-	if type_str != "Tech":
+	if not upgrade.is_empty():
+		_text(Vector2(ux + 2.0, uy + 15.0), "UPGRADE", FONT_SIZE, TEXT_COLOR, text_width, false, DESC_FONT)
+	elif type_str != "Tech":
 		var res_cost: Dictionary = data.get("resourceCost", {})
 		if not res_cost.is_empty():
 			var icon_size := Vector2(16.0, 16.0)
@@ -415,6 +429,8 @@ func _draw() -> void:
 	var desc_str: String = CardData.description(card_id)
 	if type_str == "Building" and (not data.get("yield", {}).is_empty()):
 		desc_str = "Yield:"
+	if not upgrade.is_empty():
+		desc_str = upgrade["description"]
 	var line_height := 8.0
 	var desc_font_size := DESC_FONT_SIZE
 	var desc_lines := desc_str.split("\n")

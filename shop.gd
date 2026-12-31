@@ -45,6 +45,7 @@ var _science_tween: Tween
 var refresh_cost := REFRESH_COST_INITIAL
 # Free refreshes left this turn (from Temples); used before paid ones, and don't raise the cost.
 var free_refreshes := 0
+var _policy_picker: PolicyPicker = null  # open while a policy is to be chosen
 # Refresh button contents: "Refresh", then a coin and the cost (or "Refresh (N free)" alone).
 var _refresh_label: Label
 var _refresh_coin: TextureRect
@@ -52,7 +53,12 @@ var _refresh_cost: Label
 var _top_layer: CanvasLayer
 var _sell_drop_zone: ColorRect
 
+# Background gradient, top to bottom (see GradientBackground): lamplit timber.
+const BG_TOP := Color(0.20, 0.14, 0.12)
+const BG_BOTTOM := Color(0.42, 0.30, 0.22)
+
 func _ready() -> void:
+	GradientBackground.add_to(self, BG_TOP, BG_BOTTOM)
 	_top_layer = CanvasLayer.new()
 	_top_layer.layer = 10
 	add_child(_top_layer)
@@ -122,10 +128,21 @@ func _ready() -> void:
 	_set_gold_display(gold)
 	_set_science_display(science)
 	_update_gold_label()
+	if GameState.pending_policy >= 0:  # a battle just ended: its policy first
+		_policy_picker = PolicyPicker.open(self, GameState.pending_policy)
+		_policy_picker.chosen.connect(_on_policy_chosen)
+
+# A policy was adopted: one granting free refreshes counts this turn already; the rest take
+# effect as they come up (shop size next turn, yields at the next yield, ...).
+func _on_policy_chosen(id: String) -> void:
+	_policy_picker = null
+	free_refreshes += int(PolicyData.get_policy(id).get("freeRefreshes", 0))
+	_update_gold_label()
+	quick_save()
 
 # Cards the shop offers each turn: card_count, plus the additionalCards of researched techs.
 func _shop_size() -> int:
-	return card_count + CardData.additional_cards(techs_researched)
+	return card_count + CardData.additional_cards(techs_researched) + GameState.policy_int("shopCards")
 
 # Deals count cards: this turn's roll number GameState.shop_roll, drawn from its own seed (see
 # GameState.roll_rng), so saving and reloading never changes what a roll offers.
